@@ -712,3 +712,12 @@ html, body, #app {
   .bf-top-center { order: 3; width: 100%; justify-content: center; }
   .bf-forge-split { grid-template-columns: 1fr; }
 }
+
+/* Battle result */
+.bf-result-title {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--warn);
+}
+.bf-result-title.blue { color: var(--ok); }
+.bf-result-title.red { color: var(--err); }

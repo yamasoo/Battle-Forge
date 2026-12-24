@@ -3,6 +3,7 @@ import { getDivisionFlagship } from '../engine/division';
 import { dist } from '../engine/math';
 import type { FormationEntity } from '../types';
 import { TacticalCamera } from './camera';
+import { EffectLayer } from './effects';
 import { TrailSystem } from './particles';
 import {
   drawNavalBackground,
@@ -34,14 +35,20 @@ export interface RenderOptions {
 
 export class TacticalRenderer {
   public trails = new TrailSystem();
+  public effects = new EffectLayer();
+  private unsubscribe: (() => void) | null = null;
   public options: RenderOptions = {
     showNameplates: true,
     showRangeRings: true,
     showOffscreenIndicators: true,
   };
 
-  public reset(): void {
+  /** Start drawing a new battle: drop leftovers and listen to its cues. */
+  public attach(sim: BattleSimulation): void {
+    this.unsubscribe?.();
     this.trails.clear();
+    this.effects.clear();
+    this.unsubscribe = sim.visuals.subscribe(this.effects.handleCue);
   }
 
   public render(
@@ -191,7 +198,7 @@ export class TacticalRenderer {
     }
 
     // 6. Impacts & Explosions
-    for (const fx of sim.impacts) {
+    for (const fx of this.effects.impacts) {
       const p = camera.worldToScreen(fx.x, fx.y, canvasW, canvasH);
       if (p.x < -80 || p.x > canvasW + 80 || p.y < -80 || p.y > canvasH + 80) continue;
       if (domain === 'naval') drawNavalImpact(ctx, fx, p.x, p.y, scale);
@@ -200,7 +207,7 @@ export class TacticalRenderer {
     }
 
     // 7. Floating Combat Feedback Texts (貫通 / 跳彈 / 破陣 / 爆沈)
-    for (const ft of sim.floatingTexts) {
+    for (const ft of this.effects.texts) {
       const p = camera.worldToScreen(ft.x, ft.y, canvasW, canvasH);
       const t = ft.age / ft.duration;
       const alpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;

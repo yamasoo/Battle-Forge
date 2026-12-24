@@ -16,6 +16,22 @@ export class TacticalCamera {
   public highlightTimer = 0;
   public highlightLabel = '';
   private lastHighlightEventId = 0;
+  private viewport = { width: 1, height: 1, insetTop: 0, insetBottom: 0 };
+
+  /** Screen size plus the strips covered by the top bar and the command dock. */
+  public setViewport(width: number, height: number, insetTop: number, insetBottom: number): void {
+    this.viewport = { width, height, insetTop, insetBottom };
+  }
+
+  private getClearHeight(): number {
+    const { height, insetTop, insetBottom } = this.viewport;
+    return Math.max(height * 0.3, height - insetTop - insetBottom);
+  }
+
+  /** `maxZoomMeters` bounds the shorter side, so wide screens can still show the whole map. */
+  private getMaxViewMeters(sim: BattleSimulation): number {
+    return sim.pack.rules.maxZoomMeters * Math.max(1, this.viewport.width / this.getClearHeight());
+  }
 
   public resetForSim(sim: BattleSimulation): void {
     const rules = sim.pack.rules;
@@ -41,9 +57,8 @@ export class TacticalCamera {
       if (ent) {
         this.targetX = ent.transform.x;
         this.targetY = ent.transform.y;
-        const closeZoom = sim.pack.rules.domain === 'land' ? 420 : 1200;
         this.targetMetersWidth = clamp(
-          Math.min(this.targetMetersWidth, closeZoom),
+          Math.min(this.targetMetersWidth, sim.pack.rules.camera.follow),
           sim.pack.rules.minZoomMeters,
           sim.pack.rules.maxZoomMeters,
         );
@@ -70,16 +85,18 @@ export class TacticalCamera {
     }
     const cx = (minX + maxX) * 0.5;
     const cy = (minY + maxY) * 0.5;
-    const span = Math.max(maxX - minX, maxY - minY) * 1.38;
-    const rules = sim.pack.rules;
-    const zoom = clamp(span, rules.minZoomMeters * 2.5, rules.maxZoomMeters);
+    const { width, insetTop, insetBottom } = this.viewport;
+    const span = Math.max(maxX - minX, (maxY - minY) * (width / this.getClearHeight())) * 1.38;
+    const zoom = clamp(span, sim.pack.rules.minZoomMeters * 2.5, this.getMaxViewMeters(sim));
+    // Centre the units in the clear area between the top bar and the dock
+    const offsetY = ((insetBottom - insetTop) / 2) * (zoom / width);
 
     this.targetX = cx;
-    this.targetY = cy;
+    this.targetY = cy + offsetY;
     this.targetMetersWidth = zoom;
     if (immediate) {
       this.x = cx;
-      this.y = cy;
+      this.y = this.targetY;
       this.viewMetersWidth = zoom;
     }
   }
@@ -87,7 +104,7 @@ export class TacticalCamera {
   public zoomByFactor(factor: number, sim: BattleSimulation, anchorWorld?: Vec2): void {
     const rules = sim.pack.rules;
     const prev = this.targetMetersWidth;
-    const next = clamp(prev * factor, rules.minZoomMeters, rules.maxZoomMeters);
+    const next = clamp(prev * factor, rules.minZoomMeters, this.getMaxViewMeters(sim));
     this.targetMetersWidth = next;
     if (anchorWorld && prev > 0) {
       const ratio = 1 - next / prev;
@@ -128,7 +145,7 @@ export class TacticalCamera {
           this.lastHighlightEventId = recentHot.id;
           this.targetX = recentHot.x;
           this.targetY = recentHot.y;
-          this.targetMetersWidth = rules.domain === 'land' ? 380 : 950;
+          this.targetMetersWidth = rules.camera.highlight;
           this.highlightLabel = recentHot.text;
           this.highlightTimer = 3.8;
         } else {
@@ -137,7 +154,7 @@ export class TacticalCamera {
           if (active) {
             this.targetX = active.transform.x;
             this.targetY = active.transform.y;
-            this.targetMetersWidth = rules.domain === 'land' ? 520 : 1500;
+            this.targetMetersWidth = rules.camera.track;
             this.highlightLabel = `${active.name} 戰術追蹤`;
             this.highlightTimer = 3.2;
           }

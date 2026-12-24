@@ -1,6 +1,6 @@
 import type { DataPack, FormationEntity } from '../types';
 import { computeDivisionSlot, getDivisionFlagship } from './division';
-import { dist, headingTo, wrapAngle } from './math';
+import { angleDiff, dist, headingTo, wrapAngle } from './math';
 import { startStanceTransition, type SteeringIntent } from './physics';
 
 export function pickBestTarget(
@@ -32,6 +32,40 @@ export function pickBestTarget(
   return best;
 }
 
+/** Distance the AI tries to fight at, derived from the unit's primary weapon. */
+export function getEngageRange(entity: FormationEntity, pack: DataPack): number {
+  const spec = entity.weapons[0] ? pack.weapons[entity.weapons[0].weaponId] : undefined;
+  if (!spec) return 0;
+  return Math.max(spec.range * pack.rules.engageRangeRatio, Math.min(spec.range, spec.minRange * 1.1));
+}
+
+/**
+ * Stand still, turning the primary weapon toward the target if one was assigned
+ * or is within reach; otherwise keep the given heading.
+ */
+function holdPosition(
+  entity: FormationEntity,
+  target: FormationEntity | null,
+  pack: DataPack,
+  heading: number,
+): SteeringIntent {
+  const mount = entity.weapons[0];
+  const spec = mount ? pack.weapons[mount.weaponId] : undefined;
+  if (!target || !mount || !spec || mount.mountArc === 'all') {
+    return { desiredAngle: heading, desiredThrottle: 0 };
+  }
+  const assigned = entity.orders.targetEntityId === target.id;
+  if (!assigned && dist(entity.transform, target.transform) > spec.range) {
+    return { desiredAngle: heading, desiredThrottle: 0 };
+  }
+  const toTarget = headingTo(entity.transform, target.transform);
+  if (mount.mountArc === 'front') return { desiredAngle: toTarget, desiredThrottle: 0 };
+  if (mount.mountArc === 'rear') return { desiredAngle: wrapAngle(toTarget + Math.PI), desiredThrottle: 0 };
+  // Broadside: present whichever side needs the smaller turn
+  const side = angleDiff(toTarget, entity.transform.angle) >= 0 ? 1 : -1;
+  return { desiredAngle: wrapAngle(toTarget + (side * Math.PI) / 2), desiredThrottle: 0 };
+}
+
 export function computeSteeringIntent(
   entity: FormationEntity,
   target: FormationEntity | null,
@@ -46,7 +80,7 @@ export function computeSteeringIntent(
     if (d <= arriveDist) {
       entity.orders.waypoints.shift();
       if (entity.orders.waypoints.length === 0 && entity.orders.mode === 'manual') {
-        return { desiredAngle: entity.transform.angle, desiredThrottle: 0.12 };
+        return holdPosition(entity, target, pack, entity.transform.angle);
       }
     } else {
       return {
@@ -78,6 +112,9 @@ export function computeSteeringIntent(
         }
         // In slot: match flagship heading & approximate speed
         const flagSpeed = Math.hypot(flagship.transform.vx, flagship.transform.vy);
+        if (flagSpeed < entity.physics.maxSpeed * 0.06) {
+          return holdPosition(entity, target, pack, flagship.transform.angle);
+        }
         const matchThrottle = Math.min(1, flagSpeed / Math.max(1, entity.physics.maxSpeed) + 0.08);
         return {
           desiredAngle: flagship.transform.angle,
@@ -88,29 +125,20 @@ export function computeSteeringIntent(
   }
 
   if (entity.orders.mode === 'manual' || !target) {
-    return {
-      desiredAngle: entity.transform.angle,
-      desiredThrottle: entity.orders.speedOrder === 'auto' ? 0.25 : 0.7,
-    };
+    return holdPosition(entity, target, pack, entity.transform.angle);
   }
 
   // 3. Flagship / Independent Semi-Auto Tactical AI
   const toTarget = headingTo(entity.transform, target.transform);
   const d = dist(entity.transform, target.transform);
+  const engageRange = getEngageRange(entity, pack);
 
   if (entity.domain === 'naval') {
-    const preferredRange =
-      entity.unitClass === 'battleship'
-        ? 16500
-        : entity.unitClass === 'cruiser'
-          ? 12000
-          : 7500;
-
-    if (d > preferredRange * 1.15) {
+    if (d > engageRange * 1.15) {
       const approachOffset = entity.faction === 'blue' ? 0.28 : -0.28;
       return { desiredAngle: wrapAngle(toTarget + approachOffset), desiredThrottle: 1.0 };
     }
-    if (d < preferredRange * 0.62) {
+    if (d < engageRange * 0.62) {
       const evadeOffset = entity.faction === 'blue' ? 2.1 : -2.1;
       return { desiredAngle: wrapAngle(toTarget + evadeOffset), desiredThrottle: 0.95 };
     }
@@ -120,7 +148,7 @@ export function computeSteeringIntent(
 
   if (entity.domain === 'land') {
     if (entity.unitClass === 'artillery') {
-      if (d > 1100) {
+      if (d > engageRange) {
         return { desiredAngle: toTarget, desiredThrottle: 0.7 };
       }
       return { desiredAngle: toTarget, desiredThrottle: 0.0 };
@@ -149,9 +177,6 @@ export function computeSteeringIntent(
       return { desiredAngle: headingTo(entity.transform, nearbyCav.transform), desiredThrottle: 0.05 };
     }
 
-    const primarySpec = entity.weapons[0] ? pack.weapons[entity.weapons[0].weaponId] : null;
-    const engageRange = primarySpec ? Math.max(120, primarySpec.range * 0.88) : 160;
-
     if (d > engageRange) {
       if (!entity.orders.stanceLocked) {
         if (d > engageRange * 2.4 && pack.formations.column && entity.stance.currentId !== 'column' && !entity.stance.targetId) {
@@ -171,8 +196,7 @@ export function computeSteeringIntent(
   }
 
   // Space fleet AI
-  const spaceRange = entity.unitClass === 'battleship' ? 15500 : 10500;
-  if (d > spaceRange) {
+  if (d > engageRange) {
     return { desiredAngle: toTarget, desiredThrottle: 0.95 };
   }
   const orbitOffset = entity.faction === 'blue' ? 1.15 : -1.15;

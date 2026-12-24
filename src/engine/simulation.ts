@@ -1,22 +1,23 @@
 import type {
+  BattleOutcome,
   CombatEvent,
   DataPack,
   DivisionFormationId,
-  FloatingText,
+  FactionId,
   FormationEntity,
-  ImpactEffect,
   OrderMode,
   Projectile,
   ScenarioConfig,
+  SideSummary,
   SpeedOrder,
   Vec2,
 } from '../types';
-import { CombatEventBus } from './eventBus';
+import { CombatEventBus, VisualCueBus } from './eventBus';
 import { computeSteeringIntent, pickBestTarget } from './ai';
-import { tryFireWeapons, updateProjectiles, type CombatContext } from './combat';
+import { resolveUnitState, tryFireWeapons, updateProjectiles, type CombatContext } from './combat';
 import { getDivisionFlagship, getDivisionFormationLabel } from './division';
 import { clamp, SeededRng } from './math';
-import { startStanceTransition, updateEntityPhysics } from './physics';
+import { separateUnits, startStanceTransition, updateEntityPhysics } from './physics';
 
 export type SimSpeed = 1 | 2 | 5 | 15;
 
@@ -25,23 +26,29 @@ export class BattleSimulation {
   public scenario: ScenarioConfig;
   public entities: FormationEntity[] = [];
   public projectiles: Projectile[] = [];
-  public floatingTexts: FloatingText[] = [];
-  public impacts: ImpactEffect[] = [];
   public eventBus = new CombatEventBus(160);
+  /** Presentation cues (hit labels, smoke, explosions) for whoever draws the battle. */
+  public readonly visuals = new VisualCueBus();
+  /** Set once one side has nothing left; the simulation then stands still. */
+  public outcome: BattleOutcome | null = null;
 
   public time = 0;
   public paused = false;
   public speed: SimSpeed = 1;
+  public seed: number;
   public readonly fixedDt = 1 / 30;
 
   private accumulator = 0;
   private rng: SeededRng;
   private projSeq = 1;
-  private fxSeq = 1;
+  private divisionLeads = new Map<string, FormationEntity>();
+  private contested = false;
 
-  constructor(pack: DataPack, scenarioIndex = 0, seed = 2026) {
+  /** `scenario` is an index into the pack's scenarios or a scenario of its own. */
+  constructor(pack: DataPack, scenario: number | ScenarioConfig = 0, seed = 2026) {
     this.pack = pack;
-    this.scenario = pack.scenarios[scenarioIndex] ?? pack.scenarios[0];
+    this.scenario = typeof scenario === 'number' ? pack.scenarios[scenario] ?? pack.scenarios[0] : scenario;
+    this.seed = seed;
     this.rng = new SeededRng(seed);
     this.loadScenario(pack, this.scenario, seed);
   }
@@ -49,12 +56,14 @@ export class BattleSimulation {
   public loadScenario(pack: DataPack, scenario: ScenarioConfig, seed = 2026): void {
     this.pack = pack;
     this.scenario = scenario;
+    this.seed = seed;
     this.rng = new SeededRng(seed);
     this.time = 0;
     this.accumulator = 0;
     this.projectiles = [];
-    this.floatingTexts = [];
-    this.impacts = [];
+    this.projSeq = 1;
+    this.outcome = null;
+    this.divisionLeads.clear();
     this.eventBus.clear();
 
     const divCounter = new Map<string, number>();
@@ -145,23 +154,29 @@ export class BattleSimulation {
         },
       };
     });
+
+    const { blueTotal, redTotal } = this.getCounts();
+    this.contested = blueTotal > 0 && redTotal > 0;
   }
 
   public advanceRealTime(realDtSeconds: number): number {
-    if (this.paused) return 0;
+    if (this.paused || this.outcome) return 0;
     const clampedReal = Math.min(realDtSeconds, 0.1);
     this.accumulator += clampedReal * this.speed;
     let steps = 0;
     const maxStepsPerFrame = 30;
-    while (this.accumulator >= this.fixedDt && steps < maxStepsPerFrame) {
+    while (!this.outcome && this.accumulator >= this.fixedDt && steps < maxStepsPerFrame) {
       this.step(this.fixedDt);
       this.accumulator -= this.fixedDt;
       steps++;
     }
+    // Running slower than asked: drop the backlog instead of chasing it for seconds
+    this.accumulator = Math.min(this.accumulator, this.fixedDt);
     return steps;
   }
 
   public step(dt = this.fixedDt): void {
+    if (this.outcome) return;
     this.time += dt;
 
     const combatCtx: CombatContext = {
@@ -169,51 +184,122 @@ export class BattleSimulation {
       pack: this.pack,
       entities: this.entities,
       projectiles: this.projectiles,
-      floatingTexts: this.floatingTexts,
-      impacts: this.impacts,
+      visuals: this.visuals,
       eventBus: this.eventBus,
       rng: this.rng,
       terrain: this.scenario.terrain,
       nextProjectileId: () => this.projSeq++,
-      nextEffectId: () => this.fxSeq++,
     };
 
-    for (const entity of this.entities) {
-      const target = entity.alive ? pickBestTarget(entity, this.entities) : null;
-      const intent = entity.alive
-        ? computeSteeringIntent(entity, target, this.entities, this.pack)
-        : { desiredAngle: entity.transform.angle, desiredThrottle: 0 };
+    // Decide, move, then fire, each for everyone at once, so that neither side gains
+    // from being listed first in the scenario
+    const decisions = this.entities
+      .filter((entity) => entity.alive)
+      .map((entity) => {
+        const target = pickBestTarget(entity, this.entities);
+        return { entity, target, intent: computeSteeringIntent(entity, target, this.entities, this.pack) };
+      });
+    const intents = new Map(decisions.map((d) => [d.entity, d.intent]));
 
+    for (const entity of this.entities) {
       updateEntityPhysics(
         entity,
-        intent,
+        intents.get(entity) ?? { desiredAngle: entity.transform.angle, desiredThrottle: 0 },
         this.pack.rules,
         this.pack.formations,
         this.scenario.terrain,
         dt,
       );
+    }
 
-      if (entity.alive) {
-        if (entity.onFire > 0) {
-          entity.onFire = clamp(entity.onFire - dt * 0.015, 0, 1);
-          entity.stats.integrity = clamp(entity.stats.integrity - entity.onFire * dt * 0.6, 0, entity.stats.maxIntegrity);
-        }
-        tryFireWeapons(combatCtx, entity, target, dt);
+    for (const { entity, target } of decisions) {
+      if (entity.onFire > 0) {
+        entity.onFire = clamp(entity.onFire - dt * 0.015, 0, 1);
+        entity.stats.integrity = clamp(entity.stats.integrity - entity.onFire * dt * 0.6, 0, entity.stats.maxIntegrity);
       }
+      // Fire and terrain can finish a unit off without a hit
+      resolveUnitState(combatCtx, entity, null);
+      tryFireWeapons(combatCtx, entity, target, dt);
     }
 
     updateProjectiles(combatCtx, dt);
 
-    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
-      const ft = this.floatingTexts[i];
-      ft.age += dt;
-      if (ft.age >= ft.duration) this.floatingTexts.splice(i, 1);
+    separateUnits(this.entities, this.pack.rules, dt);
+    this.updateDivisionLeads();
+    this.checkOutcome();
+  }
+
+  /** When a flagship is lost, the next unit in line takes over its route and orders. */
+  private updateDivisionLeads(): void {
+    const leads = new Map<string, FormationEntity>();
+    for (const e of this.entities) {
+      if (!e.alive) continue;
+      const lead = leads.get(e.divisionId);
+      if (!lead || e.divisionRoleIndex < lead.divisionRoleIndex) leads.set(e.divisionId, e);
     }
-    for (let i = this.impacts.length - 1; i >= 0; i--) {
-      const fx = this.impacts[i];
-      fx.age += dt;
-      if (fx.age >= fx.duration) this.impacts.splice(i, 1);
+
+    for (const [divisionId, lead] of leads) {
+      const previous = this.divisionLeads.get(divisionId);
+      this.divisionLeads.set(divisionId, lead);
+      if (!previous || previous === lead) continue;
+
+      const inherited = previous.orders;
+      lead.orders.divisionFormation = inherited.divisionFormation;
+      // A unit the player steers individually keeps its own orders
+      if (lead.orders.mode !== 'manual') {
+        lead.orders.mode = inherited.mode === 'division' ? 'ai_auto' : inherited.mode;
+        lead.orders.waypoints = inherited.waypoints.map((wp) => ({ ...wp }));
+        lead.orders.speedOrder = inherited.speedOrder;
+        lead.orders.targetEntityId ??= inherited.targetEntityId;
+      }
+      this.eventBus.emit({
+        time: this.time,
+        type: 'flagship_succession',
+        faction: lead.faction,
+        entityId: lead.id,
+        targetId: previous.id,
+        severity: 0.5,
+        text: `${lead.faction === 'red' ? '敵 ' : ''}${lead.name} 接替 ${previous.name} 指揮${lead.divisionName}`,
+        focusWeight: 40,
+        x: lead.transform.x,
+        y: lead.transform.y,
+      });
     }
+  }
+
+  private summarizeSide(faction: FactionId): SideSummary {
+    const units = this.entities.filter((e) => e.faction === faction);
+    const alive = units.filter((e) => e.alive);
+    const full = units.reduce((sum, e) => sum + e.stats.maxIntegrity, 0);
+    const left = alive.reduce((sum, e) => sum + e.stats.integrity, 0);
+    return { total: units.length, alive: alive.length, strength: left / Math.max(1, full) };
+  }
+
+  private checkOutcome(): void {
+    // A battle that never had two sides (drills, tests) has nothing to win
+    if (!this.contested) return;
+    const { blueAlive, redAlive } = this.getCounts();
+    if (blueAlive > 0 && redAlive > 0) return;
+
+    const winner = blueAlive > 0 ? 'blue' : redAlive > 0 ? 'red' : 'draw';
+    this.outcome = {
+      winner,
+      time: this.time,
+      blue: this.summarizeSide('blue'),
+      red: this.summarizeSide('red'),
+    };
+    const last = this.entities.find((e) => e.alive) ?? this.entities[0];
+    this.eventBus.emit({
+      time: this.time,
+      type: 'battle_ended',
+      faction: winner === 'draw' ? undefined : winner,
+      entityId: last.id,
+      severity: 1.0,
+      text: winner === 'blue' ? '會戰結束：我方勝利' : winner === 'red' ? '會戰結束：我方敗北' : '會戰結束：兩敗俱傷',
+      focusWeight: 100,
+      x: last.transform.x,
+      y: last.transform.y,
+    });
   }
 
   // --- Player Command API ---

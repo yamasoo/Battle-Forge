@@ -12,6 +12,27 @@ export function getDivisionFormationLabel(id: DivisionFormationId | undefined): 
 }
 
 /**
+ * Offset of a formation slot from the flagship, in its local frame.
+ * Slot 0 is the flagship itself.
+ */
+export function divisionSlotOffset(
+  slotIndex: number,
+  formation: DivisionFormationId,
+  spacing: number,
+): { forward: number; right: number } {
+  if (slotIndex <= 0) return { forward: 0, right: 0 };
+  if (formation === 'line_ahead') return { forward: -slotIndex * spacing, right: 0 };
+  if (formation === 'echelon') {
+    return { forward: -slotIndex * spacing * 0.72, right: slotIndex * spacing * 0.72 };
+  }
+  const side = slotIndex % 2 === 1 ? 1 : -1;
+  const rank = Math.ceil(slotIndex / 2);
+  if (formation === 'line_abreast') return { forward: 0, right: side * rank * spacing };
+  // wedge (V-formation)
+  return { forward: -rank * spacing * 0.78, right: side * rank * spacing * 0.78 };
+}
+
+/**
  * Compute the world-space formation slot for a subordinate unit (slotIndex >= 1)
  * relative to its division flagship's position and heading.
  */
@@ -24,31 +45,10 @@ export function computeDivisionSlot(
   const cos = Math.cos(flagship.transform.angle);
   const sin = Math.sin(flagship.transform.angle);
   // Forward unit vector: (cos, sin), Right unit vector: (-sin, cos)
-  let localForward = 0;
-  let localRight = 0;
-
-  if (formation === 'line_ahead') {
-    localForward = -slotIndex * spacing;
-    localRight = 0;
-  } else if (formation === 'line_abreast') {
-    const side = slotIndex % 2 === 1 ? 1 : -1;
-    const rank = Math.ceil(slotIndex / 2);
-    localForward = 0;
-    localRight = side * rank * spacing;
-  } else if (formation === 'echelon') {
-    localForward = -slotIndex * spacing * 0.72;
-    localRight = slotIndex * spacing * 0.72;
-  } else {
-    // wedge (V-formation)
-    const side = slotIndex % 2 === 1 ? 1 : -1;
-    const rank = Math.ceil(slotIndex / 2);
-    localForward = -rank * spacing * 0.78;
-    localRight = side * rank * spacing * 0.78;
-  }
-
+  const { forward, right } = divisionSlotOffset(slotIndex, formation, spacing);
   return {
-    x: flagship.transform.x + cos * localForward - sin * localRight,
-    y: flagship.transform.y + sin * localForward + cos * localRight,
+    x: flagship.transform.x + cos * forward - sin * right,
+    y: flagship.transform.y + sin * forward + cos * right,
   };
 }
 

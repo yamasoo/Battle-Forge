@@ -1,4 +1,4 @@
-import type { CombatEvent, CombatEventType, FactionId } from '../types';
+import type { CombatEvent, CombatEventType, FactionId, VisualCue } from '../types';
 
 export type EventSubscriber = (event: CombatEvent) => void;
 
@@ -63,5 +63,19 @@ export class CombatEventBus {
 
   clear(): void {
     this.log = [];
+  }
+}
+
+/** Fire-and-forget channel for presentation cues; nothing is retained. */
+export class VisualCueBus {
+  private subscribers = new Set<(cue: VisualCue) => void>();
+
+  subscribe(fn: (cue: VisualCue) => void): () => void {
+    this.subscribers.add(fn);
+    return () => this.subscribers.delete(fn);
+  }
+
+  emit(cue: VisualCue): void {
+    for (const fn of this.subscribers) fn(cue);
   }
 }

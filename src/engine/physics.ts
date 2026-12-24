@@ -20,6 +20,16 @@ export function getSubsystemFactor(entity: FormationEntity, affects: FormationEn
   return factor;
 }
 
+/**
+ * How well a crew works the ship: full until cohesion drops below half, then down to
+ * `crewEfficiencyFloor`. Only domains whose cohesion means crew morale are affected.
+ */
+export function getCohesionFactor(entity: FormationEntity, rules: DomainRules): number {
+  if (rules.cohesionRole !== 'crew') return 1;
+  const ratio = entity.stats.cohesion / Math.max(1, entity.stats.maxCohesion);
+  return lerp(rules.crewEfficiencyFloor, 1, clamp(ratio / 0.5, 0, 1));
+}
+
 export function startStanceTransition(
   entity: FormationEntity,
   targetStanceId: string,
@@ -123,17 +133,18 @@ export function updateEntityPhysics(
   let speedMult = form.modifiers.speed * terr.speedMult * propulsionFactor * staminaFactor * cavPenalty;
   if (entity.stance.isDisordered) speedMult *= 0.72;
 
-  // Apply explicit player speed order
+  // Explicit player speed order; it sets the pace of a move, it does not start one
   let throttle = intent.desiredThrottle;
   if (entity.orders.speedOrder === 'stop') throttle = 0;
   else if (entity.orders.speedOrder === 'half') throttle = Math.min(throttle, 0.5);
-  else if (entity.orders.speedOrder === 'full') throttle = 1.0;
+  else if (entity.orders.speedOrder === 'full' && throttle > 0.1) throttle = 1.0;
 
   const effectiveMaxSpeed = entity.physics.maxSpeed * speedMult;
   const effectiveTurnRate =
     entity.physics.turnRate *
     form.modifiers.turnRate *
     (0.55 + 0.45 * commandFactor) *
+    getCohesionFactor(entity, rules) *
     (entity.stance.isDisordered ? 0.65 : 1.0);
 
   // Rotate toward desiredAngle
@@ -178,6 +189,13 @@ export function updateEntityPhysics(
     entity.transform.vx *= damping;
     entity.transform.vy *= damping;
 
+    // Told to hold position: burn against the drift until stopped
+    if (throttle <= 0 && speed > 0) {
+      const ratio = Math.max(0, speed - entity.physics.acceleration * propulsionFactor * 0.5 * dt) / speed;
+      entity.transform.vx *= ratio;
+      entity.transform.vy *= ratio;
+    }
+
     if (speed > effectiveMaxSpeed && speed > 0.001) {
       const cap = lerp(speed, effectiveMaxSpeed, clamp(dt * 1.5, 0, 1));
       const ratio = cap / speed;
@@ -209,5 +227,67 @@ export function updateEntityPhysics(
   // Terrain cohesion drain (e.g. crossing river or hitting reef)
   if (terr.cohesionDrain > 0 && currentSpeed > 0.5) {
     entity.stats.cohesion = clamp(entity.stats.cohesion - terr.cohesionDrain * dt, 0, entity.stats.maxCohesion);
+  }
+}
+
+/** Enemies may interpenetrate up to half their depth so that melee contact stays possible. */
+const FRIENDLY_BOX_SCALE = 0.95;
+const ENEMY_BOX_SCALE = 0.5;
+
+/**
+ * Smallest push that separates two oriented boxes (separating axis theorem),
+ * directed from `a` to `b`, or null if they do not overlap.
+ */
+function boxOverlap(a: FormationEntity, b: FormationEntity, scale: number): { x: number; y: number } | null {
+  const dx = b.transform.x - a.transform.x;
+  const dy = b.transform.y - a.transform.y;
+  const halves = [a, b].map((e) => ({
+    cos: Math.cos(e.transform.angle),
+    sin: Math.sin(e.transform.angle),
+    length: e.geometry.currentLength * 0.5 * scale,
+    width: e.geometry.currentWidth * 0.5 * scale,
+  }));
+  const reach = halves.reduce((sum, h) => sum + Math.hypot(h.length, h.width), 0);
+  if (dx * dx + dy * dy >= reach * reach) return null;
+
+  let best = Infinity;
+  let push = { x: 0, y: 0 };
+  for (const h of halves) {
+    for (const [ax, ay] of [[h.cos, h.sin], [-h.sin, h.cos]]) {
+      const radius = halves.reduce(
+        (sum, o) =>
+          sum + o.length * Math.abs(o.cos * ax + o.sin * ay) + o.width * Math.abs(-o.sin * ax + o.cos * ay),
+        0,
+      );
+      const along = dx * ax + dy * ay;
+      const depth = radius - Math.abs(along);
+      if (depth <= 0) return null;
+      if (depth < best) {
+        best = depth;
+        const dir = along < 0 ? -1 : 1;
+        push = { x: ax * dir * depth, y: ay * dir * depth };
+      }
+    }
+  }
+  return push;
+}
+
+/** Ease overlapping units apart; the lighter one gives more ground. */
+export function separateUnits(entities: FormationEntity[], rules: DomainRules, dt: number): void {
+  const rate = clamp(dt * 2, 0, 1);
+  for (let i = 0; i < entities.length; i++) {
+    const a = entities[i];
+    if (!a.alive) continue;
+    for (let j = i + 1; j < entities.length; j++) {
+      const b = entities[j];
+      if (!b.alive) continue;
+      const push = boxOverlap(a, b, a.faction === b.faction ? FRIENDLY_BOX_SCALE : ENEMY_BOX_SCALE);
+      if (!push) continue;
+      const shareA = b.physics.mass / Math.max(1e-6, a.physics.mass + b.physics.mass);
+      for (const [e, share] of [[a, -shareA], [b, 1 - shareA]] as const) {
+        e.transform.x = clamp(e.transform.x + push.x * share * rate, 120, rules.worldWidth - 120);
+        e.transform.y = clamp(e.transform.y + push.y * share * rate, 120, rules.worldHeight - 120);
+      }
+    }
   }
 }

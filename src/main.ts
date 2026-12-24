@@ -6,6 +6,7 @@ import {
   cloneDataPack,
   loadPackOverride,
   savePackOverride,
+  validateScenario,
 } from './engine/forgeStore';
 import { BattleSimulation } from './engine/simulation';
 import { dist } from './engine/math';
@@ -13,6 +14,7 @@ import { TacticalCamera } from './render/camera';
 import { TacticalRenderer } from './render/renderer';
 import { h } from './ui/dom';
 import { ForgeView } from './ui/forgeView';
+import { openResultPanel } from './ui/resultPanel';
 import { TacticalHud } from './ui/hud';
 import { openSettingsModal } from './ui/settingsModal';
 import type { DataPack, DomainId, ScenarioConfig, SpeedOrder } from './types';
@@ -39,8 +41,12 @@ function bootstrap(): void {
   appRoot.appendChild(container);
 
   let currentTheme: 'dark' | 'paper' = 'dark';
-  let currentDomain: DomainId = 'naval';
-  let activePack: DataPack = getEffectivePack(currentDomain);
+  let activePack: DataPack = getEffectivePack('naval');
+  // The workshop works on its own copy; the battle on screen changes only on launch
+  let forgePack: DataPack = activePack;
+  let simBehindForge: BattleSimulation | null = null;
+  let wasPaused = false;
+  let closeResult: (() => void) | null = null;
   let sim = new BattleSimulation(activePack, 0, 2026);
   const camera = new TacticalCamera();
   const renderer = new TacticalRenderer();
@@ -48,14 +54,21 @@ function bootstrap(): void {
   let divisionMode = true; // Default to Division command so multi-unit control stays clean!
   let appendWaypointMode = false;
 
-  camera.resetForSim(sim);
+  renderer.attach(sim);
 
   const launchScenario = (pack: DataPack, scenario: ScenarioConfig) => {
+    const errors = validateScenario(pack, scenario);
+    if (errors.length > 0) {
+      showToast(`無法展開會戰：${errors[0]}`);
+      return;
+    }
     activePack = pack;
-    currentDomain = pack.rules.domain;
-    sim = new BattleSimulation(activePack, 0, Math.floor(Date.now() % 100000));
-    sim.loadScenario(activePack, scenario, Math.floor(Date.now() % 100000));
-    renderer.reset();
+    sim = new BattleSimulation(activePack, scenario, Date.now() % 100000);
+    closeResult?.();
+    closeResult = null;
+    renderer.attach(sim);
+    hud.reset();
+    updateViewport();
     camera.resetForSim(sim);
     selectedId = sim.entities.find((e) => e.faction === 'blue')?.id ?? null;
     appendWaypointMode = false;
@@ -63,31 +76,40 @@ function bootstrap(): void {
   };
 
   const switchDomain = (domain: DomainId) => {
-    currentDomain = domain;
-    activePack = getEffectivePack(domain);
-    launchScenario(activePack, activePack.scenarios[0]);
+    const pack = getEffectivePack(domain);
+    launchScenario(pack, pack.scenarios[0]);
+  };
+
+  const openForge = () => {
+    forgePack = cloneDataPack(activePack);
+    simBehindForge = sim;
+    wasPaused = sim.paused;
+    sim.paused = true;
+    forgeView.open('scenarios');
   };
 
   const forgeView = new ForgeView({
-    getPack: () => activePack,
+    getPack: () => forgePack,
     onSwitchDomain: (domain) => {
-      currentDomain = domain;
-      activePack = getEffectivePack(domain);
+      forgePack = domain === activePack.rules.domain ? cloneDataPack(activePack) : getEffectivePack(domain);
     },
     onLaunchScenario: (scenario) => {
-      launchScenario(activePack, scenario);
+      launchScenario(cloneDataPack(forgePack), scenario);
     },
     onPackMutated: (pack) => {
-      activePack = pack;
+      if (pack.rules.domain === activePack.rules.domain) activePack = cloneDataPack(pack);
       savePackOverride(pack.rules.domain, pack);
     },
     onResetDomainPack: () => {
-      clearPackOverride(currentDomain);
-      activePack = cloneDataPack(getDataPack(currentDomain));
+      const domain = forgePack.rules.domain;
+      clearPackOverride(domain);
+      forgePack = cloneDataPack(getDataPack(domain));
+      if (domain === activePack.rules.domain) activePack = cloneDataPack(forgePack);
       showToast('已還原此領域為預設資料包');
     },
     onClose: () => {
-      sim.paused = false;
+      // Back to the same battle: restore its state; a newly launched one just runs
+      if (sim === simBehindForge) sim.paused = wasPaused;
     },
     onNotify: showToast,
   });
@@ -105,6 +127,7 @@ function bootstrap(): void {
         onRenderOptionsChange: (opts) => {
           renderer.options = opts;
         },
+        formatDistance: (m) => sim.formatDistance(m),
         onRestart: () => {
           launchScenario(activePack, sim.scenario);
         },
@@ -115,12 +138,9 @@ function bootstrap(): void {
         onNotify: showToast,
       });
     },
-    onOpenForge: () => {
-      sim.paused = true;
-      forgeView.open('scenarios');
-    },
+    onOpenForge: openForge,
     onSwitchDomain: (domain) => {
-      if (domain === currentDomain) return;
+      if (domain === sim.pack.rules.domain) return;
       switchDomain(domain);
     },
     onSetPaused: (paused) => {
@@ -143,7 +163,7 @@ function bootstrap(): void {
       camera.mode = 'overview';
       camera.targetX = x;
       camera.targetY = y;
-      camera.targetMetersWidth = sim.pack.rules.domain === 'land' ? 480 : 2200;
+      camera.targetMetersWidth = sim.pack.rules.camera.focus;
     },
     onToggleDivisionMode: () => {
       divisionMode = !divisionMode;
@@ -209,6 +229,9 @@ function bootstrap(): void {
   // Resize canvas with devicePixelRatio
   let cssW = window.innerWidth;
   let cssH = window.innerHeight;
+  const updateViewport = () => {
+    camera.setViewport(cssW, cssH, hud.topbar.offsetHeight, hud.dock.offsetHeight);
+  };
   const resize = () => {
     cssW = window.innerWidth;
     cssH = window.innerHeight;
@@ -216,8 +239,11 @@ function bootstrap(): void {
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    updateViewport();
   };
+  hud.update(sim, camera, cssW, selectedId, divisionMode, appendWaypointMode);
   resize();
+  camera.resetForSim(sim);
   window.addEventListener('resize', resize);
 
   // Pointer Pan / Zoom / Click-to-Command
@@ -308,6 +334,17 @@ function bootstrap(): void {
     const steps = sim.advanceRealTime(realDt);
     if (steps > 0) {
       renderer.trails.update(sim.entities, steps * sim.fixedDt);
+      renderer.effects.update(steps * sim.fixedDt);
+    } else if (sim.outcome) {
+      renderer.effects.update(realDt); // let the last explosions burn out
+    }
+    if (sim.outcome && !closeResult) {
+      closeResult = openResultPanel({
+        outcome: sim.outcome,
+        scenarioName: sim.scenario.name,
+        onRestart: () => launchScenario(activePack, sim.scenario),
+        onOpenForge: openForge,
+      });
     }
 
     camera.update(sim, selectedId, realDt);
@@ -322,7 +359,6 @@ function bootstrap(): void {
     requestAnimationFrame(loop);
   }
 
-  hud.update(sim, camera, cssW, selectedId, divisionMode, appendWaypointMode);
   requestAnimationFrame(loop);
 }
 

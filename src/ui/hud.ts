@@ -25,6 +25,26 @@ export interface HudCallbacks {
   onClearTarget: () => void;
 }
 
+type CommandId =
+  | 'division'
+  | 'divisionFormation'
+  | 'waypoint'
+  | 'ai'
+  | 'speed'
+  | 'holdFire'
+  | 'stance'
+  | 'clearWaypoints'
+  | 'clearTarget';
+
+/**
+ * The HUD refreshes ten times a second. Anything clickable has to keep its DOM node
+ * across refreshes, or a press that spans a refresh never becomes a click.
+ */
+function patch(el: HTMLElement, text: string, className: string): void {
+  if (el.textContent !== text) el.textContent = text;
+  if (el.className !== className) el.className = className;
+}
+
 function formatClock(seconds: number): string {
   const s = Math.floor(seconds);
   const mm = String(Math.floor(s / 60)).padStart(2, '0');
@@ -52,8 +72,11 @@ export class TacticalHud {
   private unitTabsEl: HTMLElement;
   private unitInfoEl: HTMLElement;
   private cmdRowEl: HTMLElement;
+  private cmdBtns: Record<CommandId, HTMLButtonElement>;
+  private unitTabs = new Map<string, { btn: HTMLButtonElement; fill: HTMLElement }>();
+  private unitTabKey = '';
+  private logItems = new Map<number, HTMLElement>();
 
-  private lastLogId = -1;
   private cb: HudCallbacks;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
@@ -140,7 +163,22 @@ export class TacticalHud {
 
     this.unitTabsEl = h('div', { className: 'bf-unit-tabs' });
     this.unitInfoEl = h('div', { className: 'bf-unit-info' });
-    this.cmdRowEl = h('div', { className: 'bf-cmd-row' });
+    const cmd = (onClick: () => void, title?: string) => h('button', { className: 'bf-cmd-btn', title, onClick });
+    this.cmdBtns = {
+      division: cmd(() => this.cb.onToggleDivisionMode()),
+      divisionFormation: cmd(() => this.cb.onCycleDivisionFormation()),
+      waypoint: cmd(
+        () => this.cb.onToggleWaypointAppend(),
+        '開啟後每次點擊地圖都會新增下一個航路轉折點（或按住 Shift 點擊）',
+      ),
+      ai: cmd(() => this.cb.onToggleAiAuto()),
+      speed: cmd(() => this.cb.onCycleSpeedOrder()),
+      holdFire: cmd(() => this.cb.onToggleHoldFire()),
+      stance: cmd(() => this.cb.onCycleStance()),
+      clearWaypoints: cmd(() => this.cb.onClearWaypoints()),
+      clearTarget: cmd(() => this.cb.onClearTarget()),
+    };
+    this.cmdRowEl = h('div', { className: 'bf-cmd-row' }, ...Object.values(this.cmdBtns));
 
     this.dock = h('div', { className: 'bf-dock' }, this.unitTabsEl, this.unitInfoEl, this.cmdRowEl);
 
@@ -188,12 +226,7 @@ export class TacticalHud {
     this.scaleLineEl.style.width = `${Math.round(sb.widthPx)}px`;
     this.scaleLabelEl.textContent = sb.label;
 
-    const events = sim.getRecentEvents(5);
-    const newestId = events.length > 0 ? events[events.length - 1].id : 0;
-    if (newestId !== this.lastLogId) {
-      this.lastLogId = newestId;
-      this.renderLog(events);
-    }
+    this.renderLog(sim.getRecentEvents(5));
 
     this.renderUnitTabs(sim, selectedId);
 
@@ -201,9 +234,22 @@ export class TacticalHud {
     this.renderSelectedUnit(sim, selected, divisionMode, appendWaypointMode);
   }
 
-  private renderLog(events: CombatEvent[]): void {
+  /** Drop everything tied to the previous battle. */
+  public reset(): void {
     clearChildren(this.logBox);
+    this.logItems.clear();
+    this.unitTabKey = '';
+  }
+
+  private renderLog(events: CombatEvent[]): void {
+    const current = new Set(events.map((ev) => ev.id));
+    for (const [id, el] of this.logItems) {
+      if (current.has(id)) continue;
+      el.remove();
+      this.logItems.delete(id);
+    }
     for (const ev of events) {
+      if (this.logItems.has(ev.id)) continue;
       const cls =
         ev.type === 'order_issued'
           ? 'bf-log-item sev-order'
@@ -212,40 +258,38 @@ export class TacticalHud {
             : ev.severity >= 0.55
               ? 'bf-log-item sev-med'
               : 'bf-log-item';
-      this.logBox.appendChild(
-        h(
-          'div',
-          {
-            className: cls,
-            onClick: () => this.cb.onFocusPoint(ev.x, ev.y),
-          },
-          ev.text,
-        ),
-      );
+      const el = h('div', { className: cls, onClick: () => this.cb.onFocusPoint(ev.x, ev.y) }, ev.text);
+      this.logItems.set(ev.id, el);
+      this.logBox.appendChild(el);
     }
   }
 
   private renderUnitTabs(sim: BattleSimulation, selectedId: string | null): void {
-    clearChildren(this.unitTabsEl);
     const blues = sim.entities.filter((e) => e.faction === 'blue');
-    for (const u of blues) {
-      const hpPct = Math.max(0, Math.min(100, (u.stats.integrity / Math.max(1, u.stats.maxIntegrity)) * 100));
-      const barColor = hpPct > 65 ? 'var(--ok)' : hpPct > 35 ? 'var(--warn)' : 'var(--err)';
-      this.unitTabsEl.appendChild(
-        h(
+    const key = blues.map((u) => `${u.id}:${u.name}`).join('|');
+    if (key !== this.unitTabKey) {
+      this.unitTabKey = key;
+      this.unitTabs.clear();
+      clearChildren(this.unitTabsEl);
+      for (const u of blues) {
+        const fill = h('div', { className: 'bf-tab-bar-fill' });
+        const btn = h(
           'button',
-          {
-            className: `bf-unit-tab ${u.id === selectedId ? 'active' : ''} ${u.alive ? '' : 'dead'}`,
-            onClick: () => this.cb.onSelectEntity(u.id),
-          },
+          { onClick: () => this.cb.onSelectEntity(u.id) },
           h('span', null, u.name),
-          h(
-            'div',
-            { className: 'bf-tab-bar' },
-            h('div', { className: 'bf-tab-bar-fill', style: { width: `${hpPct}%`, background: barColor } }),
-          ),
-        ),
-      );
+          h('div', { className: 'bf-tab-bar' }, fill),
+        );
+        this.unitTabs.set(u.id, { btn, fill });
+        this.unitTabsEl.appendChild(btn);
+      }
+    }
+    for (const u of blues) {
+      const { btn, fill } = this.unitTabs.get(u.id)!;
+      const hpPct = Math.max(0, Math.min(100, (u.stats.integrity / Math.max(1, u.stats.maxIntegrity)) * 100));
+      const className = `bf-unit-tab ${u.id === selectedId ? 'active' : ''} ${u.alive ? '' : 'dead'}`;
+      if (btn.className !== className) btn.className = className;
+      fill.style.width = `${hpPct}%`;
+      fill.style.background = hpPct > 65 ? 'var(--ok)' : hpPct > 35 ? 'var(--warn)' : 'var(--err)';
     }
   }
 
@@ -255,9 +299,11 @@ export class TacticalHud {
     divisionMode: boolean,
     appendWaypointMode: boolean,
   ): void {
-    clearChildren(this.unitInfoEl);
-    clearChildren(this.cmdRowEl);
-    if (!ent) return;
+    this.cmdRowEl.style.display = ent ? '' : 'none';
+    if (!ent) {
+      clearChildren(this.unitInfoEl);
+        return;
+    }
 
     const rules = sim.pack.rules;
     const hpRatio = ent.stats.integrity / Math.max(1, ent.stats.maxIntegrity);
@@ -309,6 +355,7 @@ export class TacticalHud {
     const divFormLabel = getDivisionFormationLabel(flagship.orders.divisionFormation);
     const wpCount = (divisionMode ? flagship : ent).orders.waypoints.length;
 
+    clearChildren(this.unitInfoEl);
     this.unitInfoEl.append(
       h(
         'div',
@@ -335,75 +382,29 @@ export class TacticalHud {
       stop: '停止待機',
     };
 
-    this.cmdRowEl.append(
-      h(
-        'button',
-        {
-          className: `bf-cmd-btn ${divisionMode ? 'active' : ''}`,
-          onClick: () => this.cb.onToggleDivisionMode(),
-        },
-        divisionMode ? `分隊指揮（${ent.divisionName}）` : '單一單位指揮',
-      ),
-      h(
-        'button',
-        {
-          className: 'bf-cmd-btn',
-          onClick: () => this.cb.onCycleDivisionFormation(),
-        },
-        `分隊陣型：${divFormLabel}`,
-      ),
-      h(
-        'button',
-        {
-          className: `bf-cmd-btn ${appendWaypointMode ? 'warn-active' : ''}`,
-          title: '開啟後每次點擊地圖都會新增下一個航路轉折點（或按住 Shift 點擊）',
-          onClick: () => this.cb.onToggleWaypointAppend(),
-        },
-        appendWaypointMode ? `+轉折點中 (${wpCount})` : `+新增轉折點 (${wpCount})`,
-      ),
-      h(
-        'button',
-        {
-          className: `bf-cmd-btn ${ent.orders.mode === 'ai_auto' ? 'active' : ''}`,
-          onClick: () => this.cb.onToggleAiAuto(),
-        },
-        ent.orders.mode === 'ai_auto' ? rules.labels.aiAuto : '手動航路',
-      ),
-      h(
-        'button',
-        {
-          className: 'bf-cmd-btn',
-          onClick: () => this.cb.onCycleSpeedOrder(),
-        },
-        speedOrderLabel[ent.orders.speedOrder],
-      ),
-      h(
-        'button',
-        {
-          className: `bf-cmd-btn ${ent.orders.holdFire ? 'warn-active' : ''}`,
-          onClick: () => this.cb.onToggleHoldFire(),
-        },
-        ent.orders.holdFire ? '已停火' : rules.labels.holdFire,
-      ),
-      h(
-        'button',
-        {
-          className: `bf-cmd-btn ${ent.stance.isDisordered ? 'warn-active' : ''}`,
-          onClick: () => this.cb.onCycleStance(),
-        },
-        `態勢：${stance?.shortLabel ?? ''}`,
-      ),
-    );
+    const btns = this.cmdBtns;
+    const setCmd = (btn: HTMLButtonElement, text: string, state: 'active' | 'warn-active' | '' = '') =>
+      patch(btn, text, `bf-cmd-btn ${state}`);
+    const isAuto = ent.orders.mode === 'ai_auto';
 
-    if (wpCount > 0) {
-      this.cmdRowEl.appendChild(
-        h('button', { className: 'bf-cmd-btn', onClick: () => this.cb.onClearWaypoints() }, '清除航路'),
-      );
-    }
-    if (target && target.alive) {
-      this.cmdRowEl.appendChild(
-        h('button', { className: 'bf-cmd-btn', onClick: () => this.cb.onClearTarget() }, '解除目標'),
-      );
-    }
+    setCmd(btns.division, divisionMode ? `分隊指揮（${ent.divisionName}）` : '單一單位指揮', divisionMode ? 'active' : '');
+    setCmd(btns.divisionFormation, `分隊陣型：${divFormLabel}`);
+    setCmd(
+      btns.waypoint,
+      appendWaypointMode ? `+轉折點中 (${wpCount})` : `+新增轉折點 (${wpCount})`,
+      appendWaypointMode ? 'warn-active' : '',
+    );
+    setCmd(btns.ai, isAuto ? rules.labels.aiAuto : '手動航路', isAuto ? 'active' : '');
+    setCmd(btns.speed, speedOrderLabel[ent.orders.speedOrder]);
+    setCmd(
+      btns.holdFire,
+      ent.orders.holdFire ? '已停火' : rules.labels.holdFire,
+      ent.orders.holdFire ? 'warn-active' : '',
+    );
+    setCmd(btns.stance, `態勢：${stance?.shortLabel ?? ''}`, ent.stance.isDisordered ? 'warn-active' : '');
+    setCmd(btns.clearWaypoints, '清除航路');
+    setCmd(btns.clearTarget, '解除目標');
+    btns.clearWaypoints.style.display = wpCount > 0 ? '' : 'none';
+    btns.clearTarget.style.display = target?.alive ? '' : 'none';
   }
 }

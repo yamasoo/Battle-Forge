@@ -217,11 +217,17 @@ export class ForgeView {
     const tplEntries = Object.values(pack.templates);
     const renderRosterSide = (title: string, roster: CustomRosterEntry[], isBlue: boolean) => {
       const list = h('div', { className: 'bf-roster-list' });
-      let totalCost = 0;
+      const titleEl = h('div', { className: 'bf-card-title' });
+      const updateTitle = () => {
+        const total = roster.reduce((sum, row) => {
+          const tpl = pack.templates[row.templateId];
+          return tpl ? sum + computeTemplateCost(pack, tpl) * row.count : sum;
+        }, 0);
+        titleEl.textContent = `${title}（總戰力 ${total} pt）`;
+      };
+      updateTitle();
 
       roster.forEach((row, idx) => {
-        const tpl = pack.templates[row.templateId];
-        if (tpl) totalCost += computeTemplateCost(pack, tpl) * row.count;
 
         const tplSel = h(
           'select',
@@ -229,7 +235,7 @@ export class ForgeView {
             className: 'bf-select',
             onChange: (e: Event) => {
               row.templateId = (e.target as HTMLSelectElement).value;
-              this.render();
+              updateTitle();
             },
           },
           ...tplEntries.map((t) =>
@@ -257,8 +263,11 @@ export class ForgeView {
           max: 8,
           value: row.count,
           onChange: (e: Event) => {
-            row.count = Math.max(1, Math.min(8, Number((e.target as HTMLInputElement).value) || 1));
-            this.render();
+            // Leaving the field by clicking a button must not rebuild that button mid-click
+            const input = e.target as HTMLInputElement;
+            row.count = Math.max(1, Math.min(8, Math.round(Number(input.value)) || 1));
+            input.value = String(row.count);
+            updateTitle();
           },
         });
 
@@ -290,7 +299,7 @@ export class ForgeView {
         h(
           'div',
           { className: 'bf-card-head-row' },
-          h('div', { className: 'bf-card-title' }, `${title}（總戰力 ${totalCost} pt）`),
+          titleEl,
           h(
             'button',
             {

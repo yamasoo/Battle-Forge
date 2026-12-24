@@ -1,8 +1,7 @@
 import type {
   DataPack,
-  FloatingText,
   FormationEntity,
-  ImpactEffect,
+  ImpactKind,
   Projectile,
   WeaponMount,
   WeaponSpec,
@@ -11,13 +10,14 @@ import {
   angleDiff,
   clamp,
   dist,
+  distToOrientedBox,
   getHitArc,
   headingTo,
-  pointInOrientedBox,
   SeededRng,
+  segmentOrientedBoxEntry,
 } from './math';
-import { CombatEventBus } from './eventBus';
-import { getActiveFormation, getSubsystemFactor } from './physics';
+import type { CombatEventBus, VisualCueBus } from './eventBus';
+import { getActiveFormation, getCohesionFactor, getSubsystemFactor } from './physics';
 import { getTerrainModifiersAt } from './terrain';
 
 export interface CombatContext {
@@ -25,13 +25,11 @@ export interface CombatContext {
   pack: DataPack;
   entities: FormationEntity[];
   projectiles: Projectile[];
-  floatingTexts: FloatingText[];
-  impacts: ImpactEffect[];
+  visuals: VisualCueBus;
   eventBus: CombatEventBus;
   rng: SeededRng;
   terrain: DataPack['scenarios'][number]['terrain'];
   nextProjectileId: () => number;
-  nextEffectId: () => number;
 }
 
 function isTargetInMountArc(
@@ -47,6 +45,7 @@ function isTargetInMountArc(
   return rel >= (28 * Math.PI) / 180 && rel <= (152 * Math.PI) / 180;
 }
 
+/** `chance` thins out frequent labels on the display side, without touching the battle RNG. */
 export function spawnFloatingText(
   ctx: CombatContext,
   text: string,
@@ -54,44 +53,22 @@ export function spawnFloatingText(
   y: number,
   color: string,
   scale = 1.0,
+  chance?: number,
 ): void {
-  ctx.floatingTexts.push({
-    id: ctx.nextEffectId(),
-    text,
-    x,
-    y,
-    color,
-    age: 0,
-    duration: 2.4,
-    scale,
-  });
-  if (ctx.floatingTexts.length > 60) {
-    ctx.floatingTexts.shift();
-  }
+  ctx.visuals.emit({ type: 'text', text, x, y, color, scale, chance });
 }
 
 export function spawnImpact(
   ctx: CombatContext,
-  kind: ImpactEffect['kind'],
+  kind: ImpactKind,
   x: number,
   y: number,
   radius: number,
   angle = 0,
   duration = 1.4,
+  jitter?: number,
 ): void {
-  ctx.impacts.push({
-    id: ctx.nextEffectId(),
-    kind,
-    x,
-    y,
-    angle,
-    radius,
-    age: 0,
-    duration,
-  });
-  if (ctx.impacts.length > 140) {
-    ctx.impacts.shift();
-  }
+  ctx.visuals.emit({ type: 'impact', kind, x, y, radius, angle, duration, jitter });
 }
 
 export function tryFireWeapons(
@@ -111,7 +88,8 @@ export function tryFireWeapons(
   );
   const offenseFactor = getSubsystemFactor(attacker, 'firepower');
   const commandFactor = getSubsystemFactor(attacker, 'commandEfficiency');
-  const reloadRate = 0.55 + 0.45 * offenseFactor * commandFactor;
+  const reloadRate =
+    (0.55 + 0.45 * offenseFactor * commandFactor) * getCohesionFactor(attacker, ctx.pack.rules);
 
   attacker.inMelee = false;
 
@@ -249,15 +227,10 @@ function resolveChargeOrMelee(
 
   if (spec.kind === 'melee') {
     const meleeMult = formAtt.modifiers.meleeAttack ?? 1.0;
-    const arcMult =
-      hitArc === 'rear'
-        ? ctx.pack.rules.rearDamageMult
-        : hitArc === 'flank'
-          ? ctx.pack.rules.flankDamageMult
-          : 1.0;
+    // The flank / rear multiplier is applied once, in applyHitToEntity
     applyHitToEntity(ctx, attacker, defender, {
-      damage: spec.damage * meleeMult * arcMult,
-      cohesionDamage: spec.cohesionDamage * meleeMult * arcMult,
+      damage: spec.damage * meleeMult,
+      cohesionDamage: spec.cohesionDamage * meleeMult,
       shockMorale: spec.shockMorale ?? 0,
       penetration: spec.penetration,
       subsystemChance: spec.subsystemChance,
@@ -305,9 +278,11 @@ function resolveChargeOrMelee(
       x: defender.transform.x,
       y: defender.transform.y,
     });
+    resolveUnitState(ctx, attacker, defender);
     return;
   }
 
+  // Shock is the one part applyHitToEntity does not scale by arc, so it is scaled here
   const arcMult =
     hitArc === 'rear'
       ? ctx.pack.rules.rearDamageMult
@@ -317,8 +292,8 @@ function resolveChargeOrMelee(
 
   // Psychological shock morale wave from heavy cavalry collision
   const shockMorale = (spec.shockMorale ?? 22) * momentumBonus * arcMult * (defender.stance.isDisordered ? 1.45 : 1.0) / chargeDefense;
-  const dmg = (spec.damage * momentumBonus * arcMult) / chargeDefense;
-  const cohDmg = (spec.cohesionDamage * momentumBonus * arcMult) / chargeDefense;
+  const dmg = (spec.damage * momentumBonus) / chargeDefense;
+  const cohDmg = (spec.cohesionDamage * momentumBonus) / chargeDefense;
 
   if (shockMorale >= 14) {
     spawnFloatingText(ctx, '騎兵震撼！', defender.transform.x, defender.transform.y - 44, '#fb923c', 1.25);
@@ -349,54 +324,51 @@ function resolveChargeOrMelee(
   attacker.chargeMomentum = 0;
 }
 
+const BLAST_KINDS: ReadonlySet<WeaponSpec['kind']> = new Set(['shell', 'artillery', 'torpedo', 'plasma']);
+
+function hitPadding(kind: WeaponSpec['kind']): number {
+  return kind === 'torpedo' ? 28 : kind === 'volley' ? 14 : 22;
+}
+
 export function updateProjectiles(ctx: CombatContext, dt: number): void {
   const { projectiles, entities } = ctx;
 
   for (let i = projectiles.length - 1; i >= 0; i--) {
     const p = projectiles[i];
-    if (!p.alive) {
-      projectiles.splice(i, 1);
-      continue;
-    }
+    const stepTime = Math.min(dt, Math.max(0, p.maxDist - p.traveled) / Math.max(1e-6, p.speed));
+    const nextX = p.x + p.vx * stepTime;
+    const nextY = p.y + p.vy * stepTime;
 
-    const stepDist = p.speed * dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.traveled += stepDist;
-
+    // Test the whole path covered this step so fast rounds cannot skip over thin units
     let hitEntity: FormationEntity | null = null;
-    const hitPad = p.kind === 'torpedo' ? 28 : p.kind === 'volley' ? 14 : 22;
-
+    let hitAt = Infinity;
     for (const ent of entities) {
       if (!ent.alive || ent.faction === p.faction) continue;
-      const maxDim = Math.max(ent.geometry.currentLength, ent.geometry.currentWidth) * 0.65 + hitPad;
-      const dx = p.x - ent.transform.x;
-      const dy = p.y - ent.transform.y;
-      if (dx * dx + dy * dy > maxDim * maxDim) continue;
-
-      if (
-        pointInOrientedBox(
-          p.x,
-          p.y,
-          ent.transform.x,
-          ent.transform.y,
-          ent.transform.angle,
-          ent.geometry.currentLength,
-          ent.geometry.currentWidth,
-          hitPad,
-        )
-      ) {
+      const entry = segmentOrientedBoxEntry(
+        p.x,
+        p.y,
+        nextX,
+        nextY,
+        ent.transform.x,
+        ent.transform.y,
+        ent.transform.angle,
+        ent.geometry.currentLength,
+        ent.geometry.currentWidth,
+        hitPadding(p.kind),
+      );
+      if (entry !== null && entry < hitAt) {
+        hitAt = entry;
         hitEntity = ent;
-        break;
       }
     }
 
+    const travel = hitEntity ? hitAt : 1;
+    p.x += (nextX - p.x) * travel;
+    p.y += (nextY - p.y) * travel;
+    p.traveled += p.speed * stepTime * travel;
+
     if (hitEntity) {
       const attacker = entities.find((e) => e.id === p.ownerId) ?? null;
-      const hitArc = getHitArc(hitEntity.transform, hitEntity.transform.angle, {
-        x: p.startX,
-        y: p.startY,
-      });
       applyHitToEntity(ctx, attacker, hitEntity, {
         damage: p.damage,
         cohesionDamage: p.cohesionDamage,
@@ -404,23 +376,47 @@ export function updateProjectiles(ctx: CombatContext, dt: number): void {
         penetration: p.penetration,
         subsystemChance: p.subsystemChance,
         caliberLabel: p.caliberLabel,
-        hitArc,
+        hitArc: getHitArc(hitEntity.transform, hitEntity.transform.angle, { x: p.startX, y: p.startY }),
         kind: p.kind,
       });
+      applyBlast(ctx, p, hitEntity);
       p.alive = false;
       projectiles.splice(i, 1);
-      continue;
-    }
-
-    if (p.traveled >= p.maxDist) {
+    } else if (p.traveled >= p.maxDist - 1e-6) {
       if (p.kind === 'shell') {
         spawnImpact(ctx, 'splash', p.x, p.y, p.splashRadius * 0.65, 0, 1.8);
       } else if (p.kind === 'artillery') {
         spawnImpact(ctx, 'explosion', p.x, p.y, p.splashRadius * 0.6, 0, 1.3);
       }
+      // A torpedo that runs out of fuel sinks instead of exploding
+      if (p.kind !== 'torpedo') applyBlast(ctx, p, null);
       p.alive = false;
       projectiles.splice(i, 1);
     }
+  }
+}
+
+/** Blast damage to enemies near the point of impact, fading to nothing at `splashRadius`. */
+function applyBlast(ctx: CombatContext, p: Projectile, directHit: FormationEntity | null): void {
+  if (!BLAST_KINDS.has(p.kind) || p.splashRadius <= 0) return;
+  const attacker = ctx.entities.find((e) => e.id === p.ownerId) ?? null;
+  for (const ent of ctx.entities) {
+    if (!ent.alive || ent === directHit || ent.faction === p.faction) continue;
+    const { x, y, angle } = ent.transform;
+    const d = distToOrientedBox(p.x, p.y, x, y, angle, ent.geometry.currentLength, ent.geometry.currentWidth);
+    if (d >= p.splashRadius) continue;
+    const mult = ctx.pack.rules.splashDamageMult * (1 - d / p.splashRadius);
+    applyHitToEntity(ctx, attacker, ent, {
+      damage: p.damage * mult,
+      cohesionDamage: p.cohesionDamage * mult,
+      shockMorale: p.shockMorale * mult,
+      penetration: p.penetration,
+      subsystemChance: p.subsystemChance * mult,
+      caliberLabel: p.caliberLabel,
+      hitArc: getHitArc(ent.transform, angle, p),
+      kind: p.kind,
+      isBlast: true,
+    });
   }
 }
 
@@ -437,6 +433,7 @@ export function applyHitToEntity(
     caliberLabel: string;
     hitArc: 'front' | 'flank' | 'rear';
     kind: WeaponSpec['kind'];
+    isBlast?: boolean;
   },
 ): void {
   const rules = ctx.pack.rules;
@@ -467,6 +464,10 @@ export function applyHitToEntity(
       0,
       defender.stats.maxCohesion,
     );
+    if (hit.isBlast) {
+      resolveUnitState(ctx, defender, attacker);
+      return;
+    }
     spawnImpact(
       ctx,
       defender.domain === 'space' ? 'shield_hit' : 'splash',
@@ -476,16 +477,16 @@ export function applyHitToEntity(
       0,
       0.9,
     );
-    if (ctx.rng.next() < 0.45) {
-      spawnFloatingText(
-        ctx,
-        rules.labels.ricochet,
-        defender.transform.x,
-        defender.transform.y - 24,
-        '#94a3b8',
-        0.92,
-      );
-    }
+    spawnFloatingText(
+      ctx,
+      rules.labels.ricochet,
+      defender.transform.x,
+      defender.transform.y - 24,
+      '#94a3b8',
+      0.92,
+      0.45,
+    );
+    resolveUnitState(ctx, defender, attacker);
     return;
   }
 
@@ -498,32 +499,30 @@ export function applyHitToEntity(
     artVuln = defForm.modifiers.artilleryVulnerability;
   }
 
-  const finalDamage = hit.damage * arcMult * artVuln;
+  // A shield soaks up most of the damage until it is drained
+  const shielded = rules.cohesionRole === 'shield' && defender.stats.cohesion > 0;
+  const finalDamage = hit.damage * arcMult * artVuln * (shielded ? 1 - rules.shieldAbsorb : 1);
   const finalCohesion = hit.cohesionDamage * arcMult * artVuln + hit.shockMorale;
 
   defender.stats.integrity = clamp(defender.stats.integrity - finalDamage, 0, defender.stats.maxIntegrity);
   defender.stats.cohesion = clamp(defender.stats.cohesion - finalCohesion, 0, defender.stats.maxCohesion);
 
-  if (defender.stats.maxTroopCount !== undefined) {
-    defender.stats.troopCount = Math.max(
-      0,
-      Math.round((defender.stats.integrity / defender.stats.maxIntegrity) * defender.stats.maxTroopCount),
-    );
-  }
-
-  if (defender.domain === 'naval' && ctx.rng.next() < 0.28) {
+  if (!hit.isBlast && defender.domain === 'naval' && ctx.rng.next() < 0.28) {
     defender.onFire = clamp(defender.onFire + 0.35, 0, 1);
   }
 
-  spawnImpact(
-    ctx,
-    hit.kind === 'torpedo' ? 'catastrophic' : hit.kind === 'melee' ? 'charge_clash' : 'explosion',
-    defender.transform.x + ctx.rng.range(-18, 18),
-    defender.transform.y + ctx.rng.range(-18, 18),
-    hit.kind === 'torpedo' ? 85 : 44,
-    0,
-    hit.kind === 'torpedo' ? 2.1 : 1.15,
-  );
+  if (!hit.isBlast) {
+    spawnImpact(
+      ctx,
+      shielded ? 'shield_hit' : hit.kind === 'torpedo' ? 'catastrophic' : hit.kind === 'melee' ? 'charge_clash' : 'explosion',
+      defender.transform.x,
+      defender.transform.y,
+      hit.kind === 'torpedo' ? 85 : 44,
+      0,
+      hit.kind === 'torpedo' ? 2.1 : 1.15,
+      18,
+    );
+  }
 
   const isFlankOrRear = hit.hitArc !== 'front' && defender.domain === 'land';
   const floatLabel =
@@ -533,9 +532,11 @@ export function applyHitToEntity(
         ? rules.labels.flankHit
         : hit.kind === 'torpedo'
           ? `${hit.caliberLabel}命中`
-          : rules.labels.penetrate;
-  const floatColor = hit.kind === 'torpedo' || isFlankOrRear ? '#fbbf24' : '#f87171';
-  spawnFloatingText(ctx, floatLabel, defender.transform.x, defender.transform.y - 28, floatColor, hit.kind === 'torpedo' ? 1.25 : 1.0);
+          : shielded
+            ? '護盾吸收'
+            : rules.labels.penetrate;
+  const floatColor = hit.kind === 'torpedo' || isFlankOrRear ? '#fbbf24' : shielded ? '#7dd3fc' : '#f87171';
+  if (!hit.isBlast) spawnFloatingText(ctx, floatLabel, defender.transform.x, defender.transform.y - 28, floatColor, hit.kind === 'torpedo' ? 1.25 : 1.0);
 
   if (defender.subsystems.length > 0 && ctx.rng.next() < hit.subsystemChance) {
     const sub = defender.subsystems[Math.floor(ctx.rng.next() * defender.subsystems.length)];
@@ -581,7 +582,7 @@ export function applyHitToEntity(
         y: defender.transform.y,
       });
     }
-  } else if (hit.kind === 'torpedo' || finalDamage >= 16) {
+  } else if (!hit.isBlast && (hit.kind === 'torpedo' || finalDamage >= 16)) {
     ctx.eventBus.emit({
       time: ctx.time,
       type: 'hit_penetrate',
@@ -596,42 +597,60 @@ export function applyHitToEntity(
     });
   }
 
-  if (defender.stats.integrity <= 0) {
-    defender.alive = false;
-    defender.onFire = 1.0;
-    spawnImpact(ctx, 'catastrophic', defender.transform.x, defender.transform.y, 130, 0, 3.0);
-    spawnFloatingText(ctx, rules.labels.destroyed, defender.transform.x, defender.transform.y - 38, '#ef4444', 1.45);
+  resolveUnitState(ctx, defender, attacker);
+}
+
+/**
+ * Take a unit out of the battle once its integrity or (where cohesion means morale)
+ * its cohesion is spent. Every source of damage has to go through here.
+ */
+export function resolveUnitState(
+  ctx: CombatContext,
+  unit: FormationEntity,
+  attacker: FormationEntity | null,
+): void {
+  if (!unit.alive) return;
+  const rules = ctx.pack.rules;
+  const { stats } = unit;
+  const prefix = unit.faction === 'red' ? '敵 ' : '';
+  const { x, y } = unit.transform;
+
+  if (stats.maxTroopCount !== undefined) {
+    stats.troopCount = Math.round((stats.integrity / Math.max(1, stats.maxIntegrity)) * stats.maxTroopCount);
+  }
+
+  if (stats.integrity <= 0) {
+    unit.alive = false;
+    unit.onFire = 1.0;
+    spawnImpact(ctx, 'catastrophic', x, y, 130, 0, 3.0);
+    spawnFloatingText(ctx, rules.labels.destroyed, x, y - 38, '#ef4444', 1.45);
     ctx.eventBus.emit({
       time: ctx.time,
       type: 'unit_destroyed',
-      faction: defender.faction,
-      entityId: defender.id,
+      faction: unit.faction,
+      entityId: unit.id,
       targetId: attacker?.id,
       severity: 1.0,
-      text: `${prefix}${defender.name}：${rules.labels.destroyed}！`,
+      text: `${prefix}${unit.name}：${rules.labels.destroyed}！`,
       focusWeight: 100,
-      x: defender.transform.x,
-      y: defender.transform.y,
+      x,
+      y,
     });
-  } else if (
-    defender.domain === 'land' &&
-    !defender.routing &&
-    defender.stats.cohesion <= rules.cohesionRouteThreshold
-  ) {
-    defender.routing = true;
-    defender.alive = false;
-    spawnFloatingText(ctx, rules.labels.destroyed, defender.transform.x, defender.transform.y - 36, '#fb923c', 1.35);
+  } else if (rules.cohesionRole === 'rout' && stats.cohesion <= rules.cohesionRouteThreshold) {
+    unit.routing = true;
+    unit.alive = false;
+    spawnFloatingText(ctx, rules.labels.destroyed, x, y - 36, '#fb923c', 1.35);
     ctx.eventBus.emit({
       time: ctx.time,
       type: 'unit_routing',
-      faction: defender.faction,
-      entityId: defender.id,
+      faction: unit.faction,
+      entityId: unit.id,
       targetId: attacker?.id,
       severity: 0.95,
-      text: `${prefix}${defender.name} 士氣崩潰、全團${rules.labels.destroyed}！`,
+      text: `${prefix}${unit.name} 士氣崩潰、全團${rules.labels.destroyed}！`,
       focusWeight: 95,
-      x: defender.transform.x,
-      y: defender.transform.y,
+      x,
+      y,
     });
   }
 }

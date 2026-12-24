@@ -16,6 +16,9 @@ export type OrderMode = 'ai_auto' | 'manual' | 'division';
 
 export type DivisionFormationId = 'line_ahead' | 'line_abreast' | 'echelon' | 'wedge';
 
+/** What `stats.cohesion` means in a domain, and what happens when it runs out. */
+export type CohesionRole = 'rout' | 'crew' | 'shield';
+
 export type TerrainKind = 'open' | 'hill' | 'forest' | 'river' | 'shoal' | 'reef' | 'asteroid' | 'nebula';
 
 export interface Vec2 {
@@ -191,6 +194,14 @@ export interface TerrainPatch {
   elevation?: number;
 }
 
+/** Viewport widths in logical meters used when the camera frames something. */
+export interface CameraDistances {
+  follow: number;
+  highlight: number;
+  track: number;
+  focus: number;
+}
+
 export interface DomainRules {
   domain: DomainId;
   title: string;
@@ -210,6 +221,16 @@ export interface DomainRules {
   flankDamageMult: number;
   rearDamageMult: number;
   cohesionRouteThreshold: number;
+  cohesionRole: CohesionRole;
+  /** 'crew' only: reload and turn multiplier at zero cohesion. */
+  crewEfficiencyFloor: number;
+  /** 'shield' only: share of hull damage absorbed while the shield holds (0..1). */
+  shieldAbsorb: number;
+  /** Share of a direct hit's damage dealt at the centre of a blast (0..1). */
+  splashDamageMult: number;
+  /** Preferred engagement distance, as a share of the primary weapon's range. */
+  engageRangeRatio: number;
+  camera: CameraDistances;
   labels: {
     unitTab: string;
     followBtn: string;
@@ -314,6 +335,8 @@ export type CombatEventType =
   | 'formation_change'
   | 'unit_routing'
   | 'unit_destroyed'
+  | 'flagship_succession'
+  | 'battle_ended'
   | 'order_issued';
 
 export interface CombatEvent {
@@ -331,8 +354,16 @@ export interface CombatEvent {
   y: number;
 }
 
+export type ImpactKind =
+  | 'splash'
+  | 'explosion'
+  | 'catastrophic'
+  | 'muzzle'
+  | 'volley_smoke'
+  | 'shield_hit'
+  | 'charge_clash';
+
 export interface FloatingText {
-  id: number;
   text: string;
   x: number;
   y: number;
@@ -343,12 +374,42 @@ export interface FloatingText {
 }
 
 export interface ImpactEffect {
-  id: number;
-  kind: 'splash' | 'explosion' | 'catastrophic' | 'muzzle' | 'volley_smoke' | 'shield_hit' | 'charge_clash';
+  kind: ImpactKind;
   x: number;
   y: number;
   angle: number;
   radius: number;
   age: number;
   duration: number;
+}
+
+/**
+ * Presentation-only hints from the simulation. The engine never stores or reads
+ * them back, so a headless run pays nothing for them.
+ */
+export type VisualCue =
+  | { type: 'text'; text: string; x: number; y: number; color: string; scale: number; chance?: number }
+  | {
+      type: 'impact';
+      kind: ImpactKind;
+      x: number;
+      y: number;
+      radius: number;
+      angle: number;
+      duration: number;
+      jitter?: number;
+    };
+
+export interface SideSummary {
+  total: number;
+  alive: number;
+  /** Remaining integrity of surviving units over the side's starting integrity (0..1). */
+  strength: number;
+}
+
+export interface BattleOutcome {
+  winner: FactionId | 'draw';
+  time: number;
+  blue: SideSummary;
+  red: SideSummary;
 }

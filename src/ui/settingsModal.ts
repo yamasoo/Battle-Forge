@@ -1,4 +1,5 @@
 import type { DataPack } from '../types';
+import { parseDataPack } from '../engine/forgeStore';
 import type { RenderOptions } from '../render/renderer';
 import { h } from './dom';
 
@@ -8,6 +9,7 @@ export interface SettingsModalParams {
   currentPack: DataPack;
   onThemeChange: (theme: 'dark' | 'paper') => void;
   onRenderOptionsChange: (opts: RenderOptions) => void;
+  formatDistance: (logicalMeters: number) => string;
   onRestart: () => void;
   onImportPack: (pack: DataPack) => void;
   onNotify: (msg: string) => void;
@@ -15,6 +17,8 @@ export interface SettingsModalParams {
 
 export function openSettingsModal(params: SettingsModalParams): void {
   const close = () => backdrop.remove();
+  const { minZoomMeters, maxZoomMeters } = params.currentPack.rules;
+  const zoomRange = `${params.formatDistance(minZoomMeters)} ↔ ${params.formatDistance(maxZoomMeters)}`;
 
   const jsonArea = h('textarea', {
     className: 'bf-textarea',
@@ -85,7 +89,7 @@ export function openSettingsModal(params: SettingsModalParams): void {
       h(
         'div',
         { className: 'bf-field-desc' },
-        '拖曳畫面平移、滾輪縮放（50m ↔ 5km）。點擊我方單位選取；點擊空白處下達航路；點擊敵方單位指定集火目標；右側可切換「全体 / 單位 / 見せ場（自動高光鏡頭）」。',
+        `拖曳畫面平移、滾輪縮放（${zoomRange}）。點擊我方單位選取；點擊空白處下達航路；點擊敵方單位指定集火目標；右側可切換「全局／跟隨／高光（自動高光鏡頭）」。`,
       ),
     ),
     h(
@@ -129,9 +133,11 @@ export function openSettingsModal(params: SettingsModalParams): void {
             className: 'bf-icon-btn',
             onClick: () => {
               try {
-                const parsed = JSON.parse(jsonArea.value) as DataPack;
-                if (!parsed.rules || !parsed.formations || !parsed.weapons || !parsed.templates || !parsed.scenarios?.length) {
-                  throw new Error('缺少必要欄位（rules / formations / weapons / templates / scenarios）');
+                const { pack: parsed, errors } = parseDataPack(JSON.parse(jsonArea.value));
+                if (!parsed) {
+                  const more = errors.length > 3 ? `（另有 ${errors.length - 3} 項）` : '';
+                  params.onNotify(`資料包有誤：${errors.slice(0, 3).join('；')}${more}`);
+                  return;
                 }
                 params.onImportPack(parsed);
                 params.onNotify(`已套用自訂資料包：${parsed.rules.title}`);

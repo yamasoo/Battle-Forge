@@ -18,6 +18,12 @@
     "flankDamageMult": 1.3,
     "rearDamageMult": 1.65,
     "cohesionRouteThreshold": 10,
+    "cohesionRole": "shield",
+    "crewEfficiencyFloor": 0.55,
+    "shieldAbsorb": 0.7,
+    "splashDamageMult": 0.35,
+    "engageRangeRatio": 0.6,
+    "camera": { "follow": 1200, "highlight": 950, "track": 1500, "focus": 2200 },
     "labels": {
       "unitTab": "艦",
       "followBtn": "跟隨",

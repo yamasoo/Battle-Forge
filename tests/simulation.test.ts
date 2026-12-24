@@ -19,6 +19,7 @@ describe('Battle-Forge Headless Simulation Engine', () => {
     const landPack = getDataPack('land');
     const sim = new BattleSimulation(landPack, 0, 42);
     const inf = sim.getEntity('l_b_inf1')!;
+    for (const e of sim.entities) e.orders.holdFire = true; // nobody gets shot mid-drill
     expect(inf.stance.currentId).toBe('line');
     const lineWidth = inf.geometry.currentWidth;
 

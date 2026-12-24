@@ -58,12 +58,50 @@ export function getHitArc(
 }
 
 /**
- * Check if a point (px, py) lies inside a rotated bounding box centered at (cx, cy).
- * Note: entity facing angle aligns with `length` (bow/stern or depth) in naval/space,
- * and `length` = depth / `width` = frontage in land.
- * In local coords: forward axis (+X) has half-extent `length / 2`, right axis (+Y) has half-extent `width / 2`.
+ * Where along the segment (x0, y0) -> (x1, y1) a rotated box centred at (cx, cy) is first
+ * touched, as a fraction 0..1, or null if it is missed. The box's `length` runs along its
+ * facing angle (bow to stern, or depth on land) and `width` across it (beam or frontage).
  */
-export function pointInOrientedBox(
+export function segmentOrientedBoxEntry(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  cx: number,
+  cy: number,
+  angle: number,
+  length: number,
+  width: number,
+  padding = 0,
+): number | null {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const startX = (x0 - cx) * cos + (y0 - cy) * sin;
+  const startY = -(x0 - cx) * sin + (y0 - cy) * cos;
+  const dirX = (x1 - x0) * cos + (y1 - y0) * sin;
+  const dirY = -(x1 - x0) * sin + (y1 - y0) * cos;
+
+  let enter = 0;
+  let exit = 1;
+  for (const [start, dir, half] of [
+    [startX, dirX, length * 0.5 + padding],
+    [startY, dirY, width * 0.5 + padding],
+  ]) {
+    if (Math.abs(dir) < 1e-9) {
+      if (Math.abs(start) > half) return null;
+      continue;
+    }
+    const a = (-half - start) / dir;
+    const b = (half - start) / dir;
+    enter = Math.max(enter, Math.min(a, b));
+    exit = Math.min(exit, Math.max(a, b));
+    if (enter > exit) return null;
+  }
+  return enter;
+}
+
+/** Distance from a point to the edge of an oriented box (0 when inside). */
+export function distToOrientedBox(
   px: number,
   py: number,
   cx: number,
@@ -71,17 +109,14 @@ export function pointInOrientedBox(
   angle: number,
   length: number,
   width: number,
-  padding = 0,
-): boolean {
-  const dx = px - cx;
-  const dy = py - cy;
-  const cos = Math.cos(-angle);
-  const sin = Math.sin(-angle);
-  const localX = dx * cos - dy * sin;
-  const localY = dx * sin + dy * cos;
-  return (
-    Math.abs(localX) <= length * 0.5 + padding &&
-    Math.abs(localY) <= width * 0.5 + padding
+): number {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const localX = (px - cx) * cos + (py - cy) * sin;
+  const localY = -(px - cx) * sin + (py - cy) * cos;
+  return Math.hypot(
+    Math.max(0, Math.abs(localX) - length * 0.5),
+    Math.max(0, Math.abs(localY) - width * 0.5),
   );
 }
 
