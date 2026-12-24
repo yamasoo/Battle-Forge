@@ -142,7 +142,13 @@ describe('Damage model', () => {
     const inf = sim.getEntity('r')!;
     expect(inf.stats.integrity).toBeGreaterThan(0);
     expect(inf.stats.integrity).toBeLessThan(60);
-    expect(inf.routing).toBe(true); // broken by morale, not wiped out
+    // Phase 2: morale now gives a 2s wavering countdown before the regiment breaks
+    expect(inf.alive).toBe(true);
+    expect(inf.routing).toBe(false);
+    expect(inf.wavering).toBeGreaterThan(0);
+    run(sim, 2.2);
+    expect(inf.routing).toBe(true);
+    expect(inf.alive).toBe(false);
   });
 
   it('hits a thin line with a round that crosses it within one step', () => {

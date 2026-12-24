@@ -10,12 +10,22 @@ import type {
 import { DIVISION_FORMATIONS } from '../engine/division';
 import {
   buildCustomScenario,
+  buildTerrainPreset,
+  computeRosterCost,
   computeTemplateCost,
+  CUSTOM_ROSTER_BUDGET,
+  loadForgeRosters,
+  saveForgeRosters,
+  terrainPresetOptions,
   type CustomRosterEntry,
+  type TerrainPresetId,
+  uniqueDiyId,
   upsertUnitTemplate,
   upsertWeaponSpec,
 } from '../engine/forgeStore';
+import { formatStars, getScenarioRecord } from '../app/records';
 import { clearChildren, h } from './dom';
+import { trapModal } from './modal';
 
 export type ForgeTab = 'scenarios' | 'designer' | 'weapons';
 
@@ -31,11 +41,15 @@ export interface ForgeViewCallbacks {
 
 export class ForgeView {
   private backdrop: HTMLElement | null = null;
+  private untrap: (() => void) | null = null;
   private activeTab: ForgeTab = 'scenarios';
   private cb: ForgeViewCallbacks;
 
   private blueRoster: CustomRosterEntry[] = [];
   private redRoster: CustomRosterEntry[] = [];
+  private terrainPreset: TerrainPresetId = 'default';
+  private blueSide: 'south' | 'north' = 'south';
+  private rosterBudget = CUSTOM_ROSTER_BUDGET;
   private editingTemplateId = '';
   private editingWeaponId = '';
 
@@ -45,16 +59,38 @@ export class ForgeView {
 
   public open(initialTab: ForgeTab = 'scenarios'): void {
     this.activeTab = initialTab;
+    const stored = loadForgeRosters();
+    if (stored) {
+      this.blueRoster = stored.blue;
+      this.redRoster = stored.red;
+    }
     this.ensureDefaultRosters();
+    this.persistRosters();
     this.render();
   }
 
   public close(): void {
+    this.untrap?.();
+    this.untrap = null;
     if (this.backdrop) {
       this.backdrop.remove();
       this.backdrop = null;
     }
     this.cb.onClose();
+  }
+
+  private persistRosters(): void {
+    saveForgeRosters(this.blueRoster, this.redRoster);
+  }
+
+  private downloadJson(filename: string, data: unknown): void {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   private ensureDefaultRosters(): void {
@@ -90,6 +126,8 @@ export class ForgeView {
   }
 
   private render(): void {
+    this.untrap?.();
+    this.untrap = null;
     if (this.backdrop) this.backdrop.remove();
     const pack = this.cb.getPack();
 
@@ -133,6 +171,7 @@ export class ForgeView {
                     this.blueRoster = [];
                     this.redRoster = [];
                     this.ensureDefaultRosters();
+                    this.persistRosters();
                     this.render();
                   },
                 },
@@ -149,8 +188,15 @@ export class ForgeView {
             {
               className: 'bf-icon-btn',
               onClick: () => {
+                if (
+                  typeof window !== 'undefined' &&
+                  !window.confirm('確定要還原此領域為預設資料包？\n目前的自訂資料會保留一份本機備份（_backup）。')
+                ) {
+                  return;
+                }
                 this.cb.onResetDomainPack();
                 this.ensureDefaultRosters();
+                this.persistRosters();
                 this.render();
               },
             },
@@ -181,6 +227,7 @@ export class ForgeView {
 
     this.backdrop = h('div', { className: 'bf-modal-backdrop', onClick: () => this.close() }, panel);
     document.body.appendChild(this.backdrop);
+    this.untrap = trapModal(this.backdrop, { onClose: () => this.close() });
   }
 
   private renderScenariosTab(container: HTMLElement, pack: DataPack): void {
@@ -191,12 +238,16 @@ export class ForgeView {
     for (const sc of pack.scenarios) {
       const blueCount = sc.units.filter((u) => u.faction === 'blue').length;
       const redCount = sc.units.filter((u) => u.faction === 'red').length;
+      const rec = getScenarioRecord(sc.id);
       scenGrid.appendChild(
         h(
           'div',
           { className: 'bf-card' },
           h('div', { className: 'bf-card-title' }, sc.name),
           h('div', { className: 'bf-card-meta' }, `${sc.era ?? pack.rules.title} · 我方 ${blueCount} vs 敵方 ${redCount}`),
+          rec
+            ? h('div', { className: 'bf-scenario-record' }, `最佳 ${formatStars(rec.bestStars)} · 通關 ${rec.wins}/${rec.plays}`)
+            : null,
           h('div', { className: 'bf-card-desc' }, sc.description),
           h(
             'button',
@@ -215,17 +266,70 @@ export class ForgeView {
 
     // 2. Custom Skirmish Builder
     const tplEntries = Object.values(pack.templates);
+    const summaryEl = h('div', { className: 'bf-card-meta' });
+    const overEl = h('div', { className: 'bf-roster-over' });
+    const refreshCosts = () => {
+      const blueCost = computeRosterCost(pack, this.blueRoster);
+      const redCost = computeRosterCost(pack, this.redRoster);
+      summaryEl.textContent = `我方戰力 ${blueCost} / 敵方 ${redCost} / 上限 ${this.rosterBudget}`;
+      const over = blueCost > this.rosterBudget || redCost > this.rosterBudget;
+      overEl.textContent = over
+        ? `戰力超過上限：我方 ${blueCost}／敵方 ${redCost}（上限 ${this.rosterBudget} pt）`
+        : '';
+      overEl.style.display = over ? '' : 'none';
+    };
+
+    const terrainSel = h(
+      'select',
+      {
+        className: 'bf-select',
+        onChange: (e: Event) => {
+          this.terrainPreset = (e.target as HTMLSelectElement).value as TerrainPresetId;
+          this.persistRosters();
+        },
+      },
+      ...terrainPresetOptions(pack.rules.domain).map((opt) =>
+        h('option', { value: opt.id, selected: opt.id === this.terrainPreset ? true : undefined }, opt.label),
+      ),
+    );
+
+    const directionSel = h(
+      'select',
+      {
+        className: 'bf-select',
+        onChange: (e: Event) => {
+          this.blueSide = (e.target as HTMLSelectElement).value === 'north' ? 'north' : 'south';
+          this.persistRosters();
+        },
+      },
+      h('option', { value: 'south', selected: this.blueSide === 'south' ? true : undefined }, '我方南側北進'),
+      h('option', { value: 'north', selected: this.blueSide === 'north' ? true : undefined }, '我方北側南進'),
+    );
+
+    const budgetInput = h('input', {
+      className: 'bf-input bf-input-sm',
+      type: 'number',
+      min: 100,
+      value: this.rosterBudget,
+      onChange: (e: Event) => {
+        const input = e.target as HTMLInputElement;
+        this.rosterBudget = Math.max(100, Math.round(Number(input.value)) || CUSTOM_ROSTER_BUDGET);
+        input.value = String(this.rosterBudget);
+        refreshCosts();
+      },
+    });
+
     const renderRosterSide = (title: string, roster: CustomRosterEntry[], isBlue: boolean) => {
       const list = h('div', { className: 'bf-roster-list' });
       const titleEl = h('div', { className: 'bf-card-title' });
       const updateTitle = () => {
-        const total = roster.reduce((sum, row) => {
-          const tpl = pack.templates[row.templateId];
-          return tpl ? sum + computeTemplateCost(pack, tpl) * row.count : sum;
-        }, 0);
-        titleEl.textContent = `${title}（總戰力 ${total} pt）`;
+        titleEl.textContent = `${title}（總戰力 ${computeRosterCost(pack, roster)} pt）`;
       };
       updateTitle();
+      const rostersChanged = () => {
+        this.persistRosters();
+        refreshCosts();
+      };
 
       roster.forEach((row, idx) => {
 
@@ -236,6 +340,7 @@ export class ForgeView {
             onChange: (e: Event) => {
               row.templateId = (e.target as HTMLSelectElement).value;
               updateTitle();
+              rostersChanged();
             },
           },
           ...tplEntries.map((t) =>
@@ -243,12 +348,22 @@ export class ForgeView {
           ),
         );
 
+        const nameInput = h('input', {
+          className: 'bf-input',
+          value: row.divisionName,
+          onChange: (e: Event) => {
+            row.divisionName = (e.target as HTMLInputElement).value;
+            this.persistRosters();
+          },
+        });
+
         const formSel = h(
           'select',
           {
             className: 'bf-select',
             onChange: (e: Event) => {
               row.divisionFormation = (e.target as HTMLSelectElement).value as DivisionFormationId;
+              this.persistRosters();
             },
           },
           ...DIVISION_FORMATIONS.map((f) =>
@@ -268,6 +383,7 @@ export class ForgeView {
             row.count = Math.max(1, Math.min(8, Math.round(Number(input.value)) || 1));
             input.value = String(row.count);
             updateTitle();
+            rostersChanged();
           },
         });
 
@@ -276,6 +392,7 @@ export class ForgeView {
             'div',
             { className: 'bf-roster-row' },
             tplSel,
+            nameInput,
             countInput,
             formSel,
             h(
@@ -284,6 +401,7 @@ export class ForgeView {
                 className: 'bf-icon-btn',
                 onClick: () => {
                   roster.splice(idx, 1);
+                  this.persistRosters();
                   this.render();
                 },
               },
@@ -312,6 +430,7 @@ export class ForgeView {
                   divisionName: `${isBlue ? '我方' : '敵方'}第 ${roster.length + 1} 分隊`,
                   divisionFormation: 'line_ahead',
                 });
+                this.persistRosters();
                 this.render();
               },
             },
@@ -328,6 +447,23 @@ export class ForgeView {
       h('div', { className: 'bf-section-title' }, '自由編隊作戰（可使用 DIY 自訂單位）'),
       h(
         'div',
+        { className: 'bf-card' },
+        h('div', { className: 'bf-card-title' }, '戰場設定'),
+        h(
+          'div',
+          { className: 'bf-forge-row' },
+          h('span', { className: 'bf-forge-label' }, '地形預設'),
+          terrainSel,
+          h('span', { className: 'bf-forge-label' }, '部署方向'),
+          directionSel,
+          h('span', { className: 'bf-forge-label' }, '戰力上限（pt）'),
+          budgetInput,
+        ),
+        summaryEl,
+        overEl,
+      ),
+      h(
+        'div',
         { className: 'bf-two-col' },
         renderRosterSide('我方編隊（藍軍）', this.blueRoster, true),
         renderRosterSide('敵方編隊（紅軍）', this.redRoster, false),
@@ -340,10 +476,21 @@ export class ForgeView {
           {
             className: 'bf-cmd-btn active',
             onClick: () => {
+              refreshCosts();
+              const blueCost = computeRosterCost(pack, this.blueRoster);
+              const redCost = computeRosterCost(pack, this.redRoster);
+              if (blueCost > this.rosterBudget || redCost > this.rosterBudget) {
+                this.cb.onNotify(
+                  `戰力超過上限（我方 ${blueCost}／敵方 ${redCost}／上限 ${this.rosterBudget}），請調整編隊或提高上限`,
+                );
+                return;
+              }
               const customScen = buildCustomScenario(pack, {
                 name: `自由編隊會戰（${pack.rules.title}）`,
                 blueRoster: this.blueRoster,
                 redRoster: this.redRoster,
+                terrain: buildTerrainPreset(pack, this.terrainPreset),
+                blueSide: this.blueSide,
               });
               if (customScen.units.length < 2) {
                 this.cb.onNotify('請至少在雙方各配置 1 支單位');
@@ -357,6 +504,7 @@ export class ForgeView {
         ),
       ),
     );
+    refreshCosts();
   }
 
   private renderDesignerTab(container: HTMLElement, pack: DataPack): void {
@@ -426,7 +574,7 @@ export class ForgeView {
           className: 'bf-icon-btn',
           onClick: () => {
             const copy = JSON.parse(JSON.stringify(current)) as UnitTemplate;
-            copy.templateId = `${current.templateId}_diy_${Date.now().toString().slice(-3)}`;
+            copy.templateId = uniqueDiyId(current.templateId, Object.keys(pack.templates));
             copy.classLabel = `${current.classLabel}（改）`;
             upsertUnitTemplate(pack, copy);
             this.cb.onPackMutated(pack);
@@ -502,6 +650,18 @@ export class ForgeView {
           },
           '儲存模板設定',
         ),
+        h(
+          'button',
+          {
+            className: 'bf-icon-btn',
+            onClick: () => {
+              const filename = `battle-forge-template-${draft.templateId}.json`;
+              this.downloadJson(filename, draft);
+              this.cb.onNotify(`已下載模板 JSON：${filename}`);
+            },
+          },
+          '匯出 JSON',
+        ),
       ),
     );
 
@@ -553,7 +713,7 @@ export class ForgeView {
           className: 'bf-icon-btn',
           onClick: () => {
             const copy = JSON.parse(JSON.stringify(current)) as WeaponSpec;
-            copy.id = `${current.id}_diy_${Date.now().toString().slice(-3)}`;
+            copy.id = uniqueDiyId(current.id, Object.keys(pack.weapons));
             copy.name = `${current.name}（改）`;
             upsertWeaponSpec(pack, copy);
             this.cb.onPackMutated(pack);
@@ -610,6 +770,18 @@ export class ForgeView {
             },
           },
           '儲存武器參數',
+        ),
+        h(
+          'button',
+          {
+            className: 'bf-icon-btn',
+            onClick: () => {
+              const filename = `battle-forge-weapon-${draft.id}.json`;
+              this.downloadJson(filename, draft);
+              this.cb.onNotify(`已下載武器 JSON：${filename}`);
+            },
+          },
+          '匯出 JSON',
         ),
       ),
     );

@@ -1,5 +1,6 @@
 import type { FormationEntity, ImpactEffect, Projectile, TerrainPatch } from '../../types';
 import type { TrailNode } from '../particles';
+import { getDomainPalette } from '../theme';
 
 export function drawLandBackground(
   ctx: CanvasRenderingContext2D,
@@ -10,10 +11,12 @@ export function drawLandBackground(
   scale: number,
   terrain: TerrainPatch[],
 ): void {
+  const palette = getDomainPalette('land');
   // Parchment / olive tactical terrain map
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#2a3326');
-  grad.addColorStop(1, '#20281d');
+  grad.addColorStop(0, palette.backgroundTop);
+  grad.addColorStop(0.5, palette.backgroundMid);
+  grad.addColorStop(1, palette.backgroundBottom);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
@@ -24,7 +27,7 @@ export function drawLandBackground(
   const startY = Math.floor((camY - h / (2 * scale)) / gridMeters) * gridMeters;
   const endY = camY + h / (2 * scale);
 
-  ctx.strokeStyle = 'rgba(215, 224, 196, 0.06)';
+  ctx.strokeStyle = palette.gridLine;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let gx = startX; gx <= endX; gx += gridMeters) {
@@ -52,27 +55,29 @@ export function drawLandBackground(
 
     if (t.kind === 'hill') {
       const rings = 3;
+      const hill = palette.terrain.hill;
       for (let r = rings; r >= 1; r--) {
         const f = r / rings;
         ctx.beginPath();
         ctx.ellipse(0, 0, rx * f, ry * f, 0, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(130, 122, 86, ${0.12 + (1 - f) * 0.12})`;
+        ctx.fillStyle = hill.fill;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(204, 190, 140, 0.28)';
+        ctx.strokeStyle = hill.stroke;
         ctx.lineWidth = 1.2;
         ctx.stroke();
       }
     } else if (t.kind === 'forest') {
+      const forest = palette.terrain.forest;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(28, 68, 38, 0.52)';
+      ctx.fillStyle = forest.fill;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(74, 142, 88, 0.35)';
+      ctx.strokeStyle = forest.stroke;
       ctx.lineWidth = 1.4;
       ctx.stroke();
       // Stylized tree canopy dots
       if (rx > 18) {
-        ctx.fillStyle = 'rgba(52, 108, 62, 0.65)';
+        ctx.fillStyle = forest.detail ?? forest.stroke;
         for (let i = 0; i < 16; i++) {
           const a = (i / 16) * Math.PI * 2 + (i % 3) * 0.4;
           const distF = 0.25 + ((i * 37) % 10) * 0.065;
@@ -82,11 +87,12 @@ export function drawLandBackground(
         }
       }
     } else if (t.kind === 'river') {
+      const river = palette.terrain.river;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(34, 102, 148, 0.58)';
+      ctx.fillStyle = river.fill;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(125, 195, 232, 0.4)';
+      ctx.strokeStyle = river.stroke;
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
@@ -94,7 +100,7 @@ export function drawLandBackground(
     // Terrain label
     if (rx > 28) {
       ctx.rotate(-(t.angle ?? 0));
-      ctx.fillStyle = 'rgba(236, 229, 216, 0.5)';
+      ctx.fillStyle = palette.terrainLabel;
       ctx.font = '11px sans-serif';
       ctx.textAlign = 'center';
       const label = t.kind === 'hill' ? '高地' : t.kind === 'forest' ? '樹林' : t.kind === 'river' ? '河流' : '';
@@ -115,13 +121,14 @@ export function drawLandTrail(
   scale: number,
 ): void {
   // Marching dust clouds
+  const palette = getDomainPalette('land');
   for (const n of nodes) {
     const life = 1 - n.age / n.maxAge;
     if (life <= 0) continue;
     const sx = (n.x - camX) * scale + w * 0.5;
     const sy = (n.y - camY) * scale + h * 0.5;
     const r = Math.max(2, n.width * scale * 0.25 * (1.2 - life * 0.5));
-    ctx.fillStyle = `rgba(186, 168, 134, ${life * 0.22})`;
+    ctx.fillStyle = `rgba(${palette.trailRgb}, ${life * 0.22})`;
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fill();
@@ -150,7 +157,12 @@ export function drawLandEntity(
 
   const fillCol = ent.faction === 'blue' ? '#2563eb' : '#dc2626';
   const dotCol = ent.faction === 'blue' ? '#93c5fd' : '#fca5a5';
-  const borderCol = ent.stance.isDisordered ? '#f59e0b' : isSelected ? '#fde047' : '#e2e8f0';
+  const palette = getDomainPalette('land');
+  const borderCol = ent.stance.isDisordered
+    ? palette.unitOutlineWarn
+    : isSelected
+      ? palette.unitOutlineSelected
+      : palette.unitOutline;
 
   // Formation bounding block
   ctx.fillStyle = ent.stance.isDisordered ? 'rgba(245, 158, 11, 0.24)' : ent.faction === 'blue' ? 'rgba(37, 99, 235, 0.26)' : 'rgba(220, 38, 38, 0.26)';
@@ -170,7 +182,7 @@ export function drawLandEntity(
 
   if (!isDetailed) {
     // NATO tactical symbol inside block
-    ctx.strokeStyle = '#f8fafc';
+    ctx.strokeStyle = palette.unitDetail;
     ctx.lineWidth = 1.2;
     if (ent.unitClass === 'infantry') {
       ctx.beginPath();
@@ -187,7 +199,7 @@ export function drawLandEntity(
     } else {
       ctx.beginPath();
       ctx.arc(0, 0, Math.min(depthPx, frontPx) * 0.24, 0, Math.PI * 2);
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = palette.unitDetail;
       ctx.fill();
     }
   } else {

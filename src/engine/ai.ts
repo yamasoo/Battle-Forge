@@ -32,11 +32,41 @@ export function pickBestTarget(
   return best;
 }
 
-/** Distance the AI tries to fight at, derived from the unit's primary weapon. */
+/**
+ * Distance the AI tries to fight at: the longest ideal range among all mounted
+ * weapons that can still fire. Weapons with no ammo left are ignored.
+ */
 export function getEngageRange(entity: FormationEntity, pack: DataPack): number {
-  const spec = entity.weapons[0] ? pack.weapons[entity.weapons[0].weaponId] : undefined;
-  if (!spec) return 0;
-  return Math.max(spec.range * pack.rules.engageRangeRatio, Math.min(spec.range, spec.minRange * 1.1));
+  let engageRange = 0;
+  for (const mount of entity.weapons) {
+    if (mount.ammo === 0) continue;
+    const spec = pack.weapons[mount.weaponId];
+    if (!spec) continue;
+    const ideal = Math.max(
+      spec.range * pack.rules.engageRangeRatio,
+      Math.min(spec.range, spec.minRange * 1.1),
+    );
+    if (ideal > engageRange) engageRange = ideal;
+  }
+  return engageRange;
+}
+
+/**
+ * Picks +1 or -1 for an angular offset so the resulting heading is the one closer
+ * to where the unit already points. Purely geometric: it never reads the unit's
+ * faction, so swapping blue/red labels leaves every order, and every trajectory,
+ * unchanged. Staying nearer the current heading also keeps the choice stable once
+ * the unit has settled on its offset.
+ */
+function turnSide(entity: FormationEntity, target: FormationEntity, toTarget: number, offset: number): number {
+  const heading = entity.transform.angle;
+  const plus = Math.abs(angleDiff(heading, toTarget + offset));
+  const minus = Math.abs(angleDiff(heading, toTarget - offset));
+  if (Math.abs(plus - minus) > 1e-9) return plus < minus ? 1 : -1;
+  // Dead-on bearing: break the tie without favouring a label. Target to the
+  // north turns +, to the south turns -, so mirrored fleets stay mirrored.
+  const dy = target.transform.y - entity.transform.y;
+  return dy <= 0 ? 1 : -1;
 }
 
 /**
@@ -135,15 +165,15 @@ export function computeSteeringIntent(
 
   if (entity.domain === 'naval') {
     if (d > engageRange * 1.15) {
-      const approachOffset = entity.faction === 'blue' ? 0.28 : -0.28;
-      return { desiredAngle: wrapAngle(toTarget + approachOffset), desiredThrottle: 1.0 };
+      const approach = 0.28;
+      return { desiredAngle: wrapAngle(toTarget + turnSide(entity, target, toTarget, approach) * approach), desiredThrottle: 1.0 };
     }
     if (d < engageRange * 0.62) {
-      const evadeOffset = entity.faction === 'blue' ? 2.1 : -2.1;
-      return { desiredAngle: wrapAngle(toTarget + evadeOffset), desiredThrottle: 0.95 };
+      const evade = 2.1;
+      return { desiredAngle: wrapAngle(toTarget + turnSide(entity, target, toTarget, evade) * evade), desiredThrottle: 0.95 };
     }
-    const broadsideOffset = entity.faction === 'blue' ? Math.PI * 0.48 : -Math.PI * 0.48;
-    return { desiredAngle: wrapAngle(toTarget + broadsideOffset), desiredThrottle: 0.8 };
+    const broadside = Math.PI * 0.48;
+    return { desiredAngle: wrapAngle(toTarget + turnSide(entity, target, toTarget, broadside) * broadside), desiredThrottle: 0.8 };
   }
 
   if (entity.domain === 'land') {
@@ -158,7 +188,8 @@ export function computeSteeringIntent(
       if (!entity.orders.stanceLocked && entity.stance.currentId !== 'column' && !entity.stance.targetId) {
         startStanceTransition(entity, 'column', pack.formations);
       }
-      const flankAngle = d > 220 ? wrapAngle(toTarget + (entity.faction === 'blue' ? 0.36 : -0.36)) : toTarget;
+      const flank = 0.36;
+      const flankAngle = d > 220 ? wrapAngle(toTarget + turnSide(entity, target, toTarget, flank) * flank) : toTarget;
       return { desiredAngle: flankAngle, desiredThrottle: 1.0 };
     }
 
@@ -199,6 +230,6 @@ export function computeSteeringIntent(
   if (d > engageRange) {
     return { desiredAngle: toTarget, desiredThrottle: 0.95 };
   }
-  const orbitOffset = entity.faction === 'blue' ? 1.15 : -1.15;
+  const orbitOffset = turnSide(entity, target, toTarget, 1.15) * 1.15;
   return { desiredAngle: wrapAngle(toTarget + orbitOffset), desiredThrottle: 0.7 };
 }

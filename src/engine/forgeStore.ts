@@ -3,6 +3,7 @@ import type {
   DivisionFormationId,
   DomainId,
   DomainRules,
+  ObjectiveConfig,
   ScenarioConfig,
   ScenarioUnitSpawn,
   TerrainPatch,
@@ -18,12 +19,16 @@ export function cloneDataPack(pack: DataPack): DataPack {
   return JSON.parse(JSON.stringify(pack)) as DataPack;
 }
 
-export function savePackOverride(domain: DomainId, pack: DataPack): void {
-  if (typeof localStorage === 'undefined') return;
+export function savePackOverride(domain: DomainId, pack: DataPack): { ok: boolean; error?: string } {
+  if (typeof localStorage === 'undefined') return { ok: true };
+  const key = `${STORAGE_PREFIX}${domain}`;
   try {
-    localStorage.setItem(`${STORAGE_PREFIX}${domain}`, JSON.stringify(pack));
-  } catch {
-    // Ignore quota errors
+    const previous = localStorage.getItem(key);
+    if (previous !== null) localStorage.setItem(`${key}_backup`, previous);
+    localStorage.setItem(key, JSON.stringify(pack));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -43,9 +48,25 @@ export function loadPackOverride(domain: DomainId): DataPack | null {
 export function clearPackOverride(domain: DomainId): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.removeItem(`${STORAGE_PREFIX}${domain}`);
+    const key = `${STORAGE_PREFIX}${domain}`;
+    const previous = localStorage.getItem(key);
+    if (previous !== null) localStorage.setItem(`${key}_backup`, previous);
+    localStorage.removeItem(key);
   } catch {
     // Ignore
+  }
+}
+
+export function restorePackBackup(domain: DomainId): DataPack | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${STORAGE_PREFIX}${domain}_backup`);
+    if (!raw) return null;
+    const { pack, errors } = parseDataPack(JSON.parse(raw));
+    if (!pack) console.warn(`[Battle-Forge] ignoring backup ${domain} pack:`, errors);
+    return pack;
+  } catch {
+    return null;
   }
 }
 
@@ -145,6 +166,114 @@ export function validateScenario(pack: DataPack, scenario: ScenarioConfig): stri
   for (const side of ['blue', 'red']) {
     if (!scenario.units.some((u) => u.faction === side)) errors.push(`${side} 方沒有任何單位`);
   }
+  if (scenario.objectives !== undefined) {
+    if (!Array.isArray(scenario.objectives)) {
+      errors.push('objectives 必須是陣列');
+    } else {
+      const objectiveIds = new Set<string>();
+      const objectiveKinds = ['eliminate', 'destroy_flagship', 'hold_point', 'escort'];
+      for (const o of scenario.objectives) {
+        if (!o || typeof o !== 'object') {
+          errors.push('objectives 內容無效');
+          continue;
+        }
+        const obj = o as ObjectiveConfig & { kind: string; faction?: unknown; unitTag?: unknown };
+        if (!objectiveKinds.includes(obj.kind)) {
+          errors.push(`未知的目標類型：${String(obj.kind)}`);
+        }
+        if (typeof o.id !== 'string' || o.id.trim() === '' || objectiveIds.has(o.id)) {
+          errors.push(`目標 ID 重複或空白：${String(o.id ?? '')}`);
+        } else {
+          objectiveIds.add(o.id);
+        }
+        if (typeof o.label !== 'string' || o.label.trim() === '') errors.push(`目標 ${o.id ?? ''} 缺少標籤`);
+        if (obj.faction !== undefined && obj.faction !== 'blue' && obj.faction !== 'red') {
+          errors.push(`目標 ${o.id} 的 faction 必須是 blue 或 red`);
+        }
+        if (obj.unitTag !== undefined && (typeof obj.unitTag !== 'string' || obj.unitTag.trim() === '')) {
+          errors.push(`目標 ${o.id} 的 unitTag 必須是非空字串`);
+        }
+        if (o.kind === 'hold_point' || obj.kind === 'escort') {
+          if (![o.x, o.y, o.radius].every(isNum)) {
+            errors.push(`目標 ${o.id} 的 ${obj.kind} 需要數字 x／y／radius`);
+          } else if ((o.radius as number) <= 0) {
+            errors.push(
+              obj.kind === 'hold_point'
+                ? `目標 ${o.id} 的 radius 必須大於 0`
+                : `目標 ${o.id} 的 ${obj.kind} radius 必須大於 0`,
+            );
+          }
+          if (obj.kind === 'hold_point' && o.holdSec !== undefined && (!isNum(o.holdSec) || o.holdSec <= 0)) {
+            errors.push(`目標 ${o.id} 的 holdSec 必須大於 0`);
+          }
+        }
+      }
+    }
+  }
+  const extras = scenario as ScenarioConfig & {
+    visionMultiplier?: unknown;
+    reinforcements?: unknown;
+  };
+  if (extras.visionMultiplier !== undefined) {
+    if (!isNum(extras.visionMultiplier) || extras.visionMultiplier <= 0) {
+      errors.push('visionMultiplier 必須是大於 0 的有限數');
+    }
+  }
+  if (extras.reinforcements !== undefined) {
+    if (!Array.isArray(extras.reinforcements)) {
+      errors.push('reinforcements 必須是陣列');
+    } else {
+      extras.reinforcements.forEach((raw, i) => {
+        const label = `reinforcements[${i}]`;
+        if (!isRecord(raw)) {
+          errors.push(`${label} 內容無效`);
+          return;
+        }
+        if (!isNum(raw.timeSec) || raw.timeSec <= 0) {
+          errors.push(`${label} 的 timeSec 必須是大於 0 的有限數`);
+        }
+        if (raw.faction !== 'blue' && raw.faction !== 'red') {
+          errors.push(`${label} 的 faction 必須是 blue 或 red`);
+        }
+        if (!Array.isArray(raw.units) || raw.units.length === 0) {
+          errors.push(`${label} 的 units 必須是非空陣列`);
+          return;
+        }
+        raw.units.forEach((rawUnit, j) => {
+          const unitLabel = `${label}.units[${j}]`;
+          if (!isRecord(rawUnit)) {
+            errors.push(`${unitLabel} 內容無效`);
+            return;
+          }
+          const unitId = rawUnit.id;
+          if (typeof unitId !== 'string' || unitId.trim() === '') {
+            errors.push(`${unitLabel} 缺少有效 id`);
+          } else if (ids.has(unitId)) {
+            errors.push(`單位 ID 重複：${unitId}`);
+          } else {
+            ids.add(unitId);
+          }
+          if (typeof rawUnit.templateId !== 'string' || !pack.templates[rawUnit.templateId]) {
+            errors.push(`找不到單位模板：${String(rawUnit.templateId ?? '')}`);
+          }
+          if (rawUnit.faction !== 'blue' && rawUnit.faction !== 'red') {
+            errors.push(`${String(unitId ?? unitLabel)} 的 faction 必須是 blue 或 red`);
+          }
+          if (![rawUnit.x, rawUnit.y, rawUnit.angleDeg].every(isNum)) {
+            errors.push(`${String(unitId ?? unitLabel)} 的座標或角度不是數字`);
+          }
+          if (rawUnit.stanceId !== undefined && rawUnit.stanceId !== '') {
+            if (typeof rawUnit.stanceId !== 'string' || !pack.formations[rawUnit.stanceId]) {
+              errors.push(`找不到陣型：${String(rawUnit.stanceId)}`);
+            }
+          }
+        });
+      });
+    }
+  }
+  if (scenario.timeLimitSec !== undefined && (!isNum(scenario.timeLimitSec) || scenario.timeLimitSec <= 0)) {
+    errors.push('timeLimitSec 必須大於 0');
+  }
   return errors;
 }
 
@@ -207,6 +336,21 @@ export function upsertWeaponSpec(pack: DataPack, spec: WeaponSpec): { ok: boolea
 }
 
 /**
+ * Pick the first unused `${baseId}_diy_<n>` id (n starting at 1) so repeated
+ * copies within the same millisecond never overwrite an existing entry.
+ */
+export function uniqueDiyId(baseId: string, existingIds: Iterable<string>): string {
+  const taken = new Set(existingIds);
+  let suffix = 1;
+  let candidate = `${baseId}_diy_${suffix}`;
+  while (taken.has(candidate)) {
+    suffix += 1;
+    candidate = `${baseId}_diy_${suffix}`;
+  }
+  return candidate;
+}
+
+/**
  * Estimate tactical balance points for a unit template.
  */
 export function computeTemplateCost(pack: DataPack, tpl: UnitTemplate): number {
@@ -233,6 +377,126 @@ export interface CustomRosterEntry {
   divisionFormation: DivisionFormationId;
 }
 
+export const CUSTOM_ROSTER_BUDGET = 5000;
+
+export type TerrainPresetId = 'default' | 'open' | 'hill' | 'forest' | 'river';
+
+const TERRAIN_PRESET_IDS: TerrainPresetId[] = ['default', 'open', 'hill', 'forest', 'river'];
+
+const TERRAIN_PRESET_LABELS: Record<DomainId, Record<TerrainPresetId, string>> = {
+  land: { default: '沿用劇本預設', open: '平原（無地形）', hill: '高地', forest: '樹林', river: '河川・淺灘' },
+  naval: { default: '沿用劇本預設', open: '開闊海域（無地形）', hill: '礁岩・淺灘', forest: '海霧', river: '淺灘・暗礁' },
+  space: { default: '沿用劇本預設', open: '開闊深空（無地形）', hill: '小行星帶', forest: '星雲', river: '碎石帶' },
+};
+
+export function terrainPresetOptions(domain: DomainId): Array<{ id: TerrainPresetId; label: string }> {
+  const labels = TERRAIN_PRESET_LABELS[domain];
+  return TERRAIN_PRESET_IDS.map((id) => ({ id, label: labels[id] }));
+}
+
+export function buildTerrainPreset(pack: DataPack, preset: TerrainPresetId): TerrainPatch[] | undefined {
+  if (preset === 'default') return undefined;
+  if (preset === 'open') return [];
+  const w = pack.rules.worldWidth;
+  const h = pack.rules.worldHeight;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  if (pack.rules.domain === 'land') {
+    if (preset === 'hill') {
+      return [{ id: 'preset_hill_center', kind: 'hill', x: cx, y: cy, rx: 340, ry: 220, angle: 0, elevation: 2 }];
+    }
+    if (preset === 'forest') {
+      return [
+        { id: 'preset_forest_west', kind: 'forest', x: w * 0.3, y: cy, rx: 230, ry: 320, angle: 0 },
+        { id: 'preset_forest_east', kind: 'forest', x: w * 0.7, y: cy, rx: 230, ry: 320, angle: 0 },
+      ];
+    }
+    return [
+      { id: 'preset_river_west', kind: 'river', x: w * 0.375, y: cy, rx: w * 0.05, ry: h * 0.39, angle: 0 },
+      { id: 'preset_river_east', kind: 'river', x: w * 0.625, y: cy, rx: w * 0.05, ry: h * 0.39, angle: 0 },
+      { id: 'preset_shoal_center', kind: 'shoal', x: cx, y: cy, rx: w * 0.082, ry: h * 0.061, angle: 0 },
+    ];
+  }
+  if (pack.rules.domain === 'naval') {
+    if (preset === 'hill') {
+      return [{ id: 'preset_shoal_center', kind: 'shoal', x: cx, y: cy, rx: w * 0.06, ry: h * 0.035, angle: 0 }];
+    }
+    if (preset === 'forest') {
+      return [{ id: 'preset_nebula_center', kind: 'nebula', x: cx, y: cy, rx: w * 0.08, ry: h * 0.05, angle: 0 }];
+    }
+    return [
+      { id: 'preset_shoal_center', kind: 'shoal', x: cx, y: cy, rx: w * 0.06, ry: h * 0.035, angle: 0 },
+      { id: 'preset_reef_center', kind: 'reef', x: cx + w * 0.012, y: cy, rx: w * 0.02, ry: h * 0.012, angle: 0 },
+    ];
+  }
+  if (preset === 'hill') {
+    return [{ id: 'preset_asteroid_center', kind: 'asteroid', x: cx, y: cy, rx: w * 0.06, ry: h * 0.035, angle: 0 }];
+  }
+  if (preset === 'forest') {
+    return [{ id: 'preset_nebula_center', kind: 'nebula', x: cx, y: cy, rx: w * 0.08, ry: h * 0.05, angle: 0 }];
+  }
+  return [
+    { id: 'preset_asteroid_center', kind: 'asteroid', x: cx, y: cy, rx: w * 0.055, ry: h * 0.03, angle: 0 },
+    { id: 'preset_nebula_center', kind: 'nebula', x: cx, y: cy, rx: w * 0.075, ry: h * 0.045, angle: 0 },
+  ];
+}
+
+export function computeRosterCost(pack: DataPack, roster: CustomRosterEntry[]): number {
+  let total = 0;
+  for (const row of roster) {
+    const tpl = pack.templates[row.templateId];
+    if (!tpl) continue;
+    total += row.count * computeTemplateCost(pack, tpl);
+  }
+  return total;
+}
+
+export const FORGE_ROSTERS_STORAGE_KEY = 'battle_forge_rosters_v1';
+
+const ROSTER_FORMATION_IDS: DivisionFormationId[] = ['line_ahead', 'line_abreast', 'echelon', 'wedge'];
+
+function parseRosterEntries(raw: unknown): CustomRosterEntry[] | null {
+  if (!Array.isArray(raw)) return null;
+  const entries: CustomRosterEntry[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) return null;
+    const { templateId, count, divisionName, divisionFormation } = item;
+    if (typeof templateId !== 'string' || templateId.trim() === '') return null;
+    if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) return null;
+    if (typeof divisionName !== 'string') return null;
+    if (typeof divisionFormation !== 'string' || !ROSTER_FORMATION_IDS.includes(divisionFormation as DivisionFormationId)) {
+      return null;
+    }
+    entries.push({ templateId, count, divisionName, divisionFormation: divisionFormation as DivisionFormationId });
+  }
+  return entries;
+}
+
+export function loadForgeRosters(): { blue: CustomRosterEntry[]; red: CustomRosterEntry[] } | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(FORGE_ROSTERS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
+    const blue = parseRosterEntries(parsed.blue);
+    const red = parseRosterEntries(parsed.red);
+    if (!blue || !red) return null;
+    return { blue, red };
+  } catch {
+    return null;
+  }
+}
+
+export function saveForgeRosters(blue: CustomRosterEntry[], red: CustomRosterEntry[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(FORGE_ROSTERS_STORAGE_KEY, JSON.stringify({ blue, red }));
+  } catch {
+    // Persistence is best-effort; a full quota must not break the forge.
+  }
+}
+
 export function buildCustomScenario(
   pack: DataPack,
   opts: {
@@ -240,19 +504,24 @@ export function buildCustomScenario(
     blueRoster: CustomRosterEntry[];
     redRoster: CustomRosterEntry[];
     terrain?: TerrainPatch[];
+    blueSide?: 'south' | 'north';
+    budget?: number;
   },
 ): ScenarioConfig {
   const w = pack.rules.worldWidth;
   const h = pack.rules.worldHeight;
   const spacing = pack.rules.divisionSpacing;
+  const margin = 200;
   const units: ScenarioUnitSpawn[] = [];
+  const blueNorth = opts.blueSide === 'north';
 
   const spawnSide = (
     faction: 'blue' | 'red',
     roster: CustomRosterEntry[],
   ) => {
-    const baseY = faction === 'blue' ? h * 0.66 : h * 0.34;
-    const angleDeg = faction === 'blue' ? -90 : 90;
+    const north = faction === 'blue' ? blueNorth : !blueNorth;
+    const baseY = north ? h * 0.34 : h * 0.66;
+    const angleDeg = north ? 90 : -90;
     const facing = (angleDeg * Math.PI) / 180;
 
     // Lay each division out in its own formation, then place them side by side
@@ -267,8 +536,17 @@ export function buildCustomScenario(
       });
     const gap = spacing * 1.6;
     const totalWidth = groups.reduce((sum, g) => sum + g.width, 0) + gap * Math.max(0, groups.length - 1);
-    // Squeeze an oversized army so nobody is stacked on the map edge
-    const squeeze = Math.min(1, (w - 600) / Math.max(1, totalWidth));
+    // Squeeze the whole army uniformly in both axes so nobody is stacked on the map edge.
+    // Every formation slot trails its flagship (forward <= 0), so -forward is the depth used behind baseY.
+    const availableWidth = Math.max(0, w - margin * 2);
+    const availableDepth = Math.max(0, Math.sin(facing) < 0 ? h - margin - baseY : baseY - margin);
+    const maxForward = groups.reduce(
+      (deepest, g) => g.slots.reduce((m, slot) => Math.max(m, -slot.forward), deepest),
+      0,
+    );
+    const lateralScale = availableWidth / Math.max(1, totalWidth);
+    const depthScale = maxForward > 0 ? availableDepth / maxForward : 1;
+    const squeeze = Math.min(1, lateralScale, depthScale);
 
     let cursor = -totalWidth / 2;
     groups.forEach(({ entry, slots, left, width }, g) => {
@@ -276,8 +554,9 @@ export function buildCustomScenario(
       const divIdx = g + 1;
       slots.forEach((slot, i) => {
         const right = (cursor + slot.right - left) * squeeze;
-        const x = w * 0.5 + Math.cos(facing) * slot.forward - Math.sin(facing) * right;
-        const y = baseY + Math.sin(facing) * slot.forward + Math.cos(facing) * right;
+        const forward = slot.forward * squeeze;
+        const x = w * 0.5 + Math.cos(facing) * forward - Math.sin(facing) * right;
+        const y = baseY + Math.sin(facing) * forward + Math.cos(facing) * right;
         units.push({
           id: `${faction}_${divIdx}_${i + 1}`,
           name: `${tpl.classLabel} ${i + 1}號`,
@@ -286,8 +565,8 @@ export function buildCustomScenario(
           divisionId: `custom_${faction}_div_${divIdx}`,
           divisionName: entry.divisionName || `${faction === 'blue' ? '我方' : '敵方'}第 ${divIdx} 分隊`,
           divisionFormation: entry.divisionFormation,
-          x: Math.max(200, Math.min(w - 200, x)),
-          y: Math.max(200, Math.min(h - 200, y)),
+          x: Math.max(margin, Math.min(w - margin, x)),
+          y: Math.max(margin, Math.min(h - margin, y)),
           angleDeg,
           stanceId: tpl.defaultStance,
         });

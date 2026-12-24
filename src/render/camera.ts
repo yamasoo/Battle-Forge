@@ -17,10 +17,44 @@ export class TacticalCamera {
   public highlightLabel = '';
   private lastHighlightEventId = 0;
   private viewport = { width: 1, height: 1, insetTop: 0, insetBottom: 0 };
+  private shakePeak = 0;
+  private shakeDuration = 0;
+  private shakeRemaining = 0;
+  private shakeClock = 0;
 
   /** Screen size plus the strips covered by the top bar and the command dock. */
   public setViewport(width: number, height: number, insetTop: number, insetBottom: number): void {
     this.viewport = { width, height, insetTop, insetBottom };
+  }
+
+  /** Copy of the current viewport so callers cannot mutate camera state. */
+  public getViewport(): { width: number; height: number; insetTop: number; insetBottom: number } {
+    return { ...this.viewport };
+  }
+
+  /** Start (or refresh) a screen shake. Stronger active shakes are not weakened. */
+  public addShake(strength = 6, duration = 0.35): void {
+    if (!Number.isFinite(strength) || !Number.isFinite(duration) || strength <= 0 || duration <= 0) return;
+    if (strength < this.getCurrentShakeStrength()) return;
+    this.shakePeak = strength;
+    this.shakeDuration = duration;
+    this.shakeRemaining = duration;
+    this.shakeClock = 0;
+  }
+
+  private getCurrentShakeStrength(): number {
+    if (this.shakeRemaining <= 0 || this.shakeDuration <= 0) return 0;
+    return this.shakePeak * (this.shakeRemaining / this.shakeDuration);
+  }
+
+  /** Pixel offset of the active shake, deterministic for the accumulated clock. */
+  public getShakeOffset(): { x: number; y: number } {
+    const strength = this.getCurrentShakeStrength();
+    if (strength <= 0) return { x: 0, y: 0 };
+    return {
+      x: Math.sin(this.shakeClock * 73) * strength * 0.7,
+      y: Math.cos(this.shakeClock * 97) * strength * 0.7,
+    };
   }
 
   private getClearHeight(): number {
@@ -45,6 +79,10 @@ export class TacticalCamera {
     this.highlightTimer = 0;
     this.highlightLabel = '';
     this.lastHighlightEventId = 0;
+    this.shakePeak = 0;
+    this.shakeDuration = 0;
+    this.shakeRemaining = 0;
+    this.shakeClock = 0;
     this.frameOverview(sim, true);
   }
 
@@ -126,6 +164,11 @@ export class TacticalCamera {
 
   public update(sim: BattleSimulation, selectedId: string | null, realDt: number): void {
     const rules = sim.pack.rules;
+    const dt = Number.isFinite(realDt) ? Math.max(0, realDt) : 0;
+    if (this.shakeRemaining > 0) {
+      this.shakeClock += dt;
+      this.shakeRemaining = Math.max(0, this.shakeRemaining - dt);
+    }
 
     if (this.mode === 'follow' && selectedId) {
       const ent = sim.getEntity(selectedId);

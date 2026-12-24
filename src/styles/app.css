@@ -721,3 +721,446 @@ html, body, #app {
 }
 .bf-result-title.blue { color: var(--ok); }
 .bf-result-title.red { color: var(--err); }
+
+/* Deployment phase banner */
+.bf-deploy-banner {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 16px;
+  max-width: min(620px, calc(100vw - 100px));
+  text-align: center;
+  pointer-events: auto;
+}
+.bf-deploy-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+.bf-deploy-hint {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.bf-start-btn {
+  margin-top: 6px;
+  height: 38px;
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: background 0.14s ease, transform 0.14s ease;
+}
+.bf-start-btn:hover {
+  background: var(--accent-hover);
+  transform: translateY(-1px);
+}
+.bf-battle-ended {
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Objective progress strip (left, under the combat log) */
+.bf-objective-box {
+  position: absolute;
+  top: 186px;
+  left: 10px;
+  width: 232px;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 15;
+  pointer-events: none;
+}
+.bf-obj-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bf-obj-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.bf-obj-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--fg-muted);
+}
+.bf-obj-side {
+  width: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.bf-obj-side.red { color: var(--err); }
+.bf-obj-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+.bf-obj-fill {
+  height: 100%;
+  width: 0%;
+  transition: width 0.15s linear;
+}
+.bf-obj-fill.blue { background: var(--accent); }
+.bf-obj-fill.red { background: var(--err); }
+.bf-obj-pct {
+  width: 34px;
+  text-align: right;
+  font-family: var(--font-mono);
+}
+@media (max-width: 900px) {
+  .bf-objective-box { top: 250px; }
+}
+
+/* Phase 2: settings sliders, result report, modal keyboard focus */
+.bf-range-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 160px;
+}
+.bf-range {
+  width: 120px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.bf-range-value {
+  min-width: 36px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.bf-result-seed {
+  font-family: var(--font-mono);
+  color: var(--fg-muted);
+}
+.bf-highlight-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.bf-highlight-item {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-sunken);
+  color: var(--fg);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.bf-highlight-item:hover {
+  border-color: var(--accent);
+}
+.bf-highlight-time {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  color: var(--accent);
+  font-size: 12px;
+}
+.bf-highlight-text {
+  flex: 1;
+}
+.bf-modal:focus, .bf-forge-panel:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bf-modal button:focus-visible,
+.bf-forge-panel button:focus-visible,
+.bf-modal input:focus-visible,
+.bf-modal textarea:focus-visible,
+.bf-icon-btn:focus-visible,
+.bf-cmd-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Phase 3: onboarding tutorial, result stars, forge feedback */
+.bf-tutorial { width: min(480px, 100%); }
+.bf-tutorial-progress {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.bf-tutorial-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 98px;
+}
+.bf-tutorial-step-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--gold);
+}
+.bf-tutorial-step-body {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--fg);
+}
+.bf-result-stars {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+}
+.bf-stars-value {
+  color: var(--gold);
+  letter-spacing: 2px;
+}
+.bf-new-record {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ok);
+  padding: 2px 8px;
+  border: 1px solid var(--ok);
+  border-radius: var(--radius-pill);
+}
+.bf-scenario-record {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold);
+}
+.bf-roster-over {
+  color: var(--err);
+  font-weight: 700;
+}
+.bf-forge-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bf-forge-label {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* Phase 1: weapon status panel inside the selected unit info area */
+.bf-weapon-panel {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bf-weapon-panel-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+}
+.bf-weapon-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bf-weapon-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-sunken);
+}
+.bf-weapon-row.ready {
+  border-color: var(--line-strong);
+}
+.bf-weapon-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bf-weapon-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.bf-weapon-caliber {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.bf-weapon-state {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+}
+.bf-weapon-state.ready { color: var(--ok); }
+.bf-weapon-state.blocked { color: var(--warn); }
+.bf-weapon-reload {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bf-weapon-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.bf-weapon-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.12s linear;
+}
+.bf-weapon-fill.ready { background: var(--ok); }
+.bf-weapon-pct {
+  width: 56px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-muted);
+}
+.bf-weapon-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.bf-weapon-empty {
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+/* Phase 1: command row groups */
+.bf-cmd-row {
+  align-items: stretch;
+  gap: 10px;
+}
+.bf-cmd-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.bf-cmd-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--fg-muted);
+}
+.bf-cmd-group-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bf-cmd-group-btns .bf-cmd-btn {
+  flex: 1 1 72px;
+  min-width: 0;
+  padding: 0 6px;
+}
+
+/* Phase 1: pointer-following hover information card */
+.bf-hover-card {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 200px;
+  max-width: 280px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.bf-hover-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bf-hover-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+.bf-hover-class {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.bf-hover-faction {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.bf-hover-faction.red {
+  background: rgba(248, 113, 113, 0.16);
+  color: var(--err);
+}
+.bf-hover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.bf-hover-value {
+  color: var(--fg);
+  font-weight: 700;
+  font-family: var(--font-mono);
+}
+.bf-hover-target {
+  color: var(--gold);
+  font-family: var(--font-sans);
+}
+.bf-hover-bar {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.bf-hover-bar-fill {
+  height: 100%;
+  background: var(--ok);
+  transition: width 0.12s linear;
+}
+.bf-hover-bar-fill.warn { background: var(--warn); }
+.bf-hover-bar-fill.err { background: var(--err); }

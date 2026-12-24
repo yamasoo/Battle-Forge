@@ -23,6 +23,7 @@
     "shieldAbsorb": 0.7,
     "splashDamageMult": 0.35,
     "engageRangeRatio": 0.6,
+    "defaultVisionRange": 30000,
     "camera": { "follow": 1200, "highlight": 950, "track": 1500, "focus": 2200 },
     "labels": {
       "unitTab": "艦",
@@ -203,22 +204,53 @@
       "era": "星際會戰",
       "description": "以光秒（1 ls = 30 萬公里）為接戰距離基準，體驗牛頓慣性漂移與星雲遮蔽。",
       "domain": "space",
+      "timeLimitSec": 600,
+      "objectives": [
+        { "id": "destroy_enemy_flagship", "kind": "destroy_flagship", "label": "摧毀敵方旗艦" }
+      ],
       "terrain": [
-        { "id": "ast_1", "kind": "asteroid", "x": 17200, "y": 21500, "rx": 3100, "ry": 1700, "angle": 0.4 },
-        { "id": "neb_1", "kind": "nebula", "x": 27500, "y": 20500, "rx": 3800, "ry": 2600, "angle": -0.3 }
+        { "id": "ast_1", "kind": "asteroid", "x": 17200, "y": 22500, "rx": 3100, "ry": 1700, "angle": 0 },
+        { "id": "neb_1", "kind": "nebula", "x": 27500, "y": 22500, "rx": 3800, "ry": 2600, "angle": 0 }
       ],
       "units": [
-        { "id": "s_b1", "name": "天穹號", "faction": "blue", "templateId": "dreadnought", "divisionId": "s_div_b1", "divisionName": "第一星艦分隊", "divisionFormation": "line_abreast", "x": 21500, "y": 29500, "angleDeg": -90 },
-        { "id": "s_b2", "name": "極光號", "faction": "blue", "templateId": "dreadnought", "divisionId": "s_div_b1", "divisionName": "第一星艦分隊", "divisionFormation": "line_abreast", "x": 23200, "y": 29800, "angleDeg": -90 },
-        { "id": "s_b3", "name": "獵戶 I", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 18500, "y": 27600, "angleDeg": -82 },
-        { "id": "s_b4", "name": "獵戶 II", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 19600, "y": 28200, "angleDeg": -82 },
-        { "id": "s_b5", "name": "獵戶 III", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 25200, "y": 27800, "angleDeg": -98 },
+        { "id": "s_b1", "name": "天穹號", "faction": "blue", "templateId": "dreadnought", "divisionId": "s_div_b1", "divisionName": "第一星艦分隊", "divisionFormation": "line_abreast", "x": 21500, "y": 35800, "angleDeg": -90 },
+        { "id": "s_b2", "name": "極光號", "faction": "blue", "templateId": "dreadnought", "divisionId": "s_div_b1", "divisionName": "第一星艦分隊", "divisionFormation": "line_abreast", "x": 23200, "y": 36370, "angleDeg": -90 },
+        { "id": "s_b3", "name": "獵戶 I", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 18500, "y": 32190, "angleDeg": -82 },
+        { "id": "s_b4", "name": "獵戶 II", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 19600, "y": 33330, "angleDeg": -82 },
+        { "id": "s_b5", "name": "獵戶 III", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 25200, "y": 32570, "angleDeg": -98 },
 
-        { "id": "s_r1", "name": "深紅君主", "faction": "red", "templateId": "dreadnought", "divisionId": "s_div_r1", "divisionName": "敵主力群", "divisionFormation": "line_abreast", "x": 22200, "y": 13800, "angleDeg": 90 },
-        { "id": "s_r2", "name": "虛空之矛", "faction": "red", "templateId": "dreadnought", "divisionId": "s_div_r1", "divisionName": "敵主力群", "divisionFormation": "line_abreast", "x": 20400, "y": 13200, "angleDeg": 90 },
-        { "id": "s_r3", "name": "暗影 I", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 25000, "y": 15500, "angleDeg": 98 },
-        { "id": "s_r4", "name": "暗影 II", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 24000, "y": 14900, "angleDeg": 98 },
-        { "id": "s_r5", "name": "暗影 III", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 18400, "y": 15400, "angleDeg": 82 }
+        { "id": "s_r1", "name": "深紅君主", "faction": "red", "templateId": "dreadnought", "divisionId": "s_div_r1", "divisionName": "敵主力群", "divisionFormation": "line_abreast", "x": 21500, "y": 9200, "angleDeg": 90 },
+        { "id": "s_r2", "name": "虛空之矛", "faction": "red", "templateId": "dreadnought", "divisionId": "s_div_r1", "divisionName": "敵主力群", "divisionFormation": "line_abreast", "x": 23200, "y": 8630, "angleDeg": 90 },
+        { "id": "s_r3", "name": "暗影 I", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 18500, "y": 12810, "angleDeg": 82 },
+        { "id": "s_r4", "name": "暗影 II", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 19600, "y": 11670, "angleDeg": 82 },
+        { "id": "s_r5", "name": "暗影 III", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 25200, "y": 12430, "angleDeg": 98 }
+      ]
+    },
+    {
+      "id": "space_jump_point",
+      "name": "守衛跳躍點",
+      "era": "星際會戰",
+      "description": "雙方艦隊爭奪中央跳躍點：兩艘無畏艦與兩艘巡防艦構成對稱編制，控制跳躍點 8 秒或殲滅敵軍者勝。",
+      "domain": "space",
+      "timeLimitSec": 600,
+      "objectives": [
+        { "id": "hold_jump_point", "kind": "hold_point", "label": "控制跳躍點 8 秒", "x": 22500, "y": 22500, "radius": 2600, "holdSec": 8 },
+        { "id": "eliminate_enemy", "kind": "eliminate", "label": "殲滅敵軍" }
+      ],
+      "terrain": [
+        { "id": "ast_jump", "kind": "asteroid", "x": 17500, "y": 22500, "rx": 2400, "ry": 1600, "angle": 0 },
+        { "id": "neb_jump", "kind": "nebula", "x": 27500, "y": 22500, "rx": 2800, "ry": 2000, "angle": 0 }
+      ],
+      "units": [
+        { "id": "j_b_d1", "name": "蒼穹號", "faction": "blue", "templateId": "dreadnought", "divisionId": "j_div_b1", "divisionName": "第一星艦分隊", "divisionFormation": "line_abreast", "x": 21800, "y": 30500, "angleDeg": -90 },
+        { "id": "j_b_d2", "name": "晨星號", "faction": "blue", "templateId": "dreadnought", "divisionId": "j_div_b1", "divisionName": "第一星艦分隊", "divisionFormation": "line_abreast", "x": 23200, "y": 31000, "angleDeg": -90 },
+        { "id": "j_b_f1", "name": "哨兵 I", "faction": "blue", "templateId": "frigate", "divisionId": "j_div_b2", "divisionName": "跳躍點突擊群", "divisionFormation": "wedge", "x": 20000, "y": 28500, "angleDeg": -82 },
+        { "id": "j_b_f2", "name": "哨兵 II", "faction": "blue", "templateId": "frigate", "divisionId": "j_div_b2", "divisionName": "跳躍點突擊群", "divisionFormation": "wedge", "x": 25000, "y": 28700, "angleDeg": -98 },
+
+        { "id": "j_r_d1", "name": "血誓號", "faction": "red", "templateId": "dreadnought", "divisionId": "j_div_r1", "divisionName": "敵主力分隊", "divisionFormation": "line_abreast", "x": 21800, "y": 14500, "angleDeg": 90 },
+        { "id": "j_r_d2", "name": "裂空號", "faction": "red", "templateId": "dreadnought", "divisionId": "j_div_r1", "divisionName": "敵主力分隊", "divisionFormation": "line_abreast", "x": 23200, "y": 14000, "angleDeg": 90 },
+        { "id": "j_r_f1", "name": "掠影 I", "faction": "red", "templateId": "frigate", "divisionId": "j_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 20000, "y": 16500, "angleDeg": 82 },
+        { "id": "j_r_f2", "name": "掠影 II", "faction": "red", "templateId": "frigate", "divisionId": "j_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 25000, "y": 16300, "angleDeg": 98 }
       ]
     }
   ]

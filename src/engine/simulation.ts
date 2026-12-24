@@ -1,13 +1,16 @@
 import type {
   BattleOutcome,
+  BattlePhase,
   CombatEvent,
   DataPack,
   DivisionFormationId,
   FactionId,
   FormationEntity,
+  ObjectiveState,
   OrderMode,
   Projectile,
   ScenarioConfig,
+  ScenarioUnitSpawn,
   SideSummary,
   SpeedOrder,
   Vec2,
@@ -16,10 +19,14 @@ import { CombatEventBus, VisualCueBus } from './eventBus';
 import { computeSteeringIntent, pickBestTarget } from './ai';
 import { resolveUnitState, tryFireWeapons, updateProjectiles, type CombatContext } from './combat';
 import { getDivisionFlagship, getDivisionFormationLabel } from './division';
-import { clamp, SeededRng } from './math';
-import { separateUnits, startStanceTransition, updateEntityPhysics } from './physics';
+import { clamp, dist, headingTo, SeededRng } from './math';
+import { compareRemainingStrength, evaluateObjectives, updateHoldProgress } from './objectives';
+import { separateUnits, startStanceTransition, updateEntityPhysics, type SteeringIntent } from './physics';
 
 export type SimSpeed = 1 | 2 | 5 | 15;
+
+const MORALE_WAVER_RATIO = 0.35;
+const MORALE_WAVER_SECONDS = 2;
 
 export class BattleSimulation {
   public pack: DataPack;
@@ -31,6 +38,8 @@ export class BattleSimulation {
   public readonly visuals = new VisualCueBus();
   /** Set once one side has nothing left; the simulation then stands still. */
   public outcome: BattleOutcome | null = null;
+  /** deployment: players may plan but time does not advance. */
+  public phase: BattlePhase = 'battle';
 
   public time = 0;
   public paused = false;
@@ -43,6 +52,9 @@ export class BattleSimulation {
   private projSeq = 1;
   private divisionLeads = new Map<string, FormationEntity>();
   private contested = false;
+  private objectiveHold = new Map<string, number>();
+  private lastKnownEnemies = new Map<string, { x: number; y: number; time: number }>();
+  private spawnedReinforcements = new Set<number>();
 
   /** `scenario` is an index into the pack's scenarios or a scenario of its own. */
   constructor(pack: DataPack, scenario: number | ScenarioConfig = 0, seed = 2026) {
@@ -63,104 +75,114 @@ export class BattleSimulation {
     this.projectiles = [];
     this.projSeq = 1;
     this.outcome = null;
+    this.phase = 'battle';
     this.divisionLeads.clear();
+    this.objectiveHold.clear();
+    this.lastKnownEnemies.clear();
+    this.spawnedReinforcements.clear();
     this.eventBus.clear();
 
     const divCounter = new Map<string, number>();
-
-    this.entities = scenario.units.map((u) => {
-      const tpl = pack.templates[u.templateId];
-      if (!tpl) {
-        throw new Error(`Missing unit template: ${u.templateId}`);
-      }
-      const stanceId = u.stanceId ?? tpl.defaultStance;
-      const form = pack.formations[stanceId] ?? Object.values(pack.formations)[0];
-      const roleIdx = divCounter.get(u.divisionId) ?? 0;
-      divCounter.set(u.divisionId, roleIdx + 1);
-
-      return {
-        id: u.id,
-        name: u.name,
-        classLabel: tpl.classLabel,
-        faction: u.faction,
-        domain: pack.rules.domain,
-        unitClass: tpl.unitClass,
-        divisionId: u.divisionId,
-        divisionName: u.divisionName,
-        divisionRoleIndex: roleIdx,
-        alive: true,
-        routing: false,
-        sinkingProgress: 0,
-        onFire: 0,
-        chargeMomentum: 0,
-        inMelee: false,
-        transform: {
-          x: u.x,
-          y: u.y,
-          angle: (u.angleDeg * Math.PI) / 180,
-          vx: 0,
-          vy: 0,
-          angularVelocity: 0,
-        },
-        geometry: {
-          ...tpl.geometry,
-          currentWidth: tpl.geometry.baseWidth * form.geometryScale.width,
-          currentLength: tpl.geometry.baseLength * form.geometryScale.length,
-        },
-        physics: { ...tpl.physics },
-        stance: {
-          currentId: form.id,
-          targetId: null,
-          transitionProgress: 1.0,
-          isDisordered: false,
-        },
-        stats: {
-          integrity: tpl.stats.maxIntegrity,
-          maxIntegrity: tpl.stats.maxIntegrity,
-          cohesion: tpl.stats.maxCohesion,
-          maxCohesion: tpl.stats.maxCohesion,
-          stamina: 100,
-          commandEfficiency: 1.0,
-          defenseArcs: { ...tpl.stats.defenseArcs },
-          troopCount: tpl.stats.troopCount,
-          maxTroopCount: tpl.stats.maxTroopCount,
-        },
-        subsystems: tpl.subsystems.map((s) => ({
-          id: s.id,
-          label: s.label,
-          hp: s.maxHp,
-          maxHp: s.maxHp,
-          status: 'ok',
-          affects: s.affects,
-        })),
-        weapons: tpl.weapons.map((w) => {
-          const spec = pack.weapons[w.weaponId];
-          return {
-            weaponId: w.weaponId,
-            mountArc: w.mountArc,
-            cooldown: this.rng.range(0.5, 2.5),
-            ammo: w.ammo ?? spec?.ammoDefault ?? -1,
-            turretAngle: (u.angleDeg * Math.PI) / 180,
-          };
-        }),
-        orders: {
-          mode: 'ai_auto',
-          speedOrder: 'auto',
-          waypoints: [],
-          targetEntityId: null,
-          holdFire: false,
-          divisionId: u.divisionId,
-          divisionFormation: u.divisionFormation ?? 'line_ahead',
-        },
-      };
-    });
+    this.entities = scenario.units.map((u) => this.createEntity(u, divCounter));
 
     const { blueTotal, redTotal } = this.getCounts();
     this.contested = blueTotal > 0 && redTotal > 0;
   }
 
+  /** Builds a live entity from a scenario spawn; shared by the initial roster and reinforcements. */
+  private createEntity(u: ScenarioUnitSpawn, divCounter: Map<string, number>): FormationEntity {
+    const tpl = this.pack.templates[u.templateId];
+    if (!tpl) {
+      throw new Error(`Missing unit template: ${u.templateId}`);
+    }
+    const stanceId = u.stanceId ?? tpl.defaultStance;
+    const form = this.pack.formations[stanceId] ?? Object.values(this.pack.formations)[0];
+    const roleIdx = divCounter.get(u.divisionId) ?? 0;
+    divCounter.set(u.divisionId, roleIdx + 1);
+    const visionRange = (tpl.visionRange ?? this.pack.rules.defaultVisionRange) * (this.scenario.visionMultiplier ?? 1);
+
+    return {
+      id: u.id,
+      name: u.name,
+      classLabel: tpl.classLabel,
+      faction: u.faction,
+      domain: this.pack.rules.domain,
+      unitClass: tpl.unitClass,
+      divisionId: u.divisionId,
+      divisionName: u.divisionName,
+      divisionRoleIndex: roleIdx,
+      alive: true,
+      routing: false,
+      wavering: 0,
+      sinkingProgress: 0,
+      onFire: 0,
+      chargeMomentum: 0,
+      inMelee: false,
+      transform: {
+        x: u.x,
+        y: u.y,
+        angle: (u.angleDeg * Math.PI) / 180,
+        vx: 0,
+        vy: 0,
+        angularVelocity: 0,
+      },
+      geometry: {
+        ...tpl.geometry,
+        currentWidth: tpl.geometry.baseWidth * form.geometryScale.width,
+        currentLength: tpl.geometry.baseLength * form.geometryScale.length,
+      },
+      physics: { ...tpl.physics },
+      stance: {
+        currentId: form.id,
+        targetId: null,
+        transitionProgress: 1.0,
+        isDisordered: false,
+      },
+      stats: {
+        integrity: tpl.stats.maxIntegrity,
+        maxIntegrity: tpl.stats.maxIntegrity,
+        cohesion: tpl.stats.maxCohesion,
+        maxCohesion: tpl.stats.maxCohesion,
+        stamina: 100,
+        commandEfficiency: 1.0,
+        defenseArcs: { ...tpl.stats.defenseArcs },
+        troopCount: tpl.stats.troopCount,
+        maxTroopCount: tpl.stats.maxTroopCount,
+      },
+      subsystems: tpl.subsystems.map((s) => ({
+        id: s.id,
+        label: s.label,
+        hp: s.maxHp,
+        maxHp: s.maxHp,
+        status: 'ok',
+        affects: s.affects,
+      })),
+      weapons: tpl.weapons.map((w) => {
+        const spec = this.pack.weapons[w.weaponId];
+        return {
+          weaponId: w.weaponId,
+          mountArc: w.mountArc,
+          cooldown: this.rng.range(0.5, 2.5),
+          ammo: w.ammo ?? spec?.ammoDefault ?? -1,
+          turretAngle: (u.angleDeg * Math.PI) / 180,
+        };
+      }),
+      orders: {
+        mode: 'ai_auto',
+        speedOrder: 'auto',
+        waypoints: [],
+        targetEntityId: null,
+        holdFire: false,
+        divisionId: u.divisionId,
+        divisionFormation: u.divisionFormation ?? 'line_ahead',
+      },
+      tag: u.tag,
+      visionRange,
+    };
+  }
+
   public advanceRealTime(realDtSeconds: number): number {
-    if (this.paused || this.outcome) return 0;
+    if (this.paused || this.outcome || this.phase !== 'battle') return 0;
     const clampedReal = Math.min(realDtSeconds, 0.1);
     this.accumulator += clampedReal * this.speed;
     let steps = 0;
@@ -176,8 +198,9 @@ export class BattleSimulation {
   }
 
   public step(dt = this.fixedDt): void {
-    if (this.outcome) return;
+    if (this.outcome || this.phase === 'deployment') return;
     this.time += dt;
+    this.spawnReinforcements();
 
     const combatCtx: CombatContext = {
       time: this.time,
@@ -200,6 +223,7 @@ export class BattleSimulation {
         return { entity, target, intent: computeSteeringIntent(entity, target, this.entities, this.pack) };
       });
     const intents = new Map(decisions.map((d) => [d.entity, d.intent]));
+    this.applyEscortNavigation(intents);
 
     for (const entity of this.entities) {
       updateEntityPhysics(
@@ -223,10 +247,100 @@ export class BattleSimulation {
     }
 
     updateProjectiles(combatCtx, dt);
+    this.updateMoraleBreak(dt);
 
     separateUnits(this.entities, this.pack.rules, dt);
     this.updateDivisionLeads();
+    this.updateVisibility();
+    updateHoldProgress(this.scenario.objectives, this.entities, this.objectiveHold, dt);
     this.checkOutcome();
+  }
+
+  /** Spawns every wave whose clock has come, once per scenario load. */
+  private spawnReinforcements(): void {
+    const waves = this.scenario.reinforcements;
+    if (!waves || waves.length === 0) return;
+    const divCounter = new Map<string, number>();
+    for (const e of this.entities) {
+      divCounter.set(e.divisionId, (divCounter.get(e.divisionId) ?? 0) + 1);
+    }
+    for (let i = 0; i < waves.length; i++) {
+      const wave = waves[i];
+      if (this.spawnedReinforcements.has(i) || wave.timeSec > this.time) continue;
+      this.spawnedReinforcements.add(i);
+      const spawned = wave.units.map((u) => this.createEntity(u, divCounter));
+      if (spawned.length === 0) continue;
+      this.entities.push(...spawned);
+      const { blueTotal, redTotal } = this.getCounts();
+      this.contested = blueTotal > 0 && redTotal > 0;
+      const first = spawned[0];
+      const side = wave.faction === 'red' ? '敵' : '我';
+      this.eventBus.emit({
+        time: this.time,
+        type: 'reinforcements',
+        faction: wave.faction,
+        entityId: first.id,
+        severity: 0.8,
+        text: `增援抵達：${wave.label ?? `${side}方增援`}（${spawned.length} 支）`,
+        focusWeight: 85,
+        x: first.transform.x,
+        y: first.transform.y,
+      });
+    }
+  }
+
+  /**
+   * Convoy autopilot: AI-controlled tagged units head for their side's escort zone.
+   * Manual orders and player waypoints always take priority.
+   */
+  private applyEscortNavigation(intents: Map<FormationEntity, SteeringIntent>): void {
+    const escorts = (this.scenario.objectives ?? []).filter((o) => o.kind === 'escort');
+    if (escorts.length === 0) return;
+    for (const entity of intents.keys()) {
+      if (!entity.tag || entity.orders.mode !== 'ai_auto' || entity.orders.waypoints.length > 0) continue;
+      const objective = escorts.find(
+        (o) =>
+          o.faction === entity.faction &&
+          (o.unitTag !== undefined ? o.unitTag === entity.tag : entity.tag === 'convoy') &&
+          typeof o.x === 'number' && Number.isFinite(o.x) &&
+          typeof o.y === 'number' && Number.isFinite(o.y) &&
+          typeof o.radius === 'number' && Number.isFinite(o.radius) && o.radius > 0,
+      );
+      if (!objective) continue;
+      intents.set(entity, {
+        desiredAngle: headingTo(entity.transform, { x: objective.x as number, y: objective.y as number }),
+        desiredThrottle: 1,
+      });
+    }
+  }
+
+  /**
+   * Fog of war is a player-side (blue) simplification: the AI stays omniscient and
+   * target selection still sees every unit. We only record what blue can currently see.
+   */
+  private updateVisibility(): void {
+    for (const entity of this.entities) {
+      if (!entity.alive || entity.faction !== 'red') continue;
+      if (this.isEnemySpotted(entity.id)) {
+        this.lastKnownEnemies.set(entity.id, { x: entity.transform.x, y: entity.transform.y, time: this.time });
+      }
+    }
+  }
+
+  /** True when the player can see the unit: always for blue, otherwise within a living blue unit's vision. */
+  public isEnemySpotted(entityId: string): boolean {
+    const entity = this.getEntity(entityId);
+    if (!entity) return false;
+    if (entity.faction === 'blue') return true;
+    return this.entities.some(
+      (b) => b.alive && b.faction === 'blue' && dist(b.transform, entity.transform) <= b.visionRange,
+    );
+  }
+
+  /** Last position where the player spotted this enemy, or null if never contacted. */
+  public getLastKnownEnemy(entityId: string): { x: number; y: number; time: number } | null {
+    const known = this.lastKnownEnemies.get(entityId);
+    return known ? { ...known } : null;
   }
 
   /** When a flagship is lost, the next unit in line takes over its route and orders. */
@@ -279,14 +393,45 @@ export class BattleSimulation {
     // A battle that never had two sides (drills, tests) has nothing to win
     if (!this.contested) return;
     const { blueAlive, redAlive } = this.getCounts();
-    if (blueAlive > 0 && redAlive > 0) return;
+    if (blueAlive === 0 || redAlive === 0) {
+      const winner = blueAlive > 0 ? 'blue' : redAlive > 0 ? 'red' : 'draw';
+      this.endBattle(winner, 'elimination');
+      return;
+    }
 
-    const winner = blueAlive > 0 ? 'blue' : redAlive > 0 ? 'red' : 'draw';
+    const states = evaluateObjectives(this.scenario.objectives, this.entities, this.objectiveHold);
+    const blueDone = states.some((s) => s.blue.done);
+    const redDone = states.some((s) => s.red.done);
+    if (blueDone || redDone) {
+      this.endBattle(blueDone && redDone ? 'draw' : blueDone ? 'blue' : 'red', 'objective', states);
+      return;
+    }
+
+    const blueFailed = states.some((s) => s.blue.failed);
+    const redFailed = states.some((s) => s.red.failed);
+    if (blueFailed || redFailed) {
+      this.endBattle(blueFailed && redFailed ? 'draw' : blueFailed ? 'red' : 'blue', 'objective', states);
+      return;
+    }
+
+    const limit = this.scenario.timeLimitSec;
+    if (limit !== undefined && limit > 0 && this.time >= limit) {
+      const blue = this.summarizeSide('blue');
+      const red = this.summarizeSide('red');
+      const winner = compareRemainingStrength(blue.strength, blue.alive, red.strength, red.alive);
+      this.endBattle(winner, 'time_limit', states);
+    }
+  }
+
+  private endBattle(winner: FactionId | 'draw', reason: BattleOutcome['reason'], objectives?: ObjectiveState[]): void {
+    this.phase = 'ended';
     this.outcome = {
       winner,
       time: this.time,
       blue: this.summarizeSide('blue'),
       red: this.summarizeSide('red'),
+      reason,
+      objectives: objectives ?? evaluateObjectives(this.scenario.objectives, this.entities, this.objectiveHold),
     };
     const last = this.entities.find((e) => e.alive) ?? this.entities[0];
     this.eventBus.emit({
@@ -303,6 +448,98 @@ export class BattleSimulation {
   }
 
   // --- Player Command API ---
+
+  /**
+   * Land morale: entering the wavering band starts a 2s countdown; recovering above
+   * the band cancels it, otherwise the regiment breaks and leaves the battle.
+   */
+  private updateMoraleBreak(dt: number): void {
+    const rules = this.pack.rules;
+    if (rules.cohesionRole !== 'rout') return;
+    for (const unit of this.entities) {
+      if (!unit.alive) continue;
+      const waverLine = Math.max(rules.cohesionRouteThreshold, unit.stats.maxCohesion * MORALE_WAVER_RATIO);
+      if (unit.stats.cohesion <= waverLine) {
+        if (unit.wavering <= 0) {
+          unit.wavering = MORALE_WAVER_SECONDS;
+          const prefix = unit.faction === 'red' ? '敵 ' : '';
+          this.visuals.emit({
+            type: 'text',
+            text: '動搖！',
+            x: unit.transform.x,
+            y: unit.transform.y - 30,
+            color: '#fbbf24',
+            scale: 1.1,
+          });
+          this.eventBus.emit({
+            time: this.time,
+            type: 'unit_wavering',
+            faction: unit.faction,
+            entityId: unit.id,
+            severity: 0.7,
+            text: `${prefix}${unit.name} 動搖！${MORALE_WAVER_SECONDS} 秒內未穩住將潰逃`,
+            focusWeight: 78,
+            x: unit.transform.x,
+            y: unit.transform.y,
+          });
+        } else {
+          unit.wavering = Math.max(0, unit.wavering - dt);
+          if (unit.wavering <= 0) this.breakUnitMorale(unit);
+        }
+      } else if (unit.wavering > 0) {
+        unit.wavering = 0;
+      }
+    }
+  }
+
+  private breakUnitMorale(unit: FormationEntity): void {
+    const rules = this.pack.rules;
+    const prefix = unit.faction === 'red' ? '敵 ' : '';
+    unit.routing = true;
+    unit.alive = false;
+    unit.wavering = 0;
+    unit.stats.cohesion = 0;
+    if (unit.stats.maxTroopCount !== undefined) unit.stats.troopCount = 0;
+    this.visuals.emit({
+      type: 'text',
+      text: rules.labels.destroyed,
+      x: unit.transform.x,
+      y: unit.transform.y - 36,
+      color: '#fb923c',
+      scale: 1.35,
+    });
+    this.eventBus.emit({
+      time: this.time,
+      type: 'unit_routing',
+      faction: unit.faction,
+      entityId: unit.id,
+      severity: 0.95,
+      text: `${prefix}${unit.name} 士氣崩潰、全團${rules.labels.destroyed}！`,
+      focusWeight: 95,
+      x: unit.transform.x,
+      y: unit.transform.y,
+    });
+  }
+
+  /** Live progress of the scenario's victory conditions, for the HUD and result screen. */
+  public getObjectiveStates(): ObjectiveState[] {
+    return evaluateObjectives(this.scenario.objectives, this.entities, this.objectiveHold);
+  }
+
+  /** Freeze the battle before the first shot so the player can plan. */
+  public beginDeployment(): void {
+    if (this.outcome) return;
+    this.phase = 'deployment';
+    this.paused = true;
+    this.accumulator = 0;
+  }
+
+  /** Leave the deployment phase and let time run. */
+  public startBattle(): void {
+    if (this.phase !== 'deployment' || this.outcome) return;
+    this.phase = 'battle';
+    this.paused = false;
+  }
 
   public getEntity(id: string): FormationEntity | undefined {
     return this.entities.find((e) => e.id === id);

@@ -23,6 +23,7 @@
     "shieldAbsorb": 0.7,
     "splashDamageMult": 0.35,
     "engageRangeRatio": 0.88,
+    "defaultVisionRange": 900,
     "camera": { "follow": 420, "highlight": 380, "track": 520, "focus": 480 },
     "labels": {
       "unitTab": "團",
@@ -309,11 +310,14 @@
       "era": "火藥線列時代",
       "description": "參考 1815 年拿破崙會戰尺度：滑膛槍有效射程約 175 公尺、近距刺刀肉搏、12 磅野戰砲 1.25 公里支援，胸甲騎兵衝鋒具強烈士氣震撼。",
       "domain": "land",
+      "timeLimitSec": 420,
+      "objectives": [
+        { "id": "hold_center_hill", "kind": "hold_point", "label": "佔領中央高地 10 秒", "x": 1400, "y": 1400, "radius": 320, "holdSec": 10 }
+      ],
       "terrain": [
-        { "id": "hill_center", "kind": "hill", "x": 1400, "y": 1380, "rx": 320, "ry": 210, "angle": 0.12, "elevation": 2 },
-        { "id": "hill_south", "kind": "hill", "x": 1400, "y": 2020, "rx": 300, "ry": 160, "angle": 0.0, "elevation": 1 },
-        { "id": "forest_west", "kind": "forest", "x": 860, "y": 1400, "rx": 230, "ry": 300, "angle": -0.2 },
-        { "id": "river_east", "kind": "river", "x": 2060, "y": 1400, "rx": 95, "ry": 780, "angle": 0.1 }
+        { "id": "hill_center", "kind": "hill", "x": 1400, "y": 1400, "rx": 320, "ry": 210, "angle": 0, "elevation": 2 },
+        { "id": "forest_west", "kind": "forest", "x": 860, "y": 1400, "rx": 230, "ry": 300, "angle": 0 },
+        { "id": "river_east", "kind": "river", "x": 2060, "y": 1400, "rx": 95, "ry": 780, "angle": 0 }
       ],
       "units": [
         { "id": "l_b_inf1", "name": "第一近衛步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_div_b1", "divisionName": "中央步兵旅", "divisionFormation": "line_abreast", "x": 1280, "y": 1820, "angleDeg": -90, "stanceId": "line" },
@@ -323,12 +327,12 @@
         { "id": "l_b_cav2", "name": "輕騎兵偵察隊", "faction": "blue", "templateId": "cavalry", "divisionId": "l_div_b2", "divisionName": "右翼騎兵旅", "divisionFormation": "wedge", "x": 1910, "y": 1910, "angleDeg": -100, "stanceId": "column" },
         { "id": "l_b_art1", "name": "皇家野戰砲兵連", "faction": "blue", "templateId": "artillery", "divisionId": "l_div_b3", "divisionName": "支援砲兵", "divisionFormation": "line_abreast", "x": 1400, "y": 2040, "angleDeg": -90, "stanceId": "line" },
 
-        { "id": "l_r_inf1", "name": "帝國第一擲彈團", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1280, "y": 1000, "angleDeg": 90, "stanceId": "line" },
-        { "id": "l_r_inf2", "name": "帝國第二線列團", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1520, "y": 1000, "angleDeg": 90, "stanceId": "line" },
-        { "id": "l_r_inf3", "name": "西翼步兵縱隊", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1040, "y": 1020, "angleDeg": 85, "stanceId": "column" },
-        { "id": "l_r_cav1", "name": "黑鷹胸甲騎兵", "faction": "red", "templateId": "cavalry", "divisionId": "l_div_r2", "divisionName": "敵騎兵旅", "divisionFormation": "wedge", "x": 1820, "y": 1020, "angleDeg": 98, "stanceId": "column" },
-        { "id": "l_r_cav2", "name": "驃騎兵突擊隊", "faction": "red", "templateId": "cavalry", "divisionId": "l_div_r2", "divisionName": "敵騎兵旅", "divisionFormation": "wedge", "x": 1930, "y": 950, "angleDeg": 98, "stanceId": "column" },
-        { "id": "l_r_art1", "name": "帝國重砲兵連", "faction": "red", "templateId": "artillery", "divisionId": "l_div_r3", "divisionName": "敵砲兵", "divisionFormation": "line_abreast", "x": 1400, "y": 780, "angleDeg": 90, "stanceId": "line" }
+        { "id": "l_r_inf1", "name": "帝國第一擲彈團", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1280, "y": 980, "angleDeg": 90, "stanceId": "line" },
+        { "id": "l_r_inf2", "name": "帝國第二線列團", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1520, "y": 980, "angleDeg": 90, "stanceId": "line" },
+        { "id": "l_r_inf3", "name": "西翼步兵縱隊", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1040, "y": 980, "angleDeg": 85, "stanceId": "line" },
+        { "id": "l_r_cav1", "name": "黑鷹胸甲騎兵", "faction": "red", "templateId": "cavalry", "divisionId": "l_div_r2", "divisionName": "敵騎兵旅", "divisionFormation": "wedge", "x": 1800, "y": 960, "angleDeg": 100, "stanceId": "column" },
+        { "id": "l_r_cav2", "name": "驃騎兵突擊隊", "faction": "red", "templateId": "cavalry", "divisionId": "l_div_r2", "divisionName": "敵騎兵旅", "divisionFormation": "wedge", "x": 1910, "y": 890, "angleDeg": 100, "stanceId": "column" },
+        { "id": "l_r_art1", "name": "帝國重砲兵連", "faction": "red", "templateId": "artillery", "divisionId": "l_div_r3", "divisionName": "敵砲兵", "divisionFormation": "line_abreast", "x": 1400, "y": 760, "angleDeg": 90, "stanceId": "line" }
       ]
     },
     {
@@ -337,6 +341,10 @@
       "era": "中世紀冷兵器",
       "description": "展現中世紀冷兵器射程（長弓 250 公尺箭雨）與重騎士衝鋒肉搏的心理震撼對決。",
       "domain": "land",
+      "timeLimitSec": 300,
+      "objectives": [
+        { "id": "eliminate_enemy", "kind": "eliminate", "label": "殲滅敵軍" }
+      ],
       "terrain": [
         { "id": "forest_left", "kind": "forest", "x": 920, "y": 1400, "rx": 240, "ry": 360, "angle": 0 },
         { "id": "forest_right", "kind": "forest", "x": 1880, "y": 1400, "rx": 240, "ry": 360, "angle": 0 }
@@ -353,6 +361,38 @@
         { "id": "a_r3", "name": "貴族下馬重步兵", "faction": "red", "templateId": "infantry", "divisionId": "a_div_r2", "divisionName": "敵主力步兵", "divisionFormation": "line_abreast", "x": 1400, "y": 960, "angleDeg": 90, "stanceId": "column" },
         { "id": "a_r4", "name": "弩兵支援隊", "faction": "red", "templateId": "longbowmen", "divisionId": "a_div_r2", "divisionName": "敵主力步兵", "divisionFormation": "line_abreast", "x": 1220, "y": 940, "angleDeg": 90, "stanceId": "line" },
         { "id": "a_r5", "name": "右翼騎兵縱隊", "faction": "red", "templateId": "cavalry", "divisionId": "a_div_r2", "divisionName": "敵主力步兵", "divisionFormation": "wedge", "x": 1620, "y": 1080, "angleDeg": 95, "stanceId": "column" }
+      ]
+    },
+    {
+      "id": "land_river_crossing",
+      "name": "渡河攻擊（中央淺灘為唯一通道）",
+      "era": "火藥線列時代",
+      "description": "藍軍自南岸發起渡河攻擊，紅軍據守北岸。東西兩道河流阻斷通行，中央淺灘是唯一過河通道；佔領中央淺灘 8 秒或殲滅敵軍者勝。",
+      "domain": "land",
+      "timeLimitSec": 420,
+      "objectives": [
+        { "id": "hold_ford", "kind": "hold_point", "label": "佔領中央淺灘 8 秒", "x": 1400, "y": 1400, "radius": 220, "holdSec": 8 },
+        { "id": "eliminate_enemy", "kind": "eliminate", "label": "殲滅敵軍" }
+      ],
+      "terrain": [
+        { "id": "river_west", "kind": "river", "x": 1050, "y": 1400, "rx": 140, "ry": 1100, "angle": 0 },
+        { "id": "river_east", "kind": "river", "x": 1750, "y": 1400, "rx": 140, "ry": 1100, "angle": 0 },
+        { "id": "shoal_ford", "kind": "shoal", "x": 1400, "y": 1400, "rx": 230, "ry": 170, "angle": 0 }
+      ],
+      "units": [
+        { "id": "l_r_b_inf1", "name": "南岸第一步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_r_div_b1", "divisionName": "渡河步兵旅", "divisionFormation": "line_abreast", "x": 1220, "y": 1950, "angleDeg": -90, "stanceId": "line" },
+        { "id": "l_r_b_inf2", "name": "南岸第二步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_r_div_b1", "divisionName": "渡河步兵旅", "divisionFormation": "line_abreast", "x": 1340, "y": 1950, "angleDeg": -90, "stanceId": "line" },
+        { "id": "l_r_b_inf3", "name": "南岸第三步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_r_div_b1", "divisionName": "渡河步兵旅", "divisionFormation": "line_abreast", "x": 1460, "y": 1950, "angleDeg": -90, "stanceId": "line" },
+        { "id": "l_r_b_inf4", "name": "南岸第四步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_r_div_b1", "divisionName": "渡河步兵旅", "divisionFormation": "line_abreast", "x": 1580, "y": 1950, "angleDeg": -90, "stanceId": "line" },
+        { "id": "l_r_b_cav1", "name": "渡河騎兵團", "faction": "blue", "templateId": "cavalry", "divisionId": "l_r_div_b2", "divisionName": "渡河騎兵隊", "divisionFormation": "wedge", "x": 1400, "y": 2080, "angleDeg": -90, "stanceId": "column" },
+        { "id": "l_r_b_art1", "name": "渡河砲兵連", "faction": "blue", "templateId": "artillery", "divisionId": "l_r_div_b3", "divisionName": "渡河砲兵隊", "divisionFormation": "line_abreast", "x": 1400, "y": 2140, "angleDeg": -90, "stanceId": "line" },
+
+        { "id": "l_r_r_inf1", "name": "北岸第一步兵團", "faction": "red", "templateId": "infantry", "divisionId": "l_r_div_r1", "divisionName": "敵北岸步兵旅", "divisionFormation": "line_abreast", "x": 1220, "y": 850, "angleDeg": 90, "stanceId": "line" },
+        { "id": "l_r_r_inf2", "name": "北岸第二步兵團", "faction": "red", "templateId": "infantry", "divisionId": "l_r_div_r1", "divisionName": "敵北岸步兵旅", "divisionFormation": "line_abreast", "x": 1340, "y": 850, "angleDeg": 90, "stanceId": "line" },
+        { "id": "l_r_r_inf3", "name": "北岸第三步兵團", "faction": "red", "templateId": "infantry", "divisionId": "l_r_div_r1", "divisionName": "敵北岸步兵旅", "divisionFormation": "line_abreast", "x": 1460, "y": 850, "angleDeg": 90, "stanceId": "line" },
+        { "id": "l_r_r_inf4", "name": "北岸第四步兵團", "faction": "red", "templateId": "infantry", "divisionId": "l_r_div_r1", "divisionName": "敵北岸步兵旅", "divisionFormation": "line_abreast", "x": 1580, "y": 850, "angleDeg": 90, "stanceId": "line" },
+        { "id": "l_r_r_cav1", "name": "北岸胸甲騎兵團", "faction": "red", "templateId": "cavalry", "divisionId": "l_r_div_r2", "divisionName": "敵北岸騎兵隊", "divisionFormation": "wedge", "x": 1400, "y": 720, "angleDeg": 90, "stanceId": "column" },
+        { "id": "l_r_r_art1", "name": "北岸重砲兵連", "faction": "red", "templateId": "artillery", "divisionId": "l_r_div_r3", "divisionName": "敵北岸砲兵隊", "divisionFormation": "line_abreast", "x": 1400, "y": 660, "angleDeg": 90, "stanceId": "line" }
       ]
     }
   ]

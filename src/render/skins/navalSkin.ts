@@ -1,5 +1,6 @@
 import type { FormationEntity, ImpactEffect, Projectile, TerrainPatch } from '../../types';
 import type { TrailNode } from '../particles';
+import { getDomainPalette } from '../theme';
 
 export function drawNavalBackground(
   ctx: CanvasRenderingContext2D,
@@ -11,11 +12,12 @@ export function drawNavalBackground(
   time: number,
   terrain: TerrainPatch[],
 ): void {
+  const palette = getDomainPalette('naval');
   // Deep ocean gradient inspired by 蒼海艦隊戰
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#0a2033');
-  grad.addColorStop(0.5, '#0d2940');
-  grad.addColorStop(1, '#081b2c');
+  grad.addColorStop(0, palette.backgroundTop);
+  grad.addColorStop(0.5, palette.backgroundMid);
+  grad.addColorStop(1, palette.backgroundBottom);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
@@ -26,7 +28,7 @@ export function drawNavalBackground(
   const startY = Math.floor((camY - h / (2 * scale)) / gridMeters) * gridMeters;
   const endY = camY + h / (2 * scale);
 
-  ctx.strokeStyle = 'rgba(130, 195, 235, 0.06)';
+  ctx.strokeStyle = palette.gridLine;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let gx = startX; gx <= endX; gx += gridMeters) {
@@ -44,7 +46,7 @@ export function drawNavalBackground(
   // Subtle animated wave glints when zoomed in
   if (scale > 0.08) {
     const step = 120;
-    ctx.strokeStyle = 'rgba(165, 220, 250, 0.07)';
+    ctx.strokeStyle = palette.waveGlint;
     ctx.lineWidth = 1;
     const wx0 = Math.floor((camX - w / (2 * scale)) / step) * step;
     const wy0 = Math.floor((camY - h / (2 * scale)) / step) * step;
@@ -70,19 +72,19 @@ export function drawNavalBackground(
     ctx.beginPath();
     ctx.ellipse(0, 0, Math.max(4, t.rx * scale), Math.max(4, t.ry * scale), 0, 0, Math.PI * 2);
     if (t.kind === 'shoal') {
-      ctx.fillStyle = 'rgba(42, 138, 152, 0.22)';
-      ctx.strokeStyle = 'rgba(100, 210, 220, 0.25)';
+      ctx.fillStyle = palette.terrain.shoal.fill;
+      ctx.strokeStyle = palette.terrain.shoal.stroke;
       ctx.lineWidth = 1.2;
       ctx.fill();
       ctx.stroke();
     } else if (t.kind === 'reef') {
-      ctx.fillStyle = 'rgba(120, 95, 72, 0.45)';
-      ctx.strokeStyle = 'rgba(220, 195, 160, 0.35)';
+      ctx.fillStyle = palette.terrain.reef.fill;
+      ctx.strokeStyle = palette.terrain.reef.stroke;
       ctx.lineWidth = 1.5;
       ctx.fill();
       ctx.stroke();
     } else if (t.kind === 'nebula') {
-      ctx.fillStyle = 'rgba(200, 225, 240, 0.12)';
+      ctx.fillStyle = palette.terrain.nebula.fill;
       ctx.fill();
     }
     ctx.restore();
@@ -99,6 +101,7 @@ export function drawNavalTrail(
   scale: number,
 ): void {
   if (nodes.length < 2) return;
+  const palette = getDomainPalette('naval');
   for (let i = 1; i < nodes.length; i++) {
     const a = nodes[i - 1];
     const b = nodes[i];
@@ -109,7 +112,7 @@ export function drawNavalTrail(
     const bx = (b.x - camX) * scale + w * 0.5;
     const by = (b.y - camY) * scale + h * 0.5;
 
-    ctx.strokeStyle = `rgba(195, 232, 250, ${life * 0.36})`;
+    ctx.strokeStyle = `rgba(${palette.trailRgb}, ${life * 0.36})`;
     ctx.lineWidth = Math.max(1.2, b.width * scale * (0.4 + (1 - life) * 0.9));
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -139,6 +142,7 @@ export function drawNavalEntity(
   const alpha = ent.alive ? 1 : Math.max(0.18, 1 - ent.sinkingProgress * 0.85);
   ctx.globalAlpha = alpha;
 
+  const palette = getDomainPalette('naval');
   const hullColor = ent.faction === 'blue' ? '#b89f6d' : '#b88362';
   const deckColor = ent.faction === 'blue' ? '#d4be8a' : '#c99573';
   const accentColor = ent.faction === 'blue' ? '#58c4dd' : '#ef6461';
@@ -155,7 +159,7 @@ export function drawNavalEntity(
     ctx.closePath();
     ctx.fillStyle = ent.alive ? accentColor : '#64748b';
     ctx.fill();
-    ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(15,23,42,0.75)';
+    ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
     ctx.lineWidth = isSelected ? 1.8 : 1;
     ctx.stroke();
   } else {
@@ -176,7 +180,7 @@ export function drawNavalEntity(
 
     ctx.fillStyle = hullColor;
     ctx.fill();
-    ctx.strokeStyle = isSelected ? '#fde047' : '#1e293b';
+    ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
     ctx.lineWidth = isSelected ? 2 : 1.2;
     ctx.stroke();
 
@@ -246,7 +250,7 @@ export function drawNavalEntity(
 
   // Selection ring
   if (isSelected) {
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+    ctx.strokeStyle = palette.unitOutlineSelected;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();

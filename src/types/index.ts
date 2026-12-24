@@ -4,6 +4,8 @@ export type FactionId = 'blue' | 'red';
 
 export type DragMode = 'directional' | 'newtonian';
 
+export type BattlePhase = 'deployment' | 'battle' | 'ended';
+
 export type HitArc = 'front' | 'flank' | 'rear';
 
 export type SubsystemStatus = 'ok' | 'damaged' | 'destroyed';
@@ -119,6 +121,8 @@ export interface FormationEntity {
   divisionRoleIndex: number; // 0 = flagship / lead, 1..N = subordinates
   alive: boolean;
   routing: boolean;
+  /** Seconds left in the wavering countdown before a land unit breaks; 0 = steady. */
+  wavering: number;
   sinkingProgress: number; // 0 = intact, >0..1 = sinking/routing fade
   onFire: number;          // 0..1 fire intensity
   chargeMomentum: number;  // 0..1 for cavalry / ramming
@@ -131,6 +135,10 @@ export interface FormationEntity {
   subsystems: Subsystem[];
   weapons: WeaponMount[];
   orders: EntityOrders;
+  /** Scenario tag (e.g. 'convoy' for escort objectives). */
+  tag?: string;
+  /** Detection radius in logical meters for the player-side fog of war. */
+  visionRange: number;
 }
 
 export interface FormationModifiers {
@@ -230,6 +238,8 @@ export interface DomainRules {
   splashDamageMult: number;
   /** Preferred engagement distance, as a share of the primary weapon's range. */
   engageRangeRatio: number;
+  /** Detection radius (logical meters) for units without their own visionRange. */
+  defaultVisionRange: number;
   camera: CameraDistances;
   labels: {
     unitTab: string;
@@ -263,6 +273,8 @@ export interface UnitTemplate {
   stats: Omit<EntityStats, 'integrity' | 'cohesion' | 'stamina' | 'commandEfficiency'>;
   subsystems: Array<{ id: string; label: string; maxHp: number; affects: SubsystemEffect }>;
   weapons: Array<{ weaponId: string; mountArc: WeaponMount['mountArc']; ammo?: number }>;
+  /** Overrides rules.defaultVisionRange when set (logical meters). */
+  visionRange?: number;
 }
 
 export interface ScenarioUnitSpawn {
@@ -277,6 +289,8 @@ export interface ScenarioUnitSpawn {
   y: number;
   angleDeg: number;
   stanceId?: string;
+  /** Free-form role tag; escort objectives match it via unitTag. */
+  tag?: string;
 }
 
 export interface ScenarioConfig {
@@ -287,7 +301,56 @@ export interface ScenarioConfig {
   domain: DomainId;
   terrain: TerrainPatch[];
   units: ScenarioUnitSpawn[];
+  /** Optional victory conditions; when absent the battle ends only by annihilation. */
+  objectives?: ObjectiveConfig[];
+  /** Battle clock limit in simulated seconds; when reached the stronger side wins. */
+  timeLimitSec?: number;
+  /** Scales every unit's vision range (e.g. 0.8 for night battles; default 1). */
+  visionMultiplier?: number;
+  /** Waves that enter the battle once the clock reaches their timeSec. */
+  reinforcements?: ReinforcementWave[];
 }
+
+export interface ReinforcementWave {
+  timeSec: number;
+  faction: FactionId;
+  label?: string;
+  units: ScenarioUnitSpawn[];
+}
+
+export type ObjectiveKind = 'eliminate' | 'destroy_flagship' | 'hold_point' | 'escort';
+
+export interface ObjectiveConfig {
+  id: string;
+  kind: ObjectiveKind;
+  label: string;
+  /** hold_point centre and radius in logical meters. */
+  x?: number;
+  y?: number;
+  radius?: number;
+  /** Seconds one side must hold the point uncontested. */
+  holdSec?: number;
+  /** Only this faction can complete/fail the objective; others stay idle. */
+  faction?: FactionId;
+  /** escort: tag of the units to protect (default 'convoy'). */
+  unitTag?: string;
+}
+
+export interface ObjectiveSideState {
+  progress: number;
+  done: boolean;
+  failed?: boolean;
+}
+
+export interface ObjectiveState {
+  id: string;
+  kind: ObjectiveKind;
+  label: string;
+  blue: ObjectiveSideState;
+  red: ObjectiveSideState;
+}
+
+export type BattleEndReason = 'elimination' | 'objective' | 'time_limit';
 
 export interface DataPack {
   rules: DomainRules;
@@ -334,10 +397,12 @@ export type CombatEventType =
   | 'melee_clash'
   | 'formation_change'
   | 'unit_routing'
+  | 'unit_wavering'
   | 'unit_destroyed'
   | 'flagship_succession'
   | 'battle_ended'
-  | 'order_issued';
+  | 'order_issued'
+  | 'reinforcements';
 
 export interface CombatEvent {
   id: number;
@@ -412,4 +477,6 @@ export interface BattleOutcome {
   time: number;
   blue: SideSummary;
   red: SideSummary;
+  reason: BattleEndReason;
+  objectives: ObjectiveState[];
 }

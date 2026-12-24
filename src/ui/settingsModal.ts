@@ -1,24 +1,45 @@
 import type { DataPack } from '../types';
 import { parseDataPack } from '../engine/forgeStore';
 import type { RenderOptions } from '../render/renderer';
+import type { GameSettings } from '../app/settings';
 import { h } from './dom';
+import { trapModal } from './modal';
+import { SHORTCUT_HINTS } from './shortcuts';
 
 export interface SettingsModalParams {
   currentTheme: 'dark' | 'paper';
   renderOptions: RenderOptions;
   currentPack: DataPack;
+  gameSettings: GameSettings;
   onThemeChange: (theme: 'dark' | 'paper') => void;
   onRenderOptionsChange: (opts: RenderOptions) => void;
+  onGameSettingsChange: (settings: GameSettings) => void;
   formatDistance: (logicalMeters: number) => string;
   onRestart: () => void;
   onImportPack: (pack: DataPack) => void;
   onNotify: (msg: string) => void;
+  onShowTutorial?: () => void;
+  onClose?: () => void;
 }
 
 export function openSettingsModal(params: SettingsModalParams): void {
-  const close = () => backdrop.remove();
+  let closed = false;
+  let untrap: (() => void) | null = null;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    untrap?.();
+    untrap = null;
+    backdrop.remove();
+    params.onClose?.();
+  };
   const { minZoomMeters, maxZoomMeters } = params.currentPack.rules;
   const zoomRange = `${params.formatDistance(minZoomMeters)} ↔ ${params.formatDistance(maxZoomMeters)}`;
+  let settings: GameSettings = { ...params.gameSettings };
+  const updateSettings = (next: GameSettings) => {
+    settings = next;
+    params.onGameSettingsChange(next);
+  };
 
   const jsonArea = h('textarea', {
     className: 'bf-textarea',
@@ -53,6 +74,30 @@ export function openSettingsModal(params: SettingsModalParams): void {
       label,
     );
 
+  const makeSlider = (label: string, desc: string, value: number, onInput: (v: number) => void) => {
+    const readout = h('span', { className: 'bf-range-value' }, `${Math.round(value * 100)}%`);
+    const range = h('input', {
+      type: 'range',
+      className: 'bf-range',
+      min: '0',
+      max: '100',
+      step: '5',
+      'aria-label': label,
+      value: String(Math.round(value * 100)),
+      onInput: (e: Event) => {
+        const next = Number((e.target as HTMLInputElement).value) / 100;
+        readout.textContent = `${Math.round(next * 100)}%`;
+        onInput(next);
+      },
+    }) as HTMLInputElement;
+    return h(
+      'div',
+      { className: 'bf-field-row' },
+      h('div', null, h('div', { className: 'bf-field-label' }, label), h('div', { className: 'bf-field-desc' }, desc)),
+      h('div', { className: 'bf-range-wrap' }, range, readout),
+    );
+  };
+
   const modal = h(
     'div',
     { className: 'bf-modal', onClick: (e: Event) => e.stopPropagation() },
@@ -60,7 +105,7 @@ export function openSettingsModal(params: SettingsModalParams): void {
       'div',
       { className: 'bf-modal-head' },
       h('div', { className: 'bf-modal-title' }, 'Battle-Forge 設定與資料包'),
-      h('button', { className: 'bf-icon-btn', onClick: close }, '✕'),
+      h('button', { className: 'bf-icon-btn', 'aria-label': '關閉設定', onClick: close }, '✕'),
     ),
     h(
       'div',
@@ -85,11 +130,48 @@ export function openSettingsModal(params: SettingsModalParams): void {
     h(
       'div',
       { className: 'bf-field' },
+      h('div', { className: 'bf-field-label' }, '音效與回饋'),
+      h('div', { className: 'bf-field-desc' }, '音效以 WebAudio 即時合成（砲擊、魚雷、爆炸、跳彈、UI 點擊），不需下載音檔。'),
+      makeSlider('音量', '整體音效音量', settings.volume, (v) => updateSettings({ ...settings, volume: v })),
+      makeToggle('靜音', '關閉所有合成音效', settings.muted, (v) => updateSettings({ ...settings, muted: v })),
+      makeToggle('擊沉慢動作與鏡頭震動', '擊沉敵我單位時短暫慢動作與鏡頭回饋（0.4 秒）', settings.slowMoOnKill, (v) =>
+        updateSettings({ ...settings, slowMoOnKill: v }),
+      ),
+      makeToggle('重大事件自動暫停', '旗艦沉沒／崩潰或會戰結束時切回 1x 並自動暫停 2 秒', settings.autoPauseOnMajor, (v) =>
+        updateSettings({ ...settings, autoPauseOnMajor: v }),
+      ),
+    ),
+    h(
+      'div',
+      { className: 'bf-field' },
       h('div', { className: 'bf-field-label' }, '操作說明'),
       h(
         'div',
         { className: 'bf-field-desc' },
-        `拖曳畫面平移、滾輪縮放（${zoomRange}）。點擊我方單位選取；點擊空白處下達航路；點擊敵方單位指定集火目標；右側可切換「全局／跟隨／高光（自動高光鏡頭）」。`,
+        `拖曳畫面平移、滾輪或雙指縮放（${zoomRange}）。右下小地圖可點擊跳轉、拖曳平移；游標停在單位上會顯示資訊卡。點擊我方單位選取；點擊空白處下達航路；點擊敵方單位指定集火目標；右側可切換「全局／跟隨／高光（自動高光鏡頭）」。`,
+      ),
+      params.onShowTutorial
+        ? h(
+            'button',
+            {
+              className: 'bf-icon-btn',
+              onClick: () => {
+                close();
+                params.onShowTutorial?.();
+              },
+            },
+            '重看新手教學',
+          )
+        : null,
+    ),
+    h(
+      'div',
+      { className: 'bf-field' },
+      h('div', { className: 'bf-field-label' }, '鍵盤快捷鍵'),
+      h(
+        'div',
+        { className: 'bf-field-desc' },
+        `Space 開始作戰／暫停 · 1–4 速度（1x／2x／5x／15x）· Tab 下一我軍 · F 跟隨 · Home 全局 · ${SHORTCUT_HINTS.pan} 平移 · ${SHORTCUT_HINTS.zoom} 縮放 · Q／E 分隊陣型 · V 分隊／單一指揮 · B 航速 · T 轉折點模式 · R 清除航路 · H 停火 · G AI 接管 · X 態勢 · Del 解除目標 · Esc 關閉轉折點模式。開啟設定視窗時戰鬥會自動暫停。`,
       ),
     ),
     h(
@@ -139,6 +221,13 @@ export function openSettingsModal(params: SettingsModalParams): void {
                   params.onNotify(`資料包有誤：${errors.slice(0, 3).join('；')}${more}`);
                   return;
                 }
+                if (
+                  !window.confirm(
+                    '套用匯入 JSON 將覆寫此領域的本機資料包（舊版會保留一份備份）。建議先按「下載 JSON」備份。要繼續嗎？',
+                  )
+                ) {
+                  return;
+                }
                 params.onImportPack(parsed);
                 params.onNotify(`已套用自訂資料包：${parsed.rules.title}`);
                 close();
@@ -172,4 +261,5 @@ export function openSettingsModal(params: SettingsModalParams): void {
 
   const backdrop = h('div', { className: 'bf-modal-backdrop', onClick: close }, modal);
   document.body.appendChild(backdrop);
+  untrap = trapModal(backdrop, { onClose: close });
 }

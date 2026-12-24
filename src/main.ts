@@ -1,5 +1,11 @@
 import './styles/app.css';
+import './styles/phase2-hud.css';
 import { getDataPack } from './data';
+import { SfxEngine } from './audio/sfx';
+import { buildReportJson, computeMvp, isKeyEvent, selectHighlights } from './app/battleReport';
+import { buildReplaySearch, buildReplayUrl, parseReplayParams } from './app/replay';
+import { loadGameSettings, saveGameSettings } from './app/settings';
+import { countEnemyLosses, loadRecords, recordBattleOutcome, saveRecords } from './app/records';
 import { DIVISION_FORMATIONS, getDivisionFlagship } from './engine/division';
 import {
   clearPackOverride,
@@ -8,16 +14,21 @@ import {
   savePackOverride,
   validateScenario,
 } from './engine/forgeStore';
-import { BattleSimulation } from './engine/simulation';
-import { dist } from './engine/math';
+import { BattleSimulation, type SimSpeed } from './engine/simulation';
+import { clamp, dist } from './engine/math';
+import { terrainSummary } from './engine/terrain';
 import { TacticalCamera } from './render/camera';
 import { TacticalRenderer } from './render/renderer';
+import { minimapRect, minimapToWorld } from './render/minimap';
 import { h } from './ui/dom';
 import { ForgeView } from './ui/forgeView';
 import { openResultPanel } from './ui/resultPanel';
 import { TacticalHud } from './ui/hud';
 import { openSettingsModal } from './ui/settingsModal';
-import type { DataPack, DomainId, ScenarioConfig, SpeedOrder } from './types';
+import { openTutorial, shouldShowTutorial } from './ui/tutorial';
+import { InputController, type InputAction } from './ui/input';
+import { resolveMapClick } from './app/mapClick';
+import type { CombatEvent, DataPack, DomainId, FormationEntity, ScenarioConfig, SpeedOrder } from './types';
 
 function showToast(msg: string): void {
   const el = h('div', { className: 'bf-toast' }, msg);
@@ -41,37 +52,101 @@ function bootstrap(): void {
   appRoot.appendChild(container);
 
   let currentTheme: 'dark' | 'paper' = 'dark';
-  let activePack: DataPack = getEffectivePack('naval');
+  let gameSettings = loadGameSettings();
+  const sfx = new SfxEngine();
+  sfx.setVolume(gameSettings.volume);
+  sfx.setMuted(gameSettings.muted);
+
+  const replay = parseReplayParams(window.location.search);
+  let activePack: DataPack = getEffectivePack(replay?.domain ?? 'naval');
+  const startScenario =
+    (replay ? activePack.scenarios.find((s) => s.id === replay.scenarioId) : undefined) ?? activePack.scenarios[0];
+  let currentSeed = replay?.seed ?? 2026;
   // The workshop works on its own copy; the battle on screen changes only on launch
   let forgePack: DataPack = activePack;
   let simBehindForge: BattleSimulation | null = null;
   let wasPaused = false;
   let closeResult: (() => void) | null = null;
-  let sim = new BattleSimulation(activePack, 0, 2026);
+  let resultOpen = false;
+  let resultAutoOpened = false;
+  let sim = new BattleSimulation(activePack, startScenario, currentSeed);
+  sim.beginDeployment();
   const camera = new TacticalCamera();
   const renderer = new TacticalRenderer();
+  renderer.setTheme(currentTheme);
   let selectedId: string | null = sim.entities.find((e) => e.faction === 'blue')?.id ?? null;
   let divisionMode = true; // Default to Division command so multi-unit control stays clean!
   let appendWaypointMode = false;
+  let slowMoRemaining = 0;
+  let autoPauseResumeAt = 0;
+  let lastEventId = 0;
+  let keyEvents: CombatEvent[] = [];
+  let unsubscribeVisuals: (() => void) | null = null;
+  let battleRecorded = false;
+  let currentStars = 0;
+  let newBestRecord = false;
 
   renderer.attach(sim);
 
-  const launchScenario = (pack: DataPack, scenario: ScenarioConfig) => {
+  const attachSimHooks = (target: BattleSimulation) => {
+    unsubscribeVisuals?.();
+    lastEventId = 0;
+    keyEvents = [];
+    slowMoRemaining = 0;
+    autoPauseResumeAt = 0;
+    battleRecorded = false;
+    currentStars = 0;
+    newBestRecord = false;
+    unsubscribeVisuals = target.visuals.subscribe((cue) => {
+      const pan = clamp((cue.x - camera.x) / Math.max(1, camera.viewMetersWidth * 0.5), -1, 1);
+      sfx.playVisualCue(cue, { pan, gain: 0.7 });
+    });
+  };
+  attachSimHooks(sim);
+
+  const isBuiltInScenario = (pack: DataPack, scenario: ScenarioConfig): boolean =>
+    pack.scenarios.some((s) => s.id === scenario.id);
+
+  const syncReplayUrl = (pack: DataPack, scenario: ScenarioConfig) => {
+    if (!isBuiltInScenario(pack, scenario)) return;
+    const search = buildReplaySearch(pack.rules.domain, scenario.id, currentSeed);
+    window.history.replaceState(null, '', `${window.location.pathname}?${search}`);
+  };
+
+  const copyText = (text: string) => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => showToast('已複製重播連結'),
+        () => showToast('無法存取剪貼簿，請手動複製網址列'),
+      );
+    } else {
+      showToast('此瀏覽器不支援剪貼簿，請手動複製網址列');
+    }
+  };
+
+  const launchScenario = (pack: DataPack, scenario: ScenarioConfig, seedOverride?: number) => {
     const errors = validateScenario(pack, scenario);
     if (errors.length > 0) {
       showToast(`無法展開會戰：${errors[0]}`);
       return;
     }
     activePack = pack;
-    sim = new BattleSimulation(activePack, scenario, Date.now() % 100000);
     closeResult?.();
     closeResult = null;
+    resultOpen = false;
+    resultAutoOpened = false;
+    currentSeed = seedOverride ?? Date.now() % 100000;
+    sim = new BattleSimulation(activePack, scenario, currentSeed);
+    sim.beginDeployment();
     renderer.attach(sim);
+    attachSimHooks(sim);
+    hud.hideHover();
     hud.reset();
     updateViewport();
     camera.resetForSim(sim);
     selectedId = sim.entities.find((e) => e.faction === 'blue')?.id ?? null;
     appendWaypointMode = false;
+    syncReplayUrl(pack, scenario);
     showToast(`已展開會戰：${scenario.name}`);
   };
 
@@ -80,12 +155,243 @@ function bootstrap(): void {
     launchScenario(pack, pack.scenarios[0]);
   };
 
+  /** Pause any running battle while a modal is open; returns the restore callback. */
+  const pauseForModal = (): (() => void) => {
+    const target = sim;
+    const wasPaused = target.paused;
+    target.paused = true;
+    return () => {
+      if (sim === target) target.paused = wasPaused;
+    };
+  };
+
   const openForge = () => {
     forgePack = cloneDataPack(activePack);
     simBehindForge = sim;
     wasPaused = sim.paused;
     sim.paused = true;
+    hud.hideHover();
     forgeView.open('scenarios');
+  };
+
+  const showResult = () => {
+    if (!sim.outcome || resultOpen) return;
+    resultOpen = true;
+    const outcome = sim.outcome;
+    const scenario = sim.scenario;
+    const domain = sim.pack.rules.domain;
+    const replayUrl = isBuiltInScenario(activePack, scenario)
+      ? buildReplayUrl(window.location.href, domain, scenario.id, currentSeed)
+      : null;
+    const highlights = selectHighlights(keyEvents, 12);
+    const mvp = computeMvp(keyEvents, sim.entities);
+    const downloadReport = () => {
+      const json = buildReportJson({
+        scenarioName: scenario.name,
+        seed: currentSeed,
+        time: outcome.time,
+        winner: outcome.winner,
+        reason: outcome.reason,
+        objectives: outcome.objectives,
+        highlights: selectHighlights(keyEvents, 24),
+        mvp,
+      });
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `battle-forge-report-${currentSeed}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已下載戰報 JSON');
+    };
+    closeResult = openResultPanel({
+      outcome,
+      scenarioName: scenario.name,
+      seed: currentSeed,
+      replayUrl,
+      highlights,
+      mvp,
+      stars: currentStars,
+      newBest: newBestRecord,
+      onRestart: () => launchScenario(activePack, sim.scenario),
+      onOpenForge: openForge,
+      onCopyReplay: () => copyText(replayUrl ?? window.location.href),
+      onExportReport: downloadReport,
+      onFocusPoint: (x, y) => {
+        camera.mode = 'overview';
+        camera.targetX = x;
+        camera.targetY = y;
+        camera.targetMetersWidth = sim.pack.rules.camera.focus;
+      },
+      onClose: () => {
+        resultOpen = false;
+        closeResult = null;
+      },
+    });
+  };
+
+  const recordOutcome = () => {
+    if (battleRecorded || !sim.outcome) return;
+    battleRecorded = true;
+    const outcome = sim.outcome;
+    const enemyLosses = countEnemyLosses(keyEvents, (id) => sim.getEntity(id)?.faction);
+    const recorded = recordBattleOutcome(loadRecords(), {
+      scenarioId: sim.scenario.id,
+      scenarioName: sim.scenario.name,
+      outcome,
+      timeLimitSec: sim.scenario.timeLimitSec,
+      enemyLosses,
+    });
+    currentStars = recorded.stars;
+    newBestRecord = recorded.newBestStars;
+    saveRecords(recorded.state);
+  };
+
+  const showTutorialCard = () => {
+    const restorePause = pauseForModal();
+    openTutorial(() => restorePause());
+  };
+
+  // --- Command helpers shared by the HUD buttons and the keyboard controller ---
+
+  const selectUnit = (id: string) => {
+    selectedId = id;
+    if (camera.mode === 'follow') camera.setMode('follow', sim, selectedId);
+  };
+
+  const toggleDivisionMode = () => {
+    divisionMode = !divisionMode;
+    showToast(divisionMode ? '已切換為分隊統一指揮（旗艦領航）' : '已切換為單一單位指揮');
+  };
+
+  const cycleDivisionFormation = (dir: 1 | -1 = 1) => {
+    if (!selectedId) return;
+    const ent = sim.getEntity(selectedId);
+    if (!ent) return;
+    const flagship = getDivisionFlagship(ent.divisionId, sim.entities) ?? ent;
+    const cur = flagship.orders.divisionFormation ?? 'line_ahead';
+    const idx = DIVISION_FORMATIONS.findIndex((f) => f.id === cur);
+    const next = DIVISION_FORMATIONS[(idx + dir + DIVISION_FORMATIONS.length) % DIVISION_FORMATIONS.length];
+    sim.setDivisionFormation(ent.divisionId, next.id);
+    showToast(`${ent.divisionName}：切換為「${next.label}」`);
+  };
+
+  const setAppendMode = (on: boolean) => {
+    if (appendWaypointMode === on) return;
+    appendWaypointMode = on;
+    showToast(on ? '多轉折點模式已開啟：連續點擊地圖規劃路徑' : '已關閉多轉折點模式');
+  };
+
+  const clearWaypoints = () => {
+    if (!selectedId) return;
+    sim.clearWaypoints(selectedId, divisionMode);
+    showToast('已清除航路轉折點');
+  };
+
+  const toggleAiAuto = () => {
+    if (!selectedId) return;
+    const ent = sim.getEntity(selectedId);
+    if (!ent) return;
+    const nextMode = ent.orders.mode === 'ai_auto' ? 'manual' : 'ai_auto';
+    sim.setModeOrder(selectedId, nextMode, divisionMode);
+  };
+
+  const cycleSpeedOrder = () => {
+    if (!selectedId) return;
+    const ent = sim.getEntity(selectedId);
+    if (!ent) return;
+    const order: SpeedOrder[] = ['auto', 'full', 'half', 'stop'];
+    const next = order[(order.indexOf(ent.orders.speedOrder) + 1) % order.length];
+    sim.setSpeedOrder(selectedId, next, divisionMode);
+  };
+
+  const toggleHoldFire = () => {
+    if (!selectedId) return;
+    const ent = sim.getEntity(selectedId);
+    if (!ent) return;
+    sim.setHoldFire(selectedId, !ent.orders.holdFire, divisionMode);
+  };
+
+  const cycleStance = () => {
+    if (!selectedId) return;
+    const ent = sim.getEntity(selectedId);
+    if (!ent) return;
+    const keys = Object.keys(sim.pack.formations);
+    if (keys.length < 2) return;
+    const cur = ent.stance.targetId ?? ent.stance.currentId;
+    const next = keys[(keys.indexOf(cur) + 1) % keys.length];
+    sim.setStanceOrder(selectedId, next, divisionMode);
+  };
+
+  const clearTargetOrder = () => {
+    if (!selectedId) return;
+    sim.setTargetOrder(selectedId, null, divisionMode);
+  };
+
+  const setPaused = (paused: boolean) => {
+    if (sim.phase !== 'battle') return;
+    autoPauseResumeAt = 0;
+    sim.paused = paused;
+  };
+
+  const setSpeed = (speed: SimSpeed) => {
+    if (sim.phase !== 'battle') return;
+    autoPauseResumeAt = 0;
+    sim.paused = false;
+    sim.speed = speed;
+  };
+
+  const startBattle = () => {
+    if (sim.phase !== 'deployment') return;
+    autoPauseResumeAt = 0;
+    sim.startBattle();
+    showToast('會戰開始');
+  };
+
+  const startOrTogglePause = () => {
+    if (sim.phase === 'deployment') {
+      startBattle();
+      return;
+    }
+    if (sim.phase !== 'battle') return;
+    autoPauseResumeAt = 0;
+    sim.paused = !sim.paused;
+  };
+
+  const selectNextUnit = () => {
+    const blues = sim.entities.filter((e) => e.faction === 'blue' && e.alive);
+    if (blues.length === 0) return;
+    const idx = blues.findIndex((e) => e.id === selectedId);
+    const next = blues[(idx + 1) % blues.length];
+    selectUnit(next.id);
+    showToast(`已選取 ${next.name}（${next.divisionName}）`);
+  };
+
+  const handleAction = (action: InputAction) => {
+    switch (action) {
+      case 'pause_or_start': startOrTogglePause(); break;
+      case 'speed_1': setSpeed(1); break;
+      case 'speed_2': setSpeed(2); break;
+      case 'speed_3': setSpeed(5); break;
+      case 'speed_4': setSpeed(15); break;
+      case 'next_unit': selectNextUnit(); break;
+      case 'follow': camera.setMode('follow', sim, selectedId); break;
+      case 'overview': camera.setMode('overview', sim, selectedId); break;
+      case 'zoom_in': camera.zoomByFactor(0.86, sim, { x: camera.x, y: camera.y }); break;
+      case 'zoom_out': camera.zoomByFactor(1.16, sim, { x: camera.x, y: camera.y }); break;
+      case 'toggle_division': toggleDivisionMode(); break;
+      case 'next_formation': cycleDivisionFormation(1); break;
+      case 'prev_formation': cycleDivisionFormation(-1); break;
+      case 'cycle_speed': cycleSpeedOrder(); break;
+      case 'toggle_append': setAppendMode(!appendWaypointMode); break;
+      case 'clear_waypoints': clearWaypoints(); break;
+      case 'toggle_hold_fire': toggleHoldFire(); break;
+      case 'toggle_ai': toggleAiAuto(); break;
+      case 'cycle_stance': cycleStance(); break;
+      case 'clear_target': clearTargetOrder(); break;
+      case 'escape': setAppendMode(false); break;
+    }
   };
 
   const forgeView = new ForgeView({
@@ -98,7 +404,8 @@ function bootstrap(): void {
     },
     onPackMutated: (pack) => {
       if (pack.rules.domain === activePack.rules.domain) activePack = cloneDataPack(pack);
-      savePackOverride(pack.rules.domain, pack);
+      const saved = savePackOverride(pack.rules.domain, pack);
+      if (!saved.ok) showToast(`本機儲存失敗：${saved.error ?? '未知錯誤'}。請立即到設定下載 JSON 備份`);
     },
     onResetDomainPack: () => {
       const domain = forgePack.rules.domain;
@@ -115,27 +422,42 @@ function bootstrap(): void {
   });
 
   const hud = new TacticalHud(container, {
+    onOpenResult: showResult,
+    onStartBattle: startBattle,
     onOpenSettings: () => {
+      const restorePause = pauseForModal();
+      hud.hideHover();
       openSettingsModal({
         currentTheme,
         renderOptions: renderer.options,
         currentPack: activePack,
+        gameSettings,
         onThemeChange: (theme) => {
           currentTheme = theme;
           document.documentElement.dataset.theme = theme;
+          renderer.setTheme(theme);
         },
         onRenderOptionsChange: (opts) => {
           renderer.options = opts;
+        },
+        onGameSettingsChange: (next) => {
+          gameSettings = next;
+          saveGameSettings(next);
+          sfx.setVolume(next.volume);
+          sfx.setMuted(next.muted);
         },
         formatDistance: (m) => sim.formatDistance(m),
         onRestart: () => {
           launchScenario(activePack, sim.scenario);
         },
         onImportPack: (pack) => {
-          savePackOverride(pack.rules.domain, pack);
+          const saved = savePackOverride(pack.rules.domain, pack);
+          if (!saved.ok) showToast(`本機儲存失敗：${saved.error ?? '未知錯誤'}。請立即下載 JSON 備份`);
           launchScenario(pack, pack.scenarios[0]);
         },
         onNotify: showToast,
+        onShowTutorial: showTutorialCard,
+        onClose: restorePause,
       });
     },
     onOpenForge: openForge,
@@ -143,87 +465,27 @@ function bootstrap(): void {
       if (domain === sim.pack.rules.domain) return;
       switchDomain(domain);
     },
-    onSetPaused: (paused) => {
-      sim.paused = paused;
-    },
-    onSetSpeed: (speed) => {
-      sim.paused = false;
-      sim.speed = speed;
-    },
+    onSetPaused: setPaused,
+    onSetSpeed: setSpeed,
     onSetCameraMode: (mode) => {
       camera.setMode(mode, sim, selectedId);
     },
-    onSelectEntity: (id) => {
-      selectedId = id;
-      if (camera.mode === 'follow') {
-        camera.setMode('follow', sim, selectedId);
-      }
-    },
+    onSelectEntity: selectUnit,
     onFocusPoint: (x, y) => {
       camera.mode = 'overview';
       camera.targetX = x;
       camera.targetY = y;
       camera.targetMetersWidth = sim.pack.rules.camera.focus;
     },
-    onToggleDivisionMode: () => {
-      divisionMode = !divisionMode;
-      showToast(divisionMode ? '已切換為分隊統一指揮（旗艦領航）' : '已切換為單一單位指揮');
-    },
-    onCycleDivisionFormation: () => {
-      if (!selectedId) return;
-      const ent = sim.getEntity(selectedId);
-      if (!ent) return;
-      const flagship = getDivisionFlagship(ent.divisionId, sim.entities) ?? ent;
-      const cur = flagship.orders.divisionFormation ?? 'line_ahead';
-      const idx = DIVISION_FORMATIONS.findIndex((f) => f.id === cur);
-      const next = DIVISION_FORMATIONS[(idx + 1) % DIVISION_FORMATIONS.length];
-      sim.setDivisionFormation(ent.divisionId, next.id);
-      showToast(`${ent.divisionName}：切換為「${next.label}」`);
-    },
-    onToggleWaypointAppend: () => {
-      appendWaypointMode = !appendWaypointMode;
-      showToast(appendWaypointMode ? '多轉折點模式已開啟：連續點擊地圖規劃路徑' : '已關閉多轉折點模式');
-    },
-    onClearWaypoints: () => {
-      if (!selectedId) return;
-      sim.clearWaypoints(selectedId, divisionMode);
-      showToast('已清除航路轉折點');
-    },
-    onToggleAiAuto: () => {
-      if (!selectedId) return;
-      const ent = sim.getEntity(selectedId);
-      if (!ent) return;
-      const nextMode = ent.orders.mode === 'ai_auto' ? 'manual' : 'ai_auto';
-      sim.setModeOrder(selectedId, nextMode, divisionMode);
-    },
-    onCycleSpeedOrder: () => {
-      if (!selectedId) return;
-      const ent = sim.getEntity(selectedId);
-      if (!ent) return;
-      const order: SpeedOrder[] = ['auto', 'full', 'half', 'stop'];
-      const next = order[(order.indexOf(ent.orders.speedOrder) + 1) % order.length];
-      sim.setSpeedOrder(selectedId, next, divisionMode);
-    },
-    onToggleHoldFire: () => {
-      if (!selectedId) return;
-      const ent = sim.getEntity(selectedId);
-      if (!ent) return;
-      sim.setHoldFire(selectedId, !ent.orders.holdFire, divisionMode);
-    },
-    onCycleStance: () => {
-      if (!selectedId) return;
-      const ent = sim.getEntity(selectedId);
-      if (!ent) return;
-      const keys = Object.keys(sim.pack.formations);
-      if (keys.length < 2) return;
-      const cur = ent.stance.targetId ?? ent.stance.currentId;
-      const next = keys[(keys.indexOf(cur) + 1) % keys.length];
-      sim.setStanceOrder(selectedId, next, divisionMode);
-    },
-    onClearTarget: () => {
-      if (!selectedId) return;
-      sim.setTargetOrder(selectedId, null, divisionMode);
-    },
+    onToggleDivisionMode: toggleDivisionMode,
+    onCycleDivisionFormation: () => cycleDivisionFormation(1),
+    onToggleWaypointAppend: () => setAppendMode(!appendWaypointMode),
+    onClearWaypoints: clearWaypoints,
+    onToggleAiAuto: toggleAiAuto,
+    onCycleSpeedOrder: cycleSpeedOrder,
+    onToggleHoldFire: toggleHoldFire,
+    onCycleStance: cycleStance,
+    onClearTarget: clearTargetOrder,
   });
 
   // Resize canvas with devicePixelRatio
@@ -246,59 +508,14 @@ function bootstrap(): void {
   camera.resetForSim(sim);
   window.addEventListener('resize', resize);
 
-  // Pointer Pan / Zoom / Click-to-Command
-  let dragging = false;
-  let moved = false;
-  let lastX = 0;
-  let lastY = 0;
-
-  canvas.addEventListener('pointerdown', (e) => {
-    dragging = true;
-    moved = false;
-    lastX = e.clientX;
-    lastY = e.clientY;
-    canvas.setPointerCapture(e.pointerId);
-  });
-
-  canvas.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const dx = e.clientX - lastX;
-    const dy = e.clientY - lastY;
-    if (Math.hypot(dx, dy) > 4) moved = true;
-    if (moved) {
-      camera.panByPixels(dx, dy, cssW);
-      lastX = e.clientX;
-      lastY = e.clientY;
-    }
-  });
-
-  canvas.addEventListener('pointerup', (e) => {
-    if (!dragging) return;
-    dragging = false;
-    if (!moved) {
-      handleMapClick(e.clientX, e.clientY, e.shiftKey);
-    }
-  });
-
-  canvas.addEventListener(
-    'wheel',
-    (e) => {
-      e.preventDefault();
-      const worldPt = camera.screenToWorld(e.clientX, e.clientY, cssW, cssH);
-      const factor = e.deltaY > 0 ? 1.16 : 0.86;
-      camera.zoomByFactor(factor, sim, worldPt);
-    },
-    { passive: false },
-  );
-
-  function handleMapClick(sx: number, sy: number, shiftKey: boolean): void {
+  const pickEntityAt = (sx: number, sy: number): FormationEntity | null => {
     const worldPt = camera.screenToWorld(sx, sy, cssW, cssH);
     const pickRadiusMeters = 28 / Math.max(1e-5, camera.getScalePxPerMeter(cssW));
-
-    let clicked = null as (typeof sim.entities)[number] | null;
+    let clicked: FormationEntity | null = null;
     let bestD = pickRadiusMeters;
     for (const ent of sim.entities) {
       if (!ent.alive) continue;
+      if (ent.faction !== 'blue' && !sim.isEnemySpotted(ent.id)) continue;
       const d = dist(worldPt, ent.transform);
       const entRadius = Math.max(ent.geometry.currentLength, ent.geometry.currentWidth) * 0.55;
       if (d < Math.max(bestD, entRadius)) {
@@ -306,23 +523,160 @@ function bootstrap(): void {
         clicked = ent;
       }
     }
+    return clicked;
+  };
 
-    if (clicked && !appendWaypointMode) {
-      if (clicked.faction === 'blue') {
-        selectedId = clicked.id;
-        showToast(`已選取 ${clicked.name}（${clicked.divisionName}）`);
-      } else if (selectedId) {
-        sim.setTargetOrder(selectedId, clicked.id, divisionMode);
-        showToast(`鎖定目標：${clicked.name}`);
-      }
+  const handleMapClick = (sx: number, sy: number, shiftKey: boolean): void => {
+    const clicked = pickEntityAt(sx, sy);
+    const worldPt = camera.screenToWorld(sx, sy, cssW, cssH);
+    const action = resolveMapClick({
+      clicked: clicked ? { id: clicked.id, faction: clicked.faction } : null,
+      selectedId,
+      appendMode: appendWaypointMode,
+      shiftKey,
+    });
+    if (action.type === 'select') {
+      selectUnit(action.entityId);
+      const ent = sim.getEntity(action.entityId);
+      if (ent) showToast(`已選取 ${ent.name}（${ent.divisionName}）`);
+    } else if (action.type === 'target') {
+      if (!selectedId) return;
+      const target = sim.getEntity(action.entityId);
+      sim.setTargetOrder(selectedId, action.entityId, divisionMode);
+      if (target) showToast(`鎖定目標：${target.name}`);
+    } else if (action.type === 'waypoint') {
+      if (!selectedId) return;
+      sim.setWaypointOrder(selectedId, worldPt, divisionMode, action.append);
+    }
+  };
+
+  const handleContextMenu = (): void => {
+    if (appendWaypointMode) {
+      setAppendMode(false);
       return;
     }
-
-    if (selectedId) {
-      const append = appendWaypointMode || shiftKey;
-      sim.setWaypointOrder(selectedId, worldPt, divisionMode, append);
+    if (!selectedId) return;
+    const ent = sim.getEntity(selectedId);
+    const hasTarget = ent
+      ? divisionMode
+        ? sim.getDivisionMembers(ent.divisionId).some((m) => m.orders.targetEntityId !== null)
+        : ent.orders.targetEntityId !== null
+      : false;
+    if (hasTarget) {
+      sim.setTargetOrder(selectedId, null, divisionMode);
+      showToast('已解除目標');
+    } else {
+      selectedId = null;
+      showToast('已取消選取');
     }
-  }
+  };
+
+  const handleHover = (sx: number, sy: number): void => {
+    const ent = pickEntityAt(sx, sy);
+    if (ent) {
+      hud.showHover(sim, ent, sx, sy);
+      return;
+    }
+    const worldPt = camera.screenToWorld(sx, sy, cssW, cssH);
+    const terrain = terrainSummary(sim.pack.rules, sim.scenario.terrain, worldPt.x, worldPt.y);
+    if (terrain.kind !== 'open') {
+      hud.showTerrainHover(terrain.label, terrain.detail, sx, sy);
+    } else {
+      hud.hideHover();
+    }
+  };
+
+  const minimapHit = (clientX: number, clientY: number): boolean => {
+    const rect = minimapRect(camera.getViewport());
+    return clientX >= rect.x && clientX <= rect.x + rect.width && clientY >= rect.y && clientY <= rect.y + rect.height;
+  };
+
+  const jumpCameraToMinimap = (clientX: number, clientY: number): void => {
+    const rect = minimapRect(camera.getViewport());
+    const world = minimapToWorld(clientX, clientY, rect, sim.pack.rules.worldWidth, sim.pack.rules.worldHeight);
+    camera.mode = 'overview';
+    camera.targetX = clamp(world.x, 0, sim.pack.rules.worldWidth);
+    camera.targetY = clamp(world.y, 0, sim.pack.rules.worldHeight);
+  };
+
+  const panCameraByMinimap = (dxPx: number, dyPx: number): void => {
+    const rect = minimapRect(camera.getViewport());
+    if (rect.width <= 0 || rect.height <= 0) return;
+    camera.mode = 'overview';
+    camera.targetX = clamp(camera.targetX + (dxPx / rect.width) * sim.pack.rules.worldWidth, 0, sim.pack.rules.worldWidth);
+    camera.targetY = clamp(camera.targetY + (dyPx / rect.height) * sim.pack.rules.worldHeight, 0, sim.pack.rules.worldHeight);
+  };
+
+  const input = new InputController(
+    canvas,
+    {
+      onAction: handleAction,
+      onTap: (x, y, shiftKey, zone) => {
+        if (zone === 'minimap') {
+          jumpCameraToMinimap(x, y);
+          return;
+        }
+        handleMapClick(x, y, shiftKey);
+      },
+      onPan: (dx, dy, zone) => {
+        if (zone === 'minimap') {
+          panCameraByMinimap(dx, dy);
+          return;
+        }
+        camera.panByPixels(dx, dy, cssW);
+      },
+      onZoom: (factor, x, y) => {
+        const worldPt = camera.screenToWorld(x, y, cssW, cssH);
+        camera.zoomByFactor(factor, sim, worldPt);
+      },
+      onContextMenu: handleContextMenu,
+      onHover: handleHover,
+      onHoverEnd: () => hud.hideHover(),
+    },
+    (x, y) => (minimapHit(x, y) ? 'minimap' : 'map'),
+  );
+
+  // Audio needs a user gesture before the browser lets the context start.
+  window.addEventListener('pointerdown', () => sfx.resume(), { once: true });
+  window.addEventListener('keydown', () => sfx.resume(), { once: true });
+  window.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('button')) sfx.playUiClick();
+  });
+
+  const handleMajorEvent = (ev: CombatEvent) => {
+    if (!gameSettings.autoPauseOnMajor) return;
+    if (sim.phase !== 'battle' || sim.outcome || sim.paused) return;
+    let major = ev.type === 'flagship_succession' || ev.type === 'battle_ended';
+    if (!major && (ev.type === 'unit_destroyed' || ev.type === 'unit_routing')) {
+      major = sim.getEntity(ev.entityId)?.divisionRoleIndex === 0;
+    }
+    if (!major) return;
+    sim.speed = 1;
+    sim.paused = true;
+    autoPauseResumeAt = performance.now() + 2000;
+    showToast(`自動暫停：${ev.text}（2 秒後恢復）`);
+  };
+
+  const processNewEvents = () => {
+    const recent = sim.getRecentEvents(160);
+    for (const ev of recent) {
+      if (ev.id <= lastEventId) continue;
+      lastEventId = ev.id;
+      if (isKeyEvent(ev)) {
+        keyEvents.push(ev);
+        if (keyEvents.length > 240) keyEvents.splice(0, keyEvents.length - 240);
+      }
+      const pan = clamp((ev.x - camera.x) / Math.max(1, camera.viewMetersWidth * 0.5), -1, 1);
+      // SfxEngine applies its own focusWeight gain; passing gain here would double-attenuate.
+      sfx.playCombatEvent(ev, { pan });
+      if (ev.type === 'unit_destroyed' && gameSettings.slowMoOnKill) {
+        slowMoRemaining = 0.4;
+        camera.addShake(7, 0.4);
+      }
+      handleMajorEvent(ev);
+    }
+  };
 
   let prevTs = performance.now();
   let hudAccum = 0;
@@ -331,20 +685,35 @@ function bootstrap(): void {
     const realDt = Math.min((ts - prevTs) / 1000, 0.08);
     prevTs = ts;
 
-    const steps = sim.advanceRealTime(realDt);
+    if (autoPauseResumeAt > 0 && performance.now() >= autoPauseResumeAt) {
+      if (document.querySelector('.bf-modal-backdrop')) {
+        autoPauseResumeAt = performance.now() + 500;
+      } else {
+        autoPauseResumeAt = 0;
+        if (sim.phase === 'battle' && !sim.outcome && sim.paused) sim.paused = false;
+      }
+    }
+
+    const timeScale = slowMoRemaining > 0 ? 0.35 : 1;
+    if (slowMoRemaining > 0) slowMoRemaining = Math.max(0, slowMoRemaining - realDt);
+    const steps = sim.advanceRealTime(realDt * timeScale);
+    processNewEvents();
     if (steps > 0) {
       renderer.trails.update(sim.entities, steps * sim.fixedDt);
       renderer.effects.update(steps * sim.fixedDt);
     } else if (sim.outcome) {
       renderer.effects.update(realDt); // let the last explosions burn out
     }
-    if (sim.outcome && !closeResult) {
-      closeResult = openResultPanel({
-        outcome: sim.outcome,
-        scenarioName: sim.scenario.name,
-        onRestart: () => launchScenario(activePack, sim.scenario),
-        onOpenForge: openForge,
-      });
+    if (sim.outcome && !resultAutoOpened) {
+      resultAutoOpened = true;
+      recordOutcome();
+      showResult();
+    }
+
+    const panVector = input.getPanVector();
+    if (panVector.x !== 0 || panVector.y !== 0) {
+      const panSpeedPx = 680;
+      camera.panByPixels(panVector.x * panSpeedPx * realDt, panVector.y * panSpeedPx * realDt, cssW);
     }
 
     camera.update(sim, selectedId, realDt);
@@ -360,6 +729,7 @@ function bootstrap(): void {
   }
 
   requestAnimationFrame(loop);
+  if (shouldShowTutorial()) openTutorial();
 }
 
 bootstrap();

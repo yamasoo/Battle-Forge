@@ -1,5 +1,6 @@
 import type { FormationEntity, ImpactEffect, Projectile, TerrainPatch } from '../../types';
 import type { TrailNode } from '../particles';
+import { getDomainPalette } from '../theme';
 
 export function drawSpaceBackground(
   ctx: CanvasRenderingContext2D,
@@ -10,11 +11,16 @@ export function drawSpaceBackground(
   scale: number,
   terrain: TerrainPatch[],
 ): void {
-  ctx.fillStyle = '#050814';
+  const palette = getDomainPalette('space');
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, palette.backgroundTop);
+  grad.addColorStop(0.5, palette.backgroundMid);
+  grad.addColorStop(1, palette.backgroundBottom);
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
   // Parallax starfield
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+  ctx.fillStyle = palette.starfield;
   for (let i = 0; i < 70; i++) {
     const sx = (((i * 997 - camX * 0.02) % w) + w) % w;
     const sy = (((i * 613 - camY * 0.02) % h) + h) % h;
@@ -32,11 +38,11 @@ export function drawSpaceBackground(
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     if (t.kind === 'nebula') {
-      ctx.fillStyle = 'rgba(124, 58, 237, 0.16)';
+      ctx.fillStyle = palette.terrain.nebula.fill;
       ctx.fill();
     } else {
-      ctx.fillStyle = 'rgba(100, 116, 139, 0.22)';
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.fillStyle = palette.terrain.asteroid.fill;
+      ctx.strokeStyle = palette.terrain.asteroid.stroke;
       ctx.lineWidth = 1.2;
       ctx.fill();
       ctx.stroke();
@@ -87,6 +93,7 @@ export function drawSpaceEntity(
   ctx.rotate(ent.transform.angle);
   ctx.globalAlpha = ent.alive ? 1 : Math.max(0.15, 1 - ent.sinkingProgress * 0.85);
 
+  const palette = getDomainPalette('space');
   // Energy shield aura proportional to cohesion
   const shieldRatio = ent.stats.cohesion / Math.max(1, ent.stats.maxCohesion);
   if (ent.alive && shieldRatio > 0.1) {
@@ -107,7 +114,7 @@ export function drawSpaceEntity(
   ctx.closePath();
   ctx.fillStyle = ent.faction === 'blue' ? '#38bdf8' : '#f43f5e';
   ctx.fill();
-  ctx.strokeStyle = isSelected ? '#fde047' : '#e2e8f0';
+  ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
   ctx.lineWidth = isSelected ? 2 : 1;
   ctx.stroke();
 

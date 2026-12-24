@@ -1,8 +1,12 @@
 import type { BattleSimulation } from '../engine/simulation';
 import { getDivisionFlagship } from '../engine/division';
 import { dist } from '../engine/math';
-import type { FormationEntity } from '../types';
+import type { FactionId, FormationEntity } from '../types';
 import { TacticalCamera } from './camera';
+import { indicatorSafeArea, layoutIndicator } from './indicatorLayout';
+import { layoutNameplates, NAMEPLATE_PRIORITY, type NameplateCandidate } from './nameplateLayout';
+import { drawMinimap } from './minimap';
+import { collectFogContacts, fogContactLabel } from './fogView';
 import { EffectLayer } from './effects';
 import { TrailSystem } from './particles';
 import {
@@ -26,11 +30,56 @@ import {
   drawSpaceProjectile,
   drawSpaceTrail,
 } from './skins/spaceSkin';
+import { getDomainPalette, setRenderTheme, type DomainPalette, type RenderTheme } from './theme';
 
 export interface RenderOptions {
   showNameplates: boolean;
   showRangeRings: boolean;
   showOffscreenIndicators: boolean;
+}
+
+const NAMEPLATE_TEXT_BASELINE = 11;
+const NAMEPLATE_BAR_WIDTH = 28;
+const NAMEPLATE_BOX_HEIGHT = 18;
+
+export interface DeploymentZoneBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Bounding box of a faction's alive units, expanded and clamped to the world. */
+export function deploymentZoneBounds(
+  entities: readonly FormationEntity[],
+  faction: FactionId,
+  worldWidth: number,
+  worldHeight: number,
+  expand: number,
+): DeploymentZoneBounds | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let found = false;
+  for (const ent of entities) {
+    if (!ent.alive || ent.faction !== faction) continue;
+    found = true;
+    if (ent.transform.x < minX) minX = ent.transform.x;
+    if (ent.transform.x > maxX) maxX = ent.transform.x;
+    if (ent.transform.y < minY) minY = ent.transform.y;
+    if (ent.transform.y > maxY) maxY = ent.transform.y;
+  }
+  if (!found) return null;
+
+  const ww = Math.max(0, worldWidth);
+  const wh = Math.max(0, worldHeight);
+  const pad = Math.max(0, expand);
+  const x0 = Math.max(0, Math.min(ww, minX - pad));
+  const y0 = Math.max(0, Math.min(wh, minY - pad));
+  const x1 = Math.max(0, Math.min(ww, maxX + pad));
+  const y1 = Math.max(0, Math.min(wh, maxY + pad));
+  return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
 }
 
 export class TacticalRenderer {
@@ -51,6 +100,11 @@ export class TacticalRenderer {
     this.unsubscribe = sim.visuals.subscribe(this.effects.handleCue);
   }
 
+  /** Switch the Canvas palette between the dark tactical theme and the paper war-map theme. */
+  public setTheme(theme: RenderTheme): void {
+    setRenderTheme(theme);
+  }
+
   public render(
     ctx: CanvasRenderingContext2D,
     canvasW: number,
@@ -62,6 +116,12 @@ export class TacticalRenderer {
   ): void {
     const scale = camera.getScalePxPerMeter(canvasW);
     const domain = sim.pack.rules.domain;
+    const palette = getDomainPalette(domain);
+
+    // World layers follow the camera shake; screen-space UI (minimap, indicators) does not.
+    const shake = camera.getShakeOffset();
+    ctx.save();
+    if (shake.x !== 0 || shake.y !== 0) ctx.translate(shake.x, shake.y);
 
     // 1. Background & Terrain
     if (domain === 'naval') {
@@ -72,8 +132,12 @@ export class TacticalRenderer {
       drawSpaceBackground(ctx, canvasW, canvasH, camera.x, camera.y, scale, sim.scenario.terrain);
     }
 
+    // 1b. World boundary, safe margin and deployment zones (under the entities)
+    this.drawWorldBounds(ctx, canvasW, canvasH, sim, camera, palette);
+
     // 2. Wakes / Dust / Ion Trails
     for (const ent of sim.entities) {
+      if (ent.faction !== 'blue' && !sim.isEnemySpotted(ent.id)) continue;
       const nodes = this.trails.getTrail(ent.id);
       if (nodes.length === 0) continue;
       if (domain === 'naval') {
@@ -96,7 +160,7 @@ export class TacticalRenderer {
           const rPx = primarySpec.range * scale;
           if (rPx > 14 && rPx < Math.max(canvasW, canvasH) * 2.5) {
             ctx.save();
-            ctx.strokeStyle = 'rgba(125, 211, 252, 0.18)';
+            ctx.strokeStyle = palette.rangeRing;
             ctx.lineWidth = 1;
             ctx.setLineDash([6, 6]);
             ctx.beginPath();
@@ -114,7 +178,7 @@ export class TacticalRenderer {
       if (pathOwner.orders.waypoints.length > 0) {
         const ownerSp = camera.worldToScreen(pathOwner.transform.x, pathOwner.transform.y, canvasW, canvasH);
         ctx.save();
-        ctx.strokeStyle = divisionMode ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.9)';
+        ctx.strokeStyle = divisionMode ? palette.waypointDivision : palette.waypoint;
         ctx.lineWidth = 1.8;
         ctx.setLineDash([6, 4]);
         ctx.beginPath();
@@ -128,11 +192,11 @@ export class TacticalRenderer {
 
         pathOwner.orders.waypoints.forEach((wp, idx) => {
           const wpS = camera.worldToScreen(wp.x, wp.y, canvasW, canvasH);
-          ctx.fillStyle = divisionMode ? '#38bdf8' : '#facc15';
+          ctx.fillStyle = divisionMode ? palette.waypointDivision : palette.waypoint;
           ctx.beginPath();
           ctx.arc(wpS.x, wpS.y, 7.5, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#07131e';
+          ctx.fillStyle = palette.waypointNumber;
           ctx.font = '700 10px sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText(String(idx + 1), wpS.x, wpS.y + 3.5);
@@ -140,37 +204,46 @@ export class TacticalRenderer {
         ctx.restore();
       }
 
-      // Target dashed line + reticle
+      // Target dashed line + reticle (an unspotted enemy sits at its last-known position)
       const targetId = selected.orders.targetEntityId;
       const target = targetId ? sim.getEntity(targetId) : null;
       if (target && target.alive) {
-        const tp = camera.worldToScreen(target.transform.x, target.transform.y, canvasW, canvasH);
-        ctx.save();
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([6, 6]);
-        ctx.beginPath();
-        ctx.moveTo(sp.x, sp.y);
-        ctx.lineTo(tp.x, tp.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        let targetPoint: { x: number; y: number } | null = { x: target.transform.x, y: target.transform.y };
+        if (target.faction !== 'blue' && !sim.isEnemySpotted(target.id)) {
+          const lastKnown = sim.getLastKnownEnemy(target.id);
+          targetPoint = lastKnown ? { x: lastKnown.x, y: lastKnown.y } : null;
+        }
+        const tp = targetPoint ? camera.worldToScreen(targetPoint.x, targetPoint.y, canvasW, canvasH) : null;
+        if (tp) {
+          ctx.save();
+          ctx.strokeStyle = palette.targetLine;
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.moveTo(sp.x, sp.y);
+          ctx.lineTo(tp.x, tp.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
 
-        // Target lock brackets
-        const br = 16;
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(tp.x - br, tp.y - br + 6); ctx.lineTo(tp.x - br, tp.y - br); ctx.lineTo(tp.x - br + 6, tp.y - br);
-        ctx.moveTo(tp.x + br - 6, tp.y - br); ctx.lineTo(tp.x + br, tp.y - br); ctx.lineTo(tp.x + br, tp.y - br + 6);
-        ctx.moveTo(tp.x - br, tp.y + br - 6); ctx.lineTo(tp.x - br, tp.y + br); ctx.lineTo(tp.x - br + 6, tp.y + br);
-        ctx.moveTo(tp.x + br - 6, tp.y + br); ctx.lineTo(tp.x + br, tp.y + br); ctx.lineTo(tp.x + br, tp.y + br - 6);
-        ctx.stroke();
-        ctx.restore();
+          // Target lock brackets
+          const br = 16;
+          ctx.strokeStyle = palette.targetBracket;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(tp.x - br, tp.y - br + 6); ctx.lineTo(tp.x - br, tp.y - br); ctx.lineTo(tp.x - br + 6, tp.y - br);
+          ctx.moveTo(tp.x + br - 6, tp.y - br); ctx.lineTo(tp.x + br, tp.y - br); ctx.lineTo(tp.x + br, tp.y - br + 6);
+          ctx.moveTo(tp.x - br, tp.y + br - 6); ctx.lineTo(tp.x - br, tp.y + br); ctx.lineTo(tp.x - br + 6, tp.y + br);
+          ctx.moveTo(tp.x + br - 6, tp.y + br); ctx.lineTo(tp.x + br, tp.y + br); ctx.lineTo(tp.x + br, tp.y + br - 6);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     }
 
     // 4. Entities
+    const nameplates: Array<{ candidate: NameplateCandidate; ent: FormationEntity; isSel: boolean }> = [];
     for (const ent of sim.entities) {
+      if (ent.faction !== 'blue' && !sim.isEnemySpotted(ent.id)) continue;
       const p = camera.worldToScreen(ent.transform.x, ent.transform.y, canvasW, canvasH);
       if (p.x < -120 || p.x > canvasW + 120 || p.y < -120 || p.y > canvasH + 120) continue;
 
@@ -184,9 +257,49 @@ export class TacticalRenderer {
       }
 
       if (this.options.showNameplates) {
-        this.drawNameplate(ctx, ent, p.x, p.y, scale, isSel, sim);
+        const label = this.nameplateLabel(ent, sim);
+        ctx.save();
+        ctx.font = this.nameplateFont(isSel);
+        const boxWidth = Math.max(NAMEPLATE_BAR_WIDTH, ctx.measureText(label).width);
+        ctx.restore();
+        nameplates.push({
+          ent,
+          isSel,
+          candidate: {
+            id: ent.id,
+            x: p.x,
+            y: p.y + this.nameplateOffset(ent, scale) - NAMEPLATE_TEXT_BASELINE,
+            width: boxWidth,
+            height: NAMEPLATE_BOX_HEIGHT,
+            priority: isSel
+              ? NAMEPLATE_PRIORITY.selected
+              : ent.divisionRoleIndex === 0
+                ? NAMEPLATE_PRIORITY.flagship
+                : NAMEPLATE_PRIORITY.other,
+            alwaysVisible: isSel,
+          },
+        });
       }
     }
+
+    if (nameplates.length > 0) {
+      const placements = layoutNameplates(nameplates.map((n) => n.candidate), camera.getViewport());
+      const metaById = new Map(nameplates.map((n) => [n.candidate.id, n]));
+      const visible = placements
+        .filter((placement) => placement.visible && metaById.has(placement.id))
+        .sort((a, b) => (metaById.get(a.id)?.candidate.priority ?? 0) - (metaById.get(b.id)?.candidate.priority ?? 0));
+      for (const placement of visible) {
+        const meta = metaById.get(placement.id);
+        if (!meta) continue;
+        this.drawNameplate(ctx, meta.ent, placement.x, placement.y + NAMEPLATE_TEXT_BASELINE, meta.isSel, sim, palette);
+      }
+    }
+
+    // 4b. Wavering countdown warnings (morale collapse prediction)
+    this.drawWaveringWarnings(ctx, canvasW, canvasH, sim, camera, scale, palette);
+
+    // 4c. Last-known enemy ghost markers (fog of war)
+    this.drawFogContacts(ctx, canvasW, canvasH, sim, camera, palette, selectedId);
 
     // 5. Projectiles
     for (const proj of sim.projectiles) {
@@ -217,17 +330,39 @@ export class TacticalRenderer {
       ctx.font = `700 ${Math.round(13 * ft.scale)}px var(--font-sans, sans-serif)`;
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(7, 13, 22, 0.85)';
+      ctx.strokeStyle = palette.floatingTextStroke;
       ctx.strokeText(ft.text, p.x, p.y - lift);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, p.x, p.y - lift);
       ctx.restore();
     }
 
-    // 8. Offscreen Enemy Indicators (like 蒼海艦隊戰 edge markers: "敵 20km ▲")
+    // End of the shaken world layer.
+    ctx.restore();
+
+    // 8. Offscreen Enemy Indicators (screen-space, not shaken)
     if (this.options.showOffscreenIndicators && selected) {
-      this.drawOffscreenIndicators(ctx, canvasW, canvasH, sim, camera, selected);
+      this.drawOffscreenIndicators(ctx, canvasW, canvasH, sim, camera, selected, palette);
     }
+
+    // 9. Minimap (drawn last, above the world and offscreen indicators)
+    drawMinimap(ctx, sim, camera, selectedId);
+  }
+
+  private nameplateLabel(ent: FormationEntity, sim: BattleSimulation): string {
+    return ent.alive
+      ? ent.stance.isDisordered
+        ? `${ent.name} [混亂]`
+        : ent.name
+      : `${ent.name} (${sim.pack.rules.labels.statusDestroyed})`;
+  }
+
+  private nameplateFont(isSel: boolean): string {
+    return `${isSel ? '700' : '500'} 11px "Microsoft JhengHei", "Noto Sans TC", sans-serif`;
+  }
+
+  private nameplateOffset(ent: FormationEntity, scale: number): number {
+    return Math.max(15, Math.max(ent.geometry.currentLength, ent.geometry.currentWidth) * scale * 0.45 + 10);
   }
 
   private drawNameplate(
@@ -235,38 +370,33 @@ export class TacticalRenderer {
     ent: FormationEntity,
     sx: number,
     sy: number,
-    scale: number,
     isSel: boolean,
     sim: BattleSimulation,
+    palette: DomainPalette,
   ): void {
-    const offset = Math.max(15, Math.max(ent.geometry.currentLength, ent.geometry.currentWidth) * scale * 0.45 + 10);
     ctx.save();
-    ctx.font = `${isSel ? '700' : '500'} 11px "Microsoft JhengHei", "Noto Sans TC", sans-serif`;
+    ctx.font = this.nameplateFont(isSel);
     ctx.textAlign = 'center';
-    const label = ent.alive
-      ? ent.stance.isDisordered
-        ? `${ent.name} [混亂]`
-        : ent.name
-      : `${ent.name} (${sim.pack.rules.labels.statusDestroyed})`;
+    const label = this.nameplateLabel(ent, sim);
 
     ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(6, 12, 20, 0.82)';
-    ctx.strokeText(label, sx, sy + offset);
+    ctx.strokeStyle = palette.nameplateStroke;
+    ctx.strokeText(label, sx, sy);
     ctx.fillStyle = !ent.alive
-      ? '#94a3b8'
+      ? palette.nameplateDead
       : ent.faction === 'blue'
-        ? isSel ? '#fde047' : '#e0f2fe'
-        : '#fca5a5';
-    ctx.fillText(label, sx, sy + offset);
+        ? isSel ? palette.nameplateBlueSelected : palette.nameplateBlue
+        : palette.nameplateRed;
+    ctx.fillText(label, sx, sy);
 
     // Mini integrity bar
     if (ent.alive) {
       const bw = 28;
       const bh = 3;
       const bx = sx - bw * 0.5;
-      const by = sy + offset + 4;
+      const by = sy + 4;
       const hpFrac = ent.stats.integrity / Math.max(1, ent.stats.maxIntegrity);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+      ctx.fillStyle = palette.nameplateBarBg;
       ctx.fillRect(bx, by, bw, bh);
       ctx.fillStyle = ent.faction === 'blue' ? (hpFrac > 0.4 ? '#38bdf8' : '#f59e0b') : '#ef4444';
       ctx.fillRect(bx, by, bw * hpFrac, bh);
@@ -281,29 +411,54 @@ export class TacticalRenderer {
     sim: BattleSimulation,
     camera: TacticalCamera,
     refUnit: FormationEntity,
+    palette: DomainPalette,
   ): void {
-    const padX = 56;
-    const padTop = 108;
-    const padBottom = 185;
-    const enemies = sim.entities.filter((e) => e.alive && e.faction !== refUnit.faction);
+    const viewport = camera.getViewport();
+    const area = indicatorSafeArea(viewport);
+    const enemies = sim.entities.filter((e) => e.alive && e.faction !== 'blue');
 
     let shown = 0;
+    const placed: Array<{ x: number; y: number }> = [];
     for (const enemy of enemies) {
       if (shown >= 5) break;
-      const p = camera.worldToScreen(enemy.transform.x, enemy.transform.y, w, h);
-      if (p.x >= 24 && p.x <= w - 24 && p.y >= 70 && p.y <= h - 150) continue;
+      let point: { x: number; y: number } | null;
+      let lastKnown = false;
+      if (sim.isEnemySpotted(enemy.id)) {
+        point = { x: enemy.transform.x, y: enemy.transform.y };
+      } else {
+        const known = sim.getLastKnownEnemy(enemy.id);
+        point = known ? { x: known.x, y: known.y } : null;
+        lastKnown = true;
+      }
+      if (!point) continue;
+      const p = camera.worldToScreen(point.x, point.y, w, h);
+      const layout = layoutIndicator(p, viewport);
+      if (!layout) continue;
 
-      const angle = Math.atan2(p.y - h * 0.5, p.x - w * 0.5);
-      const ex = Math.max(padX, Math.min(w - padX, p.x));
-      const ey = Math.max(padTop, Math.min(h - padBottom, p.y));
-      const d = dist(refUnit.transform, enemy.transform);
+      // Indicators clamped to the same corner still need to stay readable.
+      const ex = layout.ex;
+      let ey = layout.ey;
+      const stacked = (y: number) => placed.some((pt) => Math.abs(pt.x - ex) < 140 && Math.abs(pt.y - y) < 18);
+      const step = ey <= area.top + 1 ? 18 : -18;
+      let tries = 0;
+      while (stacked(ey) && tries < 5) {
+        const next = ey + step;
+        if (next < area.top || next > area.bottom) break;
+        ey = next;
+        tries++;
+      }
+      if (stacked(ey)) continue;
+      placed.push({ x: ex, y: ey });
+      const labelY = Math.min(ey + 16, area.bottom);
+
+      const d = dist(refUnit.transform, point);
       const dText = sim.formatDistance(d);
 
       ctx.save();
       ctx.translate(ex, ey);
-      ctx.fillStyle = '#f87171';
+      ctx.fillStyle = palette.offscreenArrow;
       ctx.save();
-      ctx.rotate(angle);
+      ctx.rotate(layout.angle);
       ctx.beginPath();
       ctx.moveTo(8, 0);
       ctx.lineTo(-4, -4.5);
@@ -311,17 +466,195 @@ export class TacticalRenderer {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
+      ctx.restore();
 
+      ctx.save();
       ctx.font = '600 11px "Microsoft JhengHei", sans-serif';
-      ctx.textAlign = 'center';
+      ctx.textAlign = layout.align;
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(7, 13, 22, 0.85)';
-      const txt = `敵 ${enemy.name} ${dText}`;
-      ctx.strokeText(txt, 0, 16);
-      ctx.fillStyle = '#fca5a5';
-      ctx.fillText(txt, 0, 16);
+      ctx.strokeStyle = palette.offscreenStroke;
+      const txt = lastKnown ? `敵 ${enemy.name}（最後接觸）${dText}` : `敵 ${enemy.name} ${dText}`;
+      ctx.strokeText(txt, ex, labelY);
+      ctx.fillStyle = palette.offscreenText;
+      ctx.fillText(txt, ex, labelY);
       ctx.restore();
       shown++;
+    }
+  }
+
+  /** Faded ghosts at the last-known position of enemies that slipped out of vision. */
+  private drawFogContacts(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    sim: BattleSimulation,
+    camera: TacticalCamera,
+    palette: DomainPalette,
+    selectedId: string | null,
+  ): void {
+    const contacts = collectFogContacts(
+      sim.entities,
+      (id) => sim.isEnemySpotted(id),
+      (id) => sim.getLastKnownEnemy(id),
+      sim.time,
+    );
+    for (const contact of contacts) {
+      if (contact.id === selectedId) continue;
+      const p = camera.worldToScreen(contact.x, contact.y, w, h);
+      if (p.x < -80 || p.x > w + 80 || p.y < -80 || p.y > h + 80) continue;
+
+      ctx.save();
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = palette.offscreenArrow;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 9);
+      ctx.lineTo(p.x + 9, p.y);
+      ctx.lineTo(p.x, p.y + 9);
+      ctx.lineTo(p.x - 9, p.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = palette.offscreenArrow;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      const label = fogContactLabel(contact.name, contact.ageSec);
+      ctx.font = '600 11px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = palette.offscreenStroke;
+      ctx.strokeText(label, p.x, p.y - 14);
+      ctx.fillStyle = palette.offscreenText;
+      ctx.fillText(label, p.x, p.y - 14);
+      ctx.restore();
+    }
+  }
+
+  /** World boundary, 120 m safe margin and (during deployment) both deployment zones. */
+  private drawWorldBounds(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    sim: BattleSimulation,
+    camera: TacticalCamera,
+    palette: DomainPalette,
+  ): void {
+    const { worldWidth, worldHeight, divisionSpacing } = sim.pack.rules;
+    if (!(worldWidth > 0) || !(worldHeight > 0)) return;
+
+    ctx.save();
+    const tl = camera.worldToScreen(0, 0, w, h);
+    const br = camera.worldToScreen(worldWidth, worldHeight, w, h);
+    ctx.strokeStyle = palette.worldBoundary;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+
+    const margin = Math.min(120, worldWidth * 0.5, worldHeight * 0.5);
+    const mtl = camera.worldToScreen(margin, margin, w, h);
+    const mbr = camera.worldToScreen(worldWidth - margin, worldHeight - margin, w, h);
+    ctx.strokeStyle = palette.safeMargin;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([8, 6]);
+    ctx.strokeRect(mtl.x, mtl.y, mbr.x - mtl.x, mbr.y - mtl.y);
+    ctx.setLineDash([]);
+
+    if (sim.phase === 'deployment') {
+      const expand = Math.max(240, divisionSpacing * 1.8);
+      const zones: Array<{
+        faction: FactionId;
+        label: string;
+        fill: string;
+        stroke: string;
+        text: string;
+      }> = [
+        {
+          faction: 'blue',
+          label: '我方部署區',
+          fill: palette.deploymentBlueFill,
+          stroke: palette.deploymentBlueStroke,
+          text: palette.deploymentBlueLabel,
+        },
+        {
+          faction: 'red',
+          label: '敵方部署區',
+          fill: palette.deploymentRedFill,
+          stroke: palette.deploymentRedStroke,
+          text: palette.deploymentRedLabel,
+        },
+      ];
+      ctx.font = '600 12px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      for (const zone of zones) {
+        const bounds = deploymentZoneBounds(sim.entities, zone.faction, worldWidth, worldHeight, expand);
+        if (!bounds) continue;
+        const ztl = camera.worldToScreen(bounds.x, bounds.y, w, h);
+        const zbr = camera.worldToScreen(bounds.x + bounds.width, bounds.y + bounds.height, w, h);
+        const zw = zbr.x - ztl.x;
+        const zh = zbr.y - ztl.y;
+        ctx.fillStyle = zone.fill;
+        ctx.fillRect(ztl.x, ztl.y, zw, zh);
+        ctx.strokeStyle = zone.stroke;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([7, 5]);
+        ctx.strokeRect(ztl.x, ztl.y, zw, zh);
+        ctx.setLineDash([]);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = palette.textStroke;
+        ctx.strokeText(zone.label, ztl.x + 8, ztl.y + 18);
+        ctx.fillStyle = zone.text;
+        ctx.fillText(zone.label, ztl.x + 8, ztl.y + 18);
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Pulsing ring + countdown above each unit whose morale is about to break. */
+  private drawWaveringWarnings(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    sim: BattleSimulation,
+    camera: TacticalCamera,
+    scale: number,
+    palette: DomainPalette,
+  ): void {
+    for (const ent of sim.entities) {
+      if (!ent.alive || !(ent.wavering > 0)) continue;
+      if (ent.faction !== 'blue' && !sim.isEnemySpotted(ent.id)) continue;
+      const p = camera.worldToScreen(ent.transform.x, ent.transform.y, w, h);
+      if (p.x < -80 || p.x > w + 80 || p.y < -80 || p.y > h + 80) continue;
+
+      const pulse = 0.55 + 0.35 * Math.sin(sim.time * 6);
+      const radius = Math.max(
+        18,
+        Math.hypot(ent.geometry.currentLength, ent.geometry.currentWidth) * scale * 0.5 + 6,
+      );
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.strokeStyle = palette.wavering;
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      const label = `動搖 ${ent.wavering.toFixed(1)}s`;
+      const labelY = p.y - Math.max(24, this.nameplateOffset(ent, scale) + 10);
+      ctx.save();
+      ctx.font = '700 12px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = palette.textStroke;
+      ctx.strokeText(label, p.x, labelY);
+      ctx.fillStyle = palette.wavering;
+      ctx.fillText(label, p.x, labelY);
+      ctx.restore();
     }
   }
 }

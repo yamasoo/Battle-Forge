@@ -1,0 +1,118 @@
+/* Phase 2 HUD additions (hud-p2 owns this file) */
+
+/* P5: cohesion (morale) bar in the selected unit info */
+.bf-cohesion-row {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.bf-cohesion-label {
+  color: var(--fg-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.bf-cohesion-bar {
+  position: relative;
+  flex: 1 1 160px;
+  min-width: 110px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+.bf-cohesion-waver-zone {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 35%;
+  background: rgba(251, 191, 36, 0.12);
+}
+.bf-cohesion-fill {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width 0.12s linear;
+}
+.bf-cohesion-fill.ok { background: var(--ok); }
+.bf-cohesion-fill.warn { background: var(--warn); }
+.bf-cohesion-fill.err { background: var(--err); }
+.bf-cohesion-tick {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--fg);
+  opacity: 0.85;
+}
+.bf-cohesion-pct {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--fg-muted);
+  min-width: 38px;
+  text-align: right;
+}
+
+/* S3: terrain badge + meta row in the selected unit info */
+.bf-unit-meta-row {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.bf-terrain-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--bg-sunken);
+  color: var(--fg-muted);
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* U12: readable, selectable log text and 13px floor for the unit details */
+.bf-log-box {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.bf-log-item {
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.bf-unit-class {
+  font-size: 13px;
+}
+.bf-unit-title-group {
+  flex-wrap: wrap;
+}
+.bf-target-meta {
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.bf-field {
+  font-size: 13px;
+}
+.bf-field-label {
+  font-size: 13px;
+}
+.bf-field-desc {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.bf-field-row {
+  flex-wrap: wrap;
+}

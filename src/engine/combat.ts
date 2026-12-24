@@ -3,11 +3,9 @@ import type {
   FormationEntity,
   ImpactKind,
   Projectile,
-  WeaponMount,
   WeaponSpec,
 } from '../types';
 import {
-  angleDiff,
   clamp,
   dist,
   distToOrientedBox,
@@ -19,6 +17,7 @@ import {
 import type { CombatEventBus, VisualCueBus } from './eventBus';
 import { getActiveFormation, getCohesionFactor, getSubsystemFactor } from './physics';
 import { getTerrainModifiersAt } from './terrain';
+import { effectiveWeaponRange, isTargetInMountArc } from './weapons';
 
 export interface CombatContext {
   time: number;
@@ -30,19 +29,6 @@ export interface CombatContext {
   rng: SeededRng;
   terrain: DataPack['scenarios'][number]['terrain'];
   nextProjectileId: () => number;
-}
-
-function isTargetInMountArc(
-  attacker: FormationEntity,
-  target: FormationEntity,
-  mountArc: WeaponMount['mountArc'],
-): boolean {
-  if (mountArc === 'all') return true;
-  const bearing = headingTo(attacker.transform, target.transform);
-  const rel = Math.abs(angleDiff(attacker.transform.angle, bearing));
-  if (mountArc === 'front') return rel <= (55 * Math.PI) / 180;
-  if (mountArc === 'rear') return rel >= (125 * Math.PI) / 180;
-  return rel >= (28 * Math.PI) / 180 && rel <= (152 * Math.PI) / 180;
 }
 
 /** `chance` thins out frequent labels on the display side, without touching the battle RNG. */
@@ -104,9 +90,7 @@ export function tryFireWeapons(
     if (mount.ammo === 0) continue;
 
     const d = dist(attacker.transform, target.transform);
-    const effectiveRange = spec.kind === 'melee' || spec.kind === 'charge'
-      ? spec.range
-      : spec.range * (1 + terr.rangeBonus);
+    const effectiveRange = effectiveWeaponRange(spec, terr.rangeBonus);
 
     mount.turretAngle = headingTo(attacker.transform, target.transform);
 
@@ -525,16 +509,17 @@ export function applyHitToEntity(
   }
 
   const isFlankOrRear = hit.hitArc !== 'front' && defender.domain === 'land';
+  const arcSuffix = hit.hitArc === 'rear' ? '·後方' : hit.hitArc === 'flank' ? '·側面' : '';
   const floatLabel =
     hit.kind === 'melee'
       ? '白刃肉搏'
       : isFlankOrRear
-        ? rules.labels.flankHit
+        ? `${rules.labels.flankHit}${arcSuffix}`
         : hit.kind === 'torpedo'
-          ? `${hit.caliberLabel}命中`
+          ? `${hit.caliberLabel}命中${arcSuffix}`
           : shielded
             ? '護盾吸收'
-            : rules.labels.penetrate;
+            : `${rules.labels.penetrate}${arcSuffix}`;
   const floatColor = hit.kind === 'torpedo' || isFlankOrRear ? '#fbbf24' : shielded ? '#7dd3fc' : '#f87171';
   if (!hit.isBlast) spawnFloatingText(ctx, floatLabel, defender.transform.x, defender.transform.y - 28, floatColor, hit.kind === 'torpedo' ? 1.25 : 1.0);
 
@@ -633,22 +618,6 @@ export function resolveUnitState(
       severity: 1.0,
       text: `${prefix}${unit.name}：${rules.labels.destroyed}！`,
       focusWeight: 100,
-      x,
-      y,
-    });
-  } else if (rules.cohesionRole === 'rout' && stats.cohesion <= rules.cohesionRouteThreshold) {
-    unit.routing = true;
-    unit.alive = false;
-    spawnFloatingText(ctx, rules.labels.destroyed, x, y - 36, '#fb923c', 1.35);
-    ctx.eventBus.emit({
-      time: ctx.time,
-      type: 'unit_routing',
-      faction: unit.faction,
-      entityId: unit.id,
-      targetId: attacker?.id,
-      severity: 0.95,
-      text: `${prefix}${unit.name} 士氣崩潰、全團${rules.labels.destroyed}！`,
-      focusWeight: 95,
       x,
       y,
     });
