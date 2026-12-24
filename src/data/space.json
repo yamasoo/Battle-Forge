@@ -1,0 +1,219 @@
+{
+  "rules": {
+    "domain": "space",
+    "title": "星海艦隊戰",
+    "subtitle": "牛頓慣性與能量護盾的宇宙艦隊會戰（光秒級天文尺度）",
+    "worldWidth": 45000,
+    "worldHeight": 45000,
+    "unitSpeedUnit": "km/s",
+    "speedDisplayScale": 12.0,
+    "distanceUnit": "ls",
+    "distanceScale": 0.0000333333,
+    "divisionSpacing": 950,
+    "defaultZoomMeters": 18000,
+    "minZoomMeters": 300,
+    "maxZoomMeters": 42000,
+    "disorderedDefenseMult": 0.8,
+    "disorderedAttackMult": 0.78,
+    "flankDamageMult": 1.3,
+    "rearDamageMult": 1.65,
+    "cohesionRouteThreshold": 10,
+    "labels": {
+      "unitTab": "艦",
+      "followBtn": "跟隨",
+      "penetrate": "裝甲貫穿",
+      "ricochet": "護盾偏折",
+      "critical": "護盾過載",
+      "destroyed": "殉爆",
+      "disordered": "姿態失衡",
+      "flankHit": "側舷打擊",
+      "statusHealthy": "正常",
+      "statusLight": "護盾減弱",
+      "statusModerate": "船體受損",
+      "statusHeavy": "臨界",
+      "statusDestroyed": "殉爆",
+      "speedAuto": "推力 自動",
+      "holdFire": "停止開火",
+      "aiAuto": "AI 接管"
+    },
+    "terrainRules": {
+      "open": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "深空" },
+      "asteroid": { "speedMult": 0.65, "defenseBonus": 15, "rangeBonus": -0.1, "cavalryPenalty": 0, "cohesionDrain": 1.2, "label": "小行星帶" },
+      "nebula": { "speedMult": 0.85, "defenseBonus": 12, "rangeBonus": -0.25, "cavalryPenalty": 0, "cohesionDrain": 0.8, "label": "離子星雲" },
+      "hill": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "深空" },
+      "forest": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "深空" },
+      "river": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "深空" },
+      "shoal": { "speedMult": 0.8, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "引力井" },
+      "reef": { "speedMult": 0.5, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 2.0, "label": "重力異常" }
+    }
+  },
+  "formations": {
+    "standard": {
+      "id": "standard",
+      "name": "標準交戰陣",
+      "shortLabel": "標準陣",
+      "geometryScale": { "width": 1.0, "length": 1.0 },
+      "transitionDuration": 3.0,
+      "modifiers": {
+        "speed": 1.0,
+        "turnRate": 1.0,
+        "rangedAttack": 1.05,
+        "defenseArc": { "front": 1.1, "flank": 1.0, "rear": 0.8 }
+      }
+    },
+    "shield_wall": {
+      "id": "shield_wall",
+      "name": "護盾強化態勢",
+      "shortLabel": "護盾陣",
+      "geometryScale": { "width": 1.1, "length": 0.95 },
+      "transitionDuration": 3.5,
+      "modifiers": {
+        "speed": 0.72,
+        "turnRate": 0.8,
+        "rangedAttack": 0.85,
+        "defenseArc": { "front": 1.4, "flank": 1.2, "rear": 1.0 }
+      }
+    },
+    "burn_vector": {
+      "id": "burn_vector",
+      "name": "高推力機動態勢",
+      "shortLabel": "高推力",
+      "geometryScale": { "width": 0.9, "length": 1.1 },
+      "transitionDuration": 2.0,
+      "modifiers": {
+        "speed": 1.35,
+        "turnRate": 1.25,
+        "rangedAttack": 0.9,
+        "defenseArc": { "front": 0.9, "flank": 0.8, "rear": 0.7 }
+      }
+    }
+  },
+  "weapons": {
+    "railgun_heavy": {
+      "id": "railgun_heavy",
+      "name": "重型磁軌砲",
+      "era": "星際艦隊",
+      "kind": "plasma",
+      "caliberLabel": "磁軌彈",
+      "range": 26000,
+      "minRange": 1000,
+      "reloadTime": 10.5,
+      "projectileSpeed": 1550,
+      "salvoCount": 4,
+      "spreadDeg": 1.5,
+      "damage": 18,
+      "cohesionDamage": 14,
+      "shockMorale": 6,
+      "penetration": 86,
+      "splashRadius": 90,
+      "subsystemChance": 0.4,
+      "ammoDefault": -1
+    },
+    "plasma_battery": {
+      "id": "plasma_battery",
+      "name": "電漿連射砲",
+      "era": "星際艦隊",
+      "kind": "plasma",
+      "caliberLabel": "電漿彈",
+      "range": 17500,
+      "minRange": 500,
+      "reloadTime": 6.0,
+      "projectileSpeed": 1100,
+      "salvoCount": 5,
+      "spreadDeg": 3.0,
+      "damage": 9,
+      "cohesionDamage": 12,
+      "shockMorale": 3,
+      "penetration": 52,
+      "splashRadius": 65,
+      "subsystemChance": 0.3,
+      "ammoDefault": -1
+    },
+    "photon_torpedo": {
+      "id": "photon_torpedo",
+      "name": "反物質魚雷",
+      "era": "星際艦隊",
+      "kind": "torpedo",
+      "caliberLabel": "反物質雷",
+      "range": 19000,
+      "minRange": 800,
+      "reloadTime": 34.0,
+      "projectileSpeed": 320,
+      "salvoCount": 3,
+      "spreadDeg": 5.5,
+      "damage": 40,
+      "cohesionDamage": 28,
+      "shockMorale": 16,
+      "penetration": 105,
+      "splashRadius": 120,
+      "subsystemChance": 0.6,
+      "ammoDefault": 12
+    }
+  },
+  "templates": {
+    "dreadnought": {
+      "templateId": "dreadnought",
+      "classLabel": "無畏艦",
+      "unitClass": "battleship",
+      "era": "星際",
+      "geometry": { "shape": "hull", "baseWidth": 62, "baseLength": 280, "heightLayer": 0 },
+      "physics": { "mass": 80000, "maxSpeed": 42, "acceleration": 3.4, "turnRate": 0.16, "dragMode": "newtonian", "lateralDrag": 0.12, "forwardDrag": 0.04 },
+      "defaultStance": "standard",
+      "stats": { "maxIntegrity": 240, "maxCohesion": 120, "defenseArcs": { "front": 72, "flank": 58, "rear": 38 } },
+      "subsystems": [
+        { "id": "command", "label": "戰術核心", "maxHp": 100, "affects": "commandEfficiency" },
+        { "id": "propulsion", "label": "反應爐推進器", "maxHp": 100, "affects": "maxSpeed" },
+        { "id": "offense", "label": "主砲陣列", "maxHp": 100, "affects": "firepower" }
+      ],
+      "weapons": [
+        { "weaponId": "railgun_heavy", "mountArc": "front" },
+        { "weaponId": "plasma_battery", "mountArc": "all" }
+      ]
+    },
+    "frigate": {
+      "templateId": "frigate",
+      "classLabel": "突擊巡防艦",
+      "unitClass": "destroyer",
+      "era": "星際",
+      "geometry": { "shape": "hull", "baseWidth": 28, "baseLength": 135, "heightLayer": 0 },
+      "physics": { "mass": 12000, "maxSpeed": 68, "acceleration": 7.5, "turnRate": 0.36, "dragMode": "newtonian", "lateralDrag": 0.18, "forwardDrag": 0.05 },
+      "defaultStance": "burn_vector",
+      "stats": { "maxIntegrity": 95, "maxCohesion": 100, "defenseArcs": { "front": 36, "flank": 28, "rear": 18 } },
+      "subsystems": [
+        { "id": "command", "label": "感測中樞", "maxHp": 70, "affects": "commandEfficiency" },
+        { "id": "propulsion", "label": "離子引擎", "maxHp": 75, "affects": "maxSpeed" },
+        { "id": "offense", "label": "魚雷發射艙", "maxHp": 70, "affects": "firepower" }
+      ],
+      "weapons": [
+        { "weaponId": "plasma_battery", "mountArc": "all" },
+        { "weaponId": "photon_torpedo", "mountArc": "front", "ammo": 9 }
+      ]
+    }
+  },
+  "scenarios": [
+    {
+      "id": "space_belt_skirmish",
+      "name": "小行星帶艦隊遭遇戰（光秒尺度・5 vs 5）",
+      "era": "星際會戰",
+      "description": "以光秒（1 ls = 30 萬公里）為接戰距離基準，體驗牛頓慣性漂移與星雲遮蔽。",
+      "domain": "space",
+      "terrain": [
+        { "id": "ast_1", "kind": "asteroid", "x": 17200, "y": 21500, "rx": 3100, "ry": 1700, "angle": 0.4 },
+        { "id": "neb_1", "kind": "nebula", "x": 27500, "y": 20500, "rx": 3800, "ry": 2600, "angle": -0.3 }
+      ],
+      "units": [
+        { "id": "s_b1", "name": "天穹號", "faction": "blue", "templateId": "dreadnought", "divisionId": "s_div_b1", "divisionName": "第一星艦分隊", "divisionFormation": "line_abreast", "x": 21500, "y": 29500, "angleDeg": -90 },
+        { "id": "s_b2", "name": "極光號", "faction": "blue", "templateId": "dreadnought", "divisionId": "s_div_b1", "divisionName": "第一星艦分隊", "divisionFormation": "line_abreast", "x": 23200, "y": 29800, "angleDeg": -90 },
+        { "id": "s_b3", "name": "獵戶 I", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 18500, "y": 27600, "angleDeg": -82 },
+        { "id": "s_b4", "name": "獵戶 II", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 19600, "y": 28200, "angleDeg": -82 },
+        { "id": "s_b5", "name": "獵戶 III", "faction": "blue", "templateId": "frigate", "divisionId": "s_div_b2", "divisionName": "突擊群", "divisionFormation": "wedge", "x": 25200, "y": 27800, "angleDeg": -98 },
+
+        { "id": "s_r1", "name": "深紅君主", "faction": "red", "templateId": "dreadnought", "divisionId": "s_div_r1", "divisionName": "敵主力群", "divisionFormation": "line_abreast", "x": 22200, "y": 13800, "angleDeg": 90 },
+        { "id": "s_r2", "name": "虛空之矛", "faction": "red", "templateId": "dreadnought", "divisionId": "s_div_r1", "divisionName": "敵主力群", "divisionFormation": "line_abreast", "x": 20400, "y": 13200, "angleDeg": 90 },
+        { "id": "s_r3", "name": "暗影 I", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 25000, "y": 15500, "angleDeg": 98 },
+        { "id": "s_r4", "name": "暗影 II", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 24000, "y": 14900, "angleDeg": 98 },
+        { "id": "s_r5", "name": "暗影 III", "faction": "red", "templateId": "frigate", "divisionId": "s_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 18400, "y": 15400, "angleDeg": 82 }
+      ]
+    }
+  ]
+}

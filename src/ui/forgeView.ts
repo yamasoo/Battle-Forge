@@ -1,0 +1,610 @@
+import type {
+  DataPack,
+  DivisionFormationId,
+  DomainId,
+  ScenarioConfig,
+  UnitTemplate,
+  WeaponMount,
+  WeaponSpec,
+} from '../types';
+import { DIVISION_FORMATIONS } from '../engine/division';
+import {
+  buildCustomScenario,
+  computeTemplateCost,
+  type CustomRosterEntry,
+  upsertUnitTemplate,
+  upsertWeaponSpec,
+} from '../engine/forgeStore';
+import { clearChildren, h } from './dom';
+
+export type ForgeTab = 'scenarios' | 'designer' | 'weapons';
+
+export interface ForgeViewCallbacks {
+  getPack: () => DataPack;
+  onSwitchDomain: (domain: DomainId) => void;
+  onLaunchScenario: (scenario: ScenarioConfig) => void;
+  onPackMutated: (pack: DataPack) => void;
+  onResetDomainPack: () => void;
+  onClose: () => void;
+  onNotify: (msg: string) => void;
+}
+
+export class ForgeView {
+  private backdrop: HTMLElement | null = null;
+  private activeTab: ForgeTab = 'scenarios';
+  private cb: ForgeViewCallbacks;
+
+  private blueRoster: CustomRosterEntry[] = [];
+  private redRoster: CustomRosterEntry[] = [];
+  private editingTemplateId = '';
+  private editingWeaponId = '';
+
+  constructor(callbacks: ForgeViewCallbacks) {
+    this.cb = callbacks;
+  }
+
+  public open(initialTab: ForgeTab = 'scenarios'): void {
+    this.activeTab = initialTab;
+    this.ensureDefaultRosters();
+    this.render();
+  }
+
+  public close(): void {
+    if (this.backdrop) {
+      this.backdrop.remove();
+      this.backdrop = null;
+    }
+    this.cb.onClose();
+  }
+
+  private ensureDefaultRosters(): void {
+    const pack = this.cb.getPack();
+    const tplIds = Object.keys(pack.templates);
+    if (tplIds.length === 0) return;
+    if (!pack.templates[this.editingTemplateId]) {
+      this.editingTemplateId = tplIds[0];
+    }
+    const wIds = Object.keys(pack.weapons);
+    if (wIds.length > 0 && !pack.weapons[this.editingWeaponId]) {
+      this.editingWeaponId = wIds[0];
+    }
+
+    const validBlue = this.blueRoster.filter((r) => Boolean(pack.templates[r.templateId]));
+    const validRed = this.redRoster.filter((r) => Boolean(pack.templates[r.templateId]));
+    if (validBlue.length === 0) {
+      this.blueRoster = [
+        { templateId: tplIds[0], count: 2, divisionName: '我方第一分隊', divisionFormation: 'line_ahead' },
+        ...(tplIds[1] ? [{ templateId: tplIds[1], count: 2, divisionName: '我方第二分隊', divisionFormation: 'echelon' as DivisionFormationId }] : []),
+      ];
+    } else {
+      this.blueRoster = validBlue;
+    }
+    if (validRed.length === 0) {
+      this.redRoster = [
+        { templateId: tplIds[0], count: 2, divisionName: '敵方第一分隊', divisionFormation: 'line_ahead' },
+        ...(tplIds[1] ? [{ templateId: tplIds[1], count: 2, divisionName: '敵方第二分隊', divisionFormation: 'echelon' as DivisionFormationId }] : []),
+      ];
+    } else {
+      this.redRoster = validRed;
+    }
+  }
+
+  private render(): void {
+    if (this.backdrop) this.backdrop.remove();
+    const pack = this.cb.getPack();
+
+    const domains: Array<{ id: DomainId; label: string }> = [
+      { id: 'naval', label: '海戰' },
+      { id: 'land', label: '地面會戰' },
+      { id: 'space', label: '宇宙戰' },
+    ];
+
+    const tabs: Array<{ id: ForgeTab; label: string }> = [
+      { id: 'scenarios', label: '劇本與自由編隊' },
+      { id: 'designer', label: '設計與建造（DIY）' },
+      { id: 'weapons', label: '武器圖鑑' },
+    ];
+
+    const body = h('div', { className: 'bf-forge-body' });
+    if (this.activeTab === 'scenarios') this.renderScenariosTab(body, pack);
+    else if (this.activeTab === 'designer') this.renderDesignerTab(body, pack);
+    else this.renderWeaponsTab(body, pack);
+
+    const panel = h(
+      'div',
+      { className: 'bf-forge-panel', onClick: (e: Event) => e.stopPropagation() },
+      h(
+        'div',
+        { className: 'bf-forge-head' },
+        h(
+          'div',
+          { className: 'bf-forge-head-left' },
+          h('div', { className: 'bf-modal-title' }, `Battle-Forge 作戰工坊｜${pack.rules.title}`),
+          h(
+            'div',
+            { className: 'bf-glass bf-segmented' },
+            ...domains.map((d) =>
+              h(
+                'button',
+                {
+                  className: `bf-seg-btn ${pack.rules.domain === d.id ? 'active' : ''}`,
+                  onClick: () => {
+                    this.cb.onSwitchDomain(d.id);
+                    this.blueRoster = [];
+                    this.redRoster = [];
+                    this.ensureDefaultRosters();
+                    this.render();
+                  },
+                },
+                d.label,
+              ),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'bf-btn-row' },
+          h(
+            'button',
+            {
+              className: 'bf-icon-btn',
+              onClick: () => {
+                this.cb.onResetDomainPack();
+                this.ensureDefaultRosters();
+                this.render();
+              },
+            },
+            '還原預設資料',
+          ),
+          h('button', { className: 'bf-icon-btn', onClick: () => this.close() }, '返回戰場 ✕'),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'bf-forge-tabs' },
+        ...tabs.map((t) =>
+          h(
+            'button',
+            {
+              className: `bf-forge-tab ${this.activeTab === t.id ? 'active' : ''}`,
+              onClick: () => {
+                this.activeTab = t.id;
+                this.render();
+              },
+            },
+            t.label,
+          ),
+        ),
+      ),
+      body,
+    );
+
+    this.backdrop = h('div', { className: 'bf-modal-backdrop', onClick: () => this.close() }, panel);
+    document.body.appendChild(this.backdrop);
+  }
+
+  private renderScenariosTab(container: HTMLElement, pack: DataPack): void {
+    clearChildren(container);
+
+    // 1. Historical / Built-in Scenarios
+    const scenGrid = h('div', { className: 'bf-card-grid' });
+    for (const sc of pack.scenarios) {
+      const blueCount = sc.units.filter((u) => u.faction === 'blue').length;
+      const redCount = sc.units.filter((u) => u.faction === 'red').length;
+      scenGrid.appendChild(
+        h(
+          'div',
+          { className: 'bf-card' },
+          h('div', { className: 'bf-card-title' }, sc.name),
+          h('div', { className: 'bf-card-meta' }, `${sc.era ?? pack.rules.title} · 我方 ${blueCount} vs 敵方 ${redCount}`),
+          h('div', { className: 'bf-card-desc' }, sc.description),
+          h(
+            'button',
+            {
+              className: 'bf-cmd-btn active',
+              onClick: () => {
+                this.cb.onLaunchScenario(sc);
+                this.close();
+              },
+            },
+            '載入此劇本並出擊',
+          ),
+        ),
+      );
+    }
+
+    // 2. Custom Skirmish Builder
+    const tplEntries = Object.values(pack.templates);
+    const renderRosterSide = (title: string, roster: CustomRosterEntry[], isBlue: boolean) => {
+      const list = h('div', { className: 'bf-roster-list' });
+      let totalCost = 0;
+
+      roster.forEach((row, idx) => {
+        const tpl = pack.templates[row.templateId];
+        if (tpl) totalCost += computeTemplateCost(pack, tpl) * row.count;
+
+        const tplSel = h(
+          'select',
+          {
+            className: 'bf-select',
+            onChange: (e: Event) => {
+              row.templateId = (e.target as HTMLSelectElement).value;
+              this.render();
+            },
+          },
+          ...tplEntries.map((t) =>
+            h('option', { value: t.templateId, selected: t.templateId === row.templateId ? true : undefined }, `${t.classLabel} (${computeTemplateCost(pack, t)}pt)`),
+          ),
+        );
+
+        const formSel = h(
+          'select',
+          {
+            className: 'bf-select',
+            onChange: (e: Event) => {
+              row.divisionFormation = (e.target as HTMLSelectElement).value as DivisionFormationId;
+            },
+          },
+          ...DIVISION_FORMATIONS.map((f) =>
+            h('option', { value: f.id, selected: f.id === row.divisionFormation ? true : undefined }, f.label),
+          ),
+        );
+
+        const countInput = h('input', {
+          className: 'bf-input bf-input-sm',
+          type: 'number',
+          min: 1,
+          max: 8,
+          value: row.count,
+          onChange: (e: Event) => {
+            row.count = Math.max(1, Math.min(8, Number((e.target as HTMLInputElement).value) || 1));
+            this.render();
+          },
+        });
+
+        list.appendChild(
+          h(
+            'div',
+            { className: 'bf-roster-row' },
+            tplSel,
+            countInput,
+            formSel,
+            h(
+              'button',
+              {
+                className: 'bf-icon-btn',
+                onClick: () => {
+                  roster.splice(idx, 1);
+                  this.render();
+                },
+              },
+              '刪除',
+            ),
+          ),
+        );
+      });
+
+      return h(
+        'div',
+        { className: 'bf-card' },
+        h(
+          'div',
+          { className: 'bf-card-head-row' },
+          h('div', { className: 'bf-card-title' }, `${title}（總戰力 ${totalCost} pt）`),
+          h(
+            'button',
+            {
+              className: 'bf-icon-btn',
+              onClick: () => {
+                if (tplEntries.length === 0) return;
+                roster.push({
+                  templateId: tplEntries[0].templateId,
+                  count: 2,
+                  divisionName: `${isBlue ? '我方' : '敵方'}第 ${roster.length + 1} 分隊`,
+                  divisionFormation: 'line_ahead',
+                });
+                this.render();
+              },
+            },
+            '+ 新增分隊',
+          ),
+        ),
+        list,
+      );
+    };
+
+    container.append(
+      h('div', { className: 'bf-section-title' }, '歷史與參考劇本'),
+      scenGrid,
+      h('div', { className: 'bf-section-title' }, '自由編隊作戰（可使用 DIY 自訂單位）'),
+      h(
+        'div',
+        { className: 'bf-two-col' },
+        renderRosterSide('我方編隊（藍軍）', this.blueRoster, true),
+        renderRosterSide('敵方編隊（紅軍）', this.redRoster, false),
+      ),
+      h(
+        'div',
+        { className: 'bf-btn-row' },
+        h(
+          'button',
+          {
+            className: 'bf-cmd-btn active',
+            onClick: () => {
+              const customScen = buildCustomScenario(pack, {
+                name: `自由編隊會戰（${pack.rules.title}）`,
+                blueRoster: this.blueRoster,
+                redRoster: this.redRoster,
+              });
+              if (customScen.units.length < 2) {
+                this.cb.onNotify('請至少在雙方各配置 1 支單位');
+                return;
+              }
+              this.cb.onLaunchScenario(customScen);
+              this.close();
+            },
+          },
+          '以此自由編隊立即出擊',
+        ),
+      ),
+    );
+  }
+
+  private renderDesignerTab(container: HTMLElement, pack: DataPack): void {
+    clearChildren(container);
+    const tplList = Object.values(pack.templates);
+    const current = pack.templates[this.editingTemplateId] ?? tplList[0];
+    if (!current) return;
+
+    const draft: UnitTemplate = JSON.parse(JSON.stringify(current)) as UnitTemplate;
+    const weaponList = Object.values(pack.weapons);
+
+    const numField = (label: string, val: number, step: number, onChange: (n: number) => void) =>
+      h(
+        'label',
+        { className: 'bf-form-item' },
+        h('span', { className: 'bf-field-desc' }, label),
+        h('input', {
+          className: 'bf-input',
+          type: 'number',
+          step,
+          value: val,
+          onChange: (e: Event) => onChange(Number((e.target as HTMLInputElement).value) || 0),
+        }),
+      );
+
+    const primaryWeaponId = draft.weapons[0]?.weaponId ?? weaponList[0]?.id ?? '';
+    const secondaryWeaponId = draft.weapons[1]?.weaponId ?? '';
+
+    const makeWeaponSelect = (label: string, selectedId: string, allowNone: boolean, onChange: (id: string) => void) =>
+      h(
+        'label',
+        { className: 'bf-form-item' },
+        h('span', { className: 'bf-field-desc' }, label),
+        h(
+          'select',
+          {
+            className: 'bf-select',
+            onChange: (e: Event) => onChange((e.target as HTMLSelectElement).value),
+          },
+          allowNone ? h('option', { value: '', selected: selectedId === '' ? true : undefined }, '（無）') : null,
+          ...weaponList.map((w) =>
+            h('option', { value: w.id, selected: w.id === selectedId ? true : undefined }, `${w.name}（射程 ${w.range}）`),
+          ),
+        ),
+      );
+
+    const sidebar = h(
+      'div',
+      { className: 'bf-card' },
+      h('div', { className: 'bf-card-title' }, '現有單位模板'),
+      ...tplList.map((t) =>
+        h(
+          'button',
+          {
+            className: `bf-list-btn ${t.templateId === current.templateId ? 'active' : ''}`,
+            onClick: () => {
+              this.editingTemplateId = t.templateId;
+              this.render();
+            },
+          },
+          `${t.classLabel} · ${computeTemplateCost(pack, t)} pt`,
+        ),
+      ),
+      h(
+        'button',
+        {
+          className: 'bf-icon-btn',
+          onClick: () => {
+            const copy = JSON.parse(JSON.stringify(current)) as UnitTemplate;
+            copy.templateId = `${current.templateId}_diy_${Date.now().toString().slice(-3)}`;
+            copy.classLabel = `${current.classLabel}（改）`;
+            upsertUnitTemplate(pack, copy);
+            this.cb.onPackMutated(pack);
+            this.editingTemplateId = copy.templateId;
+            this.cb.onNotify(`已建立自訂模板：${copy.classLabel}`);
+            this.render();
+          },
+        },
+        '+ 複製為新 DIY 模板',
+      ),
+    );
+
+    const formCard = h(
+      'div',
+      { className: 'bf-card' },
+      h('div', { className: 'bf-card-title' }, `編輯模板：${draft.classLabel}（預估戰力 ${computeTemplateCost(pack, draft)} pt）`),
+      h(
+        'div',
+        { className: 'bf-form-grid' },
+        h(
+          'label',
+          { className: 'bf-form-item' },
+          h('span', { className: 'bf-field-desc' }, '顯示名稱'),
+          h('input', {
+            className: 'bf-input',
+            value: draft.classLabel,
+            onChange: (e: Event) => {
+              draft.classLabel = (e.target as HTMLInputElement).value;
+            },
+          }),
+        ),
+        numField('結構耐久（maxIntegrity）', draft.stats.maxIntegrity, 10, (n) => (draft.stats.maxIntegrity = Math.max(10, n))),
+        numField('士氣／護盾（maxCohesion）', draft.stats.maxCohesion, 5, (n) => (draft.stats.maxCohesion = Math.max(10, n))),
+        numField('最大航速／跑速（m/s）', draft.physics.maxSpeed, 1, (n) => (draft.physics.maxSpeed = Math.max(1, n))),
+        numField('轉向速率（rad/s）', draft.physics.turnRate, 0.05, (n) => (draft.physics.turnRate = Math.max(0.05, n))),
+        numField('正面裝甲／防禦（front）', draft.stats.defenseArcs.front, 2, (n) => (draft.stats.defenseArcs.front = Math.max(1, n))),
+        numField('側面裝甲／防禦（flank）', draft.stats.defenseArcs.flank, 2, (n) => (draft.stats.defenseArcs.flank = Math.max(1, n))),
+        numField('後方裝甲／防禦（rear）', draft.stats.defenseArcs.rear, 2, (n) => (draft.stats.defenseArcs.rear = Math.max(1, n))),
+        numField('寬度／正面寬（baseWidth）', draft.geometry.baseWidth, 4, (n) => (draft.geometry.baseWidth = Math.max(8, n))),
+        numField('長度／縱深（baseLength）', draft.geometry.baseLength, 10, (n) => (draft.geometry.baseLength = Math.max(10, n))),
+        makeWeaponSelect('主武裝掛載', primaryWeaponId, false, (id) => {
+          const arc: WeaponMount['mountArc'] = pack.rules.domain === 'naval' ? 'broadside' : 'front';
+          if (draft.weapons[0]) draft.weapons[0].weaponId = id;
+          else draft.weapons.push({ weaponId: id, mountArc: arc });
+        }),
+        makeWeaponSelect('副武裝掛載', secondaryWeaponId, true, (id) => {
+          if (!id) {
+            draft.weapons = draft.weapons.slice(0, 1);
+          } else if (draft.weapons[1]) {
+            draft.weapons[1].weaponId = id;
+          } else {
+            draft.weapons.push({ weaponId: id, mountArc: 'all' });
+          }
+        }),
+      ),
+      h(
+        'div',
+        { className: 'bf-btn-row' },
+        h(
+          'button',
+          {
+            className: 'bf-cmd-btn active',
+            onClick: () => {
+              const res = upsertUnitTemplate(pack, draft);
+              if (!res.ok) {
+                this.cb.onNotify(res.errors.join('；'));
+                return;
+              }
+              this.cb.onPackMutated(pack);
+              this.cb.onNotify(`已儲存單位模板：${draft.classLabel}`);
+              this.render();
+            },
+          },
+          '儲存模板設定',
+        ),
+      ),
+    );
+
+    container.append(h('div', { className: 'bf-forge-split' }, sidebar, formCard));
+  }
+
+  private renderWeaponsTab(container: HTMLElement, pack: DataPack): void {
+    clearChildren(container);
+    const weapons = Object.values(pack.weapons);
+    const current = pack.weapons[this.editingWeaponId] ?? weapons[0];
+    if (!current) return;
+
+    const draft: WeaponSpec = JSON.parse(JSON.stringify(current)) as WeaponSpec;
+
+    const numField = (label: string, val: number, step: number, onChange: (n: number) => void) =>
+      h(
+        'label',
+        { className: 'bf-form-item' },
+        h('span', { className: 'bf-field-desc' }, label),
+        h('input', {
+          className: 'bf-input',
+          type: 'number',
+          step,
+          value: val,
+          onChange: (e: Event) => onChange(Number((e.target as HTMLInputElement).value) || 0),
+        }),
+      );
+
+    const listCard = h(
+      'div',
+      { className: 'bf-card' },
+      h('div', { className: 'bf-card-title' }, '武器圖鑑清單'),
+      ...weapons.map((w) =>
+        h(
+          'button',
+          {
+            className: `bf-list-btn ${w.id === current.id ? 'active' : ''}`,
+            onClick: () => {
+              this.editingWeaponId = w.id;
+              this.render();
+            },
+          },
+          `${w.name}（${w.era ?? w.kind}）`,
+        ),
+      ),
+      h(
+        'button',
+        {
+          className: 'bf-icon-btn',
+          onClick: () => {
+            const copy = JSON.parse(JSON.stringify(current)) as WeaponSpec;
+            copy.id = `${current.id}_diy_${Date.now().toString().slice(-3)}`;
+            copy.name = `${current.name}（改）`;
+            upsertWeaponSpec(pack, copy);
+            this.cb.onPackMutated(pack);
+            this.editingWeaponId = copy.id;
+            this.cb.onNotify(`已新增自訂武器：${copy.name}`);
+            this.render();
+          },
+        },
+        '+ 複製為新武器',
+      ),
+    );
+
+    const detailCard = h(
+      'div',
+      { className: 'bf-card' },
+      h('div', { className: 'bf-card-title' }, `${draft.name}（標準類型：${draft.kind}）`),
+      h(
+        'div',
+        { className: 'bf-form-grid' },
+        h(
+          'label',
+          { className: 'bf-form-item' },
+          h('span', { className: 'bf-field-desc' }, '武器名稱'),
+          h('input', {
+            className: 'bf-input',
+            value: draft.name,
+            onChange: (e: Event) => (draft.name = (e.target as HTMLInputElement).value),
+          }),
+        ),
+        numField('有效射程（邏輯公尺）', draft.range, 50, (n) => (draft.range = Math.max(20, n))),
+        numField('裝填時間（秒）', draft.reloadTime, 0.5, (n) => (draft.reloadTime = Math.max(0.5, n))),
+        numField('單發傷害（damage）', draft.damage, 1, (n) => (draft.damage = Math.max(0, n))),
+        numField('士氣打擊（cohesionDamage）', draft.cohesionDamage, 1, (n) => (draft.cohesionDamage = Math.max(0, n))),
+        numField('衝鋒／心理震撼（shockMorale）', draft.shockMorale ?? 0, 2, (n) => (draft.shockMorale = Math.max(0, n))),
+        numField('穿甲力（penetration）', draft.penetration, 2, (n) => (draft.penetration = Math.max(1, n))),
+        numField('齊射數量（salvoCount）', draft.salvoCount, 1, (n) => (draft.salvoCount = Math.max(1, Math.round(n)))),
+      ),
+      h(
+        'div',
+        { className: 'bf-btn-row' },
+        h(
+          'button',
+          {
+            className: 'bf-cmd-btn active',
+            onClick: () => {
+              const res = upsertWeaponSpec(pack, draft);
+              if (!res.ok) {
+                this.cb.onNotify(res.errors.join('；'));
+                return;
+              }
+              this.cb.onPackMutated(pack);
+              this.cb.onNotify(`已更新武器參數：${draft.name}`);
+              this.render();
+            },
+          },
+          '儲存武器參數',
+        ),
+      ),
+    );
+
+    container.append(h('div', { className: 'bf-forge-split' }, listCard, detailCard));
+  }
+}

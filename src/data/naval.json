@@ -1,0 +1,265 @@
+{
+  "rules": {
+    "domain": "naval",
+    "title": "大艦巨砲海戰",
+    "subtitle": "二戰主力戰列線與水雷戰隊海戰模擬（公里級尺度）",
+    "worldWidth": 42000,
+    "worldHeight": 42000,
+    "unitSpeedUnit": "節",
+    "speedDisplayScale": 1.94384,
+    "distanceUnit": "km",
+    "distanceScale": 0.001,
+    "divisionSpacing": 720,
+    "defaultZoomMeters": 16000,
+    "minZoomMeters": 240,
+    "maxZoomMeters": 38000,
+    "disorderedDefenseMult": 0.85,
+    "disorderedAttackMult": 0.72,
+    "flankDamageMult": 1.25,
+    "rearDamageMult": 1.4,
+    "cohesionRouteThreshold": 12,
+    "labels": {
+      "unitTab": "艦",
+      "followBtn": "跟隨",
+      "penetrate": "貫通",
+      "ricochet": "跳彈",
+      "critical": "裝甲貫穿",
+      "destroyed": "爆沉",
+      "disordered": "陣形混亂",
+      "flankHit": "T字側射",
+      "statusHealthy": "健在",
+      "statusLight": "小破",
+      "statusModerate": "中破",
+      "statusHeavy": "大破",
+      "statusDestroyed": "沉沒",
+      "speedAuto": "航速 自動",
+      "holdFire": "停止射擊",
+      "aiAuto": "AI 接管"
+    },
+    "terrainRules": {
+      "open": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "深海" },
+      "shoal": { "speedMult": 0.72, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0.5, "label": "淺灘" },
+      "reef": { "speedMult": 0.4, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 2.0, "label": "暗礁" },
+      "hill": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "海面" },
+      "forest": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "海面" },
+      "river": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "海面" },
+      "asteroid": { "speedMult": 0.6, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "礁岩" },
+      "nebula": { "speedMult": 0.9, "defenseBonus": 10, "rangeBonus": -0.2, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "海霧" }
+    }
+  },
+  "formations": {
+    "line_ahead": {
+      "id": "line_ahead",
+      "name": "單縱陣（砲戰）",
+      "shortLabel": "單縱陣",
+      "geometryScale": { "width": 1.0, "length": 1.0 },
+      "transitionDuration": 4.0,
+      "modifiers": {
+        "speed": 1.0,
+        "turnRate": 1.0,
+        "rangedAttack": 1.15,
+        "defenseArc": { "front": 1.0, "flank": 1.0, "rear": 0.85 }
+      }
+    },
+    "echelon": {
+      "id": "echelon",
+      "name": "梯陣（斜航防禦）",
+      "shortLabel": "梯陣",
+      "geometryScale": { "width": 1.05, "length": 1.0 },
+      "transitionDuration": 3.5,
+      "modifiers": {
+        "speed": 0.92,
+        "turnRate": 1.15,
+        "rangedAttack": 0.95,
+        "defenseArc": { "front": 1.15, "flank": 1.18, "rear": 0.9 }
+      }
+    },
+    "torpedo_dash": {
+      "id": "torpedo_dash",
+      "name": "水雷突擊陣",
+      "shortLabel": "突擊陣",
+      "geometryScale": { "width": 0.95, "length": 1.05 },
+      "transitionDuration": 2.5,
+      "modifiers": {
+        "speed": 1.12,
+        "turnRate": 1.25,
+        "rangedAttack": 0.85,
+        "defenseArc": { "front": 1.2, "flank": 0.85, "rear": 0.75 }
+      }
+    }
+  },
+  "weapons": {
+    "gun_406": {
+      "id": "gun_406",
+      "name": "40.6cm 三連裝主砲",
+      "era": "二戰主力艦",
+      "kind": "shell",
+      "caliberLabel": "40.6cm穿甲彈",
+      "range": 29000,
+      "minRange": 1500,
+      "reloadTime": 15.0,
+      "projectileSpeed": 820,
+      "salvoCount": 6,
+      "spreadDeg": 2.0,
+      "damage": 17,
+      "cohesionDamage": 7.5,
+      "shockMorale": 4,
+      "penetration": 86,
+      "splashRadius": 120,
+      "subsystemChance": 0.42,
+      "ammoDefault": -1
+    },
+    "gun_203": {
+      "id": "gun_203",
+      "name": "20.3cm 連裝主砲",
+      "era": "二戰重巡洋艦",
+      "kind": "shell",
+      "caliberLabel": "20.3cm彈",
+      "range": 21500,
+      "minRange": 800,
+      "reloadTime": 9.0,
+      "projectileSpeed": 840,
+      "salvoCount": 4,
+      "spreadDeg": 2.6,
+      "damage": 9.5,
+      "cohesionDamage": 4.5,
+      "shockMorale": 2,
+      "penetration": 54,
+      "splashRadius": 75,
+      "subsystemChance": 0.34,
+      "ammoDefault": -1
+    },
+    "gun_127": {
+      "id": "gun_127",
+      "name": "12.7cm 高平兩用砲",
+      "era": "二戰驅逐艦",
+      "kind": "shell",
+      "caliberLabel": "12.7cm彈",
+      "range": 13500,
+      "minRange": 300,
+      "reloadTime": 5.0,
+      "projectileSpeed": 790,
+      "salvoCount": 3,
+      "spreadDeg": 3.4,
+      "damage": 4.5,
+      "cohesionDamage": 2.5,
+      "shockMorale": 1,
+      "penetration": 26,
+      "splashRadius": 45,
+      "subsystemChance": 0.25,
+      "ammoDefault": -1
+    },
+    "torpedo_610": {
+      "id": "torpedo_610",
+      "name": "61cm 九三式氧氣魚雷",
+      "era": "二戰水雷戰隊",
+      "kind": "torpedo",
+      "caliberLabel": "61cm魚雷",
+      "range": 18500,
+      "minRange": 700,
+      "reloadTime": 44.0,
+      "projectileSpeed": 185,
+      "salvoCount": 4,
+      "spreadDeg": 6.5,
+      "damage": 44,
+      "cohesionDamage": 24,
+      "shockMorale": 14,
+      "penetration": 115,
+      "splashRadius": 95,
+      "subsystemChance": 0.65,
+      "ammoDefault": 16
+    }
+  },
+  "templates": {
+    "bb": {
+      "templateId": "bb",
+      "classLabel": "主力戰艦",
+      "unitClass": "battleship",
+      "era": "1941",
+      "geometry": { "shape": "hull", "baseWidth": 36, "baseLength": 248, "heightLayer": 0 },
+      "physics": { "mass": 48000, "maxSpeed": 14.4, "acceleration": 0.42, "turnRate": 0.09, "dragMode": "directional", "lateralDrag": 0.9, "forwardDrag": 0.08 },
+      "defaultStance": "line_ahead",
+      "stats": { "maxIntegrity": 265, "maxCohesion": 100, "defenseArcs": { "front": 76, "flank": 64, "rear": 48 } },
+      "subsystems": [
+        { "id": "command", "label": "艦橋", "maxHp": 100, "affects": "commandEfficiency" },
+        { "id": "propulsion", "label": "輪機", "maxHp": 100, "affects": "maxSpeed" },
+        { "id": "offense", "label": "主砲塔", "maxHp": 100, "affects": "firepower" }
+      ],
+      "weapons": [
+        { "weaponId": "gun_406", "mountArc": "broadside" },
+        { "weaponId": "gun_127", "mountArc": "all" }
+      ]
+    },
+    "ca": {
+      "templateId": "ca",
+      "classLabel": "重巡洋艦",
+      "unitClass": "cruiser",
+      "era": "1941",
+      "geometry": { "shape": "hull", "baseWidth": 22, "baseLength": 195, "heightLayer": 0 },
+      "physics": { "mass": 14500, "maxSpeed": 17.5, "acceleration": 0.68, "turnRate": 0.14, "dragMode": "directional", "lateralDrag": 0.92, "forwardDrag": 0.1 },
+      "defaultStance": "line_ahead",
+      "stats": { "maxIntegrity": 148, "maxCohesion": 100, "defenseArcs": { "front": 48, "flank": 38, "rear": 28 } },
+      "subsystems": [
+        { "id": "command", "label": "艦橋", "maxHp": 80, "affects": "commandEfficiency" },
+        { "id": "propulsion", "label": "輪機", "maxHp": 85, "affects": "maxSpeed" },
+        { "id": "offense", "label": "主砲塔", "maxHp": 80, "affects": "firepower" }
+      ],
+      "weapons": [
+        { "weaponId": "gun_203", "mountArc": "broadside" },
+        { "weaponId": "torpedo_610", "mountArc": "broadside", "ammo": 8 }
+      ]
+    },
+    "dd": {
+      "templateId": "dd",
+      "classLabel": "艦隊驅逐艦",
+      "unitClass": "destroyer",
+      "era": "1941",
+      "geometry": { "shape": "hull", "baseWidth": 13, "baseLength": 118, "heightLayer": 0 },
+      "physics": { "mass": 2600, "maxSpeed": 19.6, "acceleration": 1.15, "turnRate": 0.24, "dragMode": "directional", "lateralDrag": 0.94, "forwardDrag": 0.12 },
+      "defaultStance": "torpedo_dash",
+      "stats": { "maxIntegrity": 74, "maxCohesion": 100, "defenseArcs": { "front": 20, "flank": 16, "rear": 12 } },
+      "subsystems": [
+        { "id": "command", "label": "艦橋", "maxHp": 55, "affects": "commandEfficiency" },
+        { "id": "propulsion", "label": "輪機", "maxHp": 60, "affects": "maxSpeed" },
+        { "id": "offense", "label": "魚雷管", "maxHp": 55, "affects": "firepower" }
+      ],
+      "weapons": [
+        { "weaponId": "gun_127", "mountArc": "all" },
+        { "weaponId": "torpedo_610", "mountArc": "broadside", "ammo": 12 }
+      ]
+    }
+  },
+  "scenarios": [
+    {
+      "id": "naval_strait_clash",
+      "name": "主力戰列線外海會戰（1941 參考・8 vs 8）",
+      "era": "二戰海戰",
+      "description": "參考日德蘭與丹麥海峽戰列線接戰：主力戰艦於 15～28 公里交火，水雷戰隊於側翼發動氧氣魚雷突擊。",
+      "domain": "naval",
+      "terrain": [
+        { "id": "shoal_1", "kind": "shoal", "x": 13500, "y": 20500, "rx": 2400, "ry": 1400, "angle": 0.35 },
+        { "id": "reef_1", "kind": "reef", "x": 13600, "y": 20600, "rx": 900, "ry": 520, "angle": 0.35 },
+        { "id": "fog_1", "kind": "nebula", "x": 27500, "y": 19500, "rx": 3200, "ry": 2100, "angle": -0.25 }
+      ],
+      "units": [
+        { "id": "b_bb1", "name": "光州", "faction": "blue", "templateId": "bb", "divisionId": "div_b1", "divisionName": "第一戰艦分隊", "divisionFormation": "line_ahead", "x": 20400, "y": 29500, "angleDeg": -90 },
+        { "id": "b_bb2", "name": "燈州", "faction": "blue", "templateId": "bb", "divisionId": "div_b1", "divisionName": "第一戰艦分隊", "divisionFormation": "line_ahead", "x": 20400, "y": 30350, "angleDeg": -90 },
+        { "id": "b_ca1", "name": "夕崎", "faction": "blue", "templateId": "ca", "divisionId": "div_b2", "divisionName": "第二巡洋分隊", "divisionFormation": "echelon", "x": 23800, "y": 27200, "angleDeg": -100 },
+        { "id": "b_ca2", "name": "蒼浦", "faction": "blue", "templateId": "ca", "divisionId": "div_b2", "divisionName": "第二巡洋分隊", "divisionFormation": "echelon", "x": 24300, "y": 28000, "angleDeg": -100 },
+        { "id": "b_dd1", "name": "翠凪", "faction": "blue", "templateId": "dd", "divisionId": "div_b3", "divisionName": "第三水雷戰隊", "divisionFormation": "line_ahead", "x": 16800, "y": 26600, "angleDeg": -80 },
+        { "id": "b_dd2", "name": "星澄", "faction": "blue", "templateId": "dd", "divisionId": "div_b3", "divisionName": "第三水雷戰隊", "divisionFormation": "line_ahead", "x": 16650, "y": 27350, "angleDeg": -80 },
+        { "id": "b_dd3", "name": "千旋", "faction": "blue", "templateId": "dd", "divisionId": "div_b3", "divisionName": "第三水雷戰隊", "divisionFormation": "line_ahead", "x": 16500, "y": 28100, "angleDeg": -80 },
+        { "id": "b_dd4", "name": "高峙", "faction": "blue", "templateId": "dd", "divisionId": "div_b3", "divisionName": "第三水雷戰隊", "divisionFormation": "line_ahead", "x": 16350, "y": 28850, "angleDeg": -80 },
+
+        { "id": "r_bb1", "name": "鳳山", "faction": "red", "templateId": "bb", "divisionId": "div_r1", "divisionName": "敵主力分隊", "divisionFormation": "line_ahead", "x": 21200, "y": 11600, "angleDeg": 90 },
+        { "id": "r_bb2", "name": "悠峯", "faction": "red", "templateId": "bb", "divisionId": "div_r1", "divisionName": "敵主力分隊", "divisionFormation": "line_ahead", "x": 21200, "y": 10750, "angleDeg": 90 },
+        { "id": "r_ca1", "name": "西島", "faction": "red", "templateId": "ca", "divisionId": "div_r2", "divisionName": "敵巡洋分隊", "divisionFormation": "echelon", "x": 17400, "y": 13600, "angleDeg": 82 },
+        { "id": "r_ca2", "name": "瑞野", "faction": "red", "templateId": "ca", "divisionId": "div_r2", "divisionName": "敵巡洋分隊", "divisionFormation": "echelon", "x": 17000, "y": 12850, "angleDeg": 82 },
+        { "id": "r_dd1", "name": "龍潮", "faction": "red", "templateId": "dd", "divisionId": "div_r3", "divisionName": "敵水雷戰隊", "divisionFormation": "line_ahead", "x": 24200, "y": 14200, "angleDeg": 98 },
+        { "id": "r_dd2", "name": "高霧", "faction": "red", "templateId": "dd", "divisionId": "div_r3", "divisionName": "敵水雷戰隊", "divisionFormation": "line_ahead", "x": 24450, "y": 13450, "angleDeg": 98 },
+        { "id": "r_dd3", "name": "神風", "faction": "red", "templateId": "dd", "divisionId": "div_r3", "divisionName": "敵水雷戰隊", "divisionFormation": "line_ahead", "x": 24700, "y": 12700, "angleDeg": 98 },
+        { "id": "r_dd4", "name": "蒼霞", "faction": "red", "templateId": "dd", "divisionId": "div_r3", "divisionName": "敵水雷戰隊", "divisionFormation": "line_ahead", "x": 24950, "y": 11950, "angleDeg": 98 }
+      ]
+    }
+  ]
+}

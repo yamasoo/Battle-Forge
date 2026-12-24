@@ -1,0 +1,354 @@
+export type DomainId = 'naval' | 'land' | 'space';
+
+export type FactionId = 'blue' | 'red';
+
+export type DragMode = 'directional' | 'newtonian';
+
+export type HitArc = 'front' | 'flank' | 'rear';
+
+export type SubsystemStatus = 'ok' | 'damaged' | 'destroyed';
+
+export type SubsystemEffect = 'commandEfficiency' | 'maxSpeed' | 'firepower' | 'defense';
+
+export type SpeedOrder = 'auto' | 'stop' | 'half' | 'full';
+
+export type OrderMode = 'ai_auto' | 'manual' | 'division';
+
+export type DivisionFormationId = 'line_ahead' | 'line_abreast' | 'echelon' | 'wedge';
+
+export type TerrainKind = 'open' | 'hill' | 'forest' | 'river' | 'shoal' | 'reef' | 'asteroid' | 'nebula';
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface Transform2D {
+  x: number;
+  y: number;
+  angle: number; // radians, 0 = east, -PI/2 = north
+  vx: number;
+  vy: number;
+  angularVelocity: number;
+}
+
+export interface EntityGeometry {
+  shape: 'rect' | 'hull';
+  baseWidth: number;   // meters (beam / frontage)
+  baseLength: number;  // meters (hull length / depth)
+  currentWidth: number;
+  currentLength: number;
+  heightLayer: number;
+}
+
+export interface EntityPhysics {
+  mass: number;
+  maxSpeed: number;        // logical m/s
+  acceleration: number;    // logical m/s^2
+  turnRate: number;        // rad/s
+  dragMode: DragMode;
+  lateralDrag: number;     // 0..1 higher = less sideways drift
+  forwardDrag: number;     // 0..1
+}
+
+export interface EntityStance {
+  currentId: string;
+  targetId: string | null;
+  transitionProgress: number; // 0..1
+  isDisordered: boolean;
+}
+
+export interface DefenseArcs {
+  front: number;
+  flank: number;
+  rear: number;
+}
+
+export interface EntityStats {
+  integrity: number;         // hull HP or headcount %
+  maxIntegrity: number;
+  cohesion: number;          // morale / organization / shield
+  maxCohesion: number;
+  stamina: number;           // 0..100
+  commandEfficiency: number; // 0..1
+  defenseArcs: DefenseArcs;
+  troopCount?: number;       // optional headcount for land display
+  maxTroopCount?: number;
+}
+
+export interface Subsystem {
+  id: string;
+  label: string;
+  hp: number;
+  maxHp: number;
+  status: SubsystemStatus;
+  affects: SubsystemEffect;
+}
+
+export interface WeaponMount {
+  weaponId: string;
+  mountArc: 'front' | 'broadside' | 'all' | 'rear';
+  cooldown: number;
+  ammo: number; // -1 = unlimited
+  turretAngle?: number;
+}
+
+export interface EntityOrders {
+  mode: OrderMode;
+  speedOrder: SpeedOrder;
+  waypoints: Vec2[];
+  targetEntityId: string | null;
+  holdFire: boolean;
+  divisionId?: string;
+  divisionFormation?: DivisionFormationId;
+  stanceLocked?: boolean;
+}
+
+export interface FormationEntity {
+  id: string;
+  name: string;
+  classLabel: string;
+  faction: FactionId;
+  domain: DomainId;
+  unitClass: string;
+  divisionId: string;
+  divisionName: string;
+  divisionRoleIndex: number; // 0 = flagship / lead, 1..N = subordinates
+  alive: boolean;
+  routing: boolean;
+  sinkingProgress: number; // 0 = intact, >0..1 = sinking/routing fade
+  onFire: number;          // 0..1 fire intensity
+  chargeMomentum: number;  // 0..1 for cavalry / ramming
+  inMelee: boolean;        // engaged in close-quarters combat
+  transform: Transform2D;
+  geometry: EntityGeometry;
+  physics: EntityPhysics;
+  stance: EntityStance;
+  stats: EntityStats;
+  subsystems: Subsystem[];
+  weapons: WeaponMount[];
+  orders: EntityOrders;
+}
+
+export interface FormationModifiers {
+  speed: number;
+  turnRate: number;
+  rangedAttack: number;
+  meleeAttack?: number;
+  chargeImpact?: number;
+  chargeDefense?: number;
+  artilleryVulnerability?: number;
+  defenseArc: DefenseArcs;
+}
+
+export interface FormationPreset {
+  id: string;
+  name: string;
+  shortLabel: string;
+  geometryScale: { width: number; length: number };
+  transitionDuration: number; // seconds
+  modifiers: FormationModifiers;
+}
+
+export interface WeaponSpec {
+  id: string;
+  name: string;
+  era?: string;
+  kind: 'shell' | 'torpedo' | 'volley' | 'artillery' | 'charge' | 'melee' | 'beam' | 'plasma';
+  caliberLabel: string;
+  range: number;           // logical meters
+  minRange: number;        // logical meters
+  reloadTime: number;      // seconds
+  projectileSpeed: number; // logical m/s (0 for instant melee/charge)
+  salvoCount: number;
+  spreadDeg: number;
+  damage: number;
+  cohesionDamage: number;
+  shockMorale?: number;    // extra psychological shock on charge/heavy impact
+  penetration: number;     // compared against defenseArc
+  splashRadius: number;
+  subsystemChance: number;
+  ammoDefault: number;     // -1 unlimited
+}
+
+export interface TerrainModifiers {
+  speedMult: number;
+  defenseBonus: number;
+  rangeBonus: number;
+  cavalryPenalty: number;
+  cohesionDrain: number;
+  label: string;
+}
+
+export interface TerrainPatch {
+  id: string;
+  kind: TerrainKind;
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  angle?: number;
+  elevation?: number;
+}
+
+export interface DomainRules {
+  domain: DomainId;
+  title: string;
+  subtitle: string;
+  worldWidth: number;
+  worldHeight: number;
+  unitSpeedUnit: string;       // '節' | 'km/h' | 'km/s'
+  speedDisplayScale: number;   // converts logical m/s to display unit
+  distanceUnit: 'km' | 'm' | 'ls';
+  distanceScale?: number;      // converts logical meters to display unit (default 1 for m, 0.001 for km)
+  divisionSpacing: number;     // default spacing in logical meters between division members
+  defaultZoomMeters: number;   // viewport width in logical meters
+  minZoomMeters: number;
+  maxZoomMeters: number;
+  disorderedDefenseMult: number;
+  disorderedAttackMult: number;
+  flankDamageMult: number;
+  rearDamageMult: number;
+  cohesionRouteThreshold: number;
+  labels: {
+    unitTab: string;
+    followBtn: string;
+    penetrate: string;
+    ricochet: string;
+    critical: string;
+    destroyed: string;
+    disordered: string;
+    flankHit: string;
+    statusHealthy: string;
+    statusLight: string;
+    statusModerate: string;
+    statusHeavy: string;
+    statusDestroyed: string;
+    speedAuto: string;
+    holdFire: string;
+    aiAuto: string;
+  };
+  terrainRules: Record<TerrainKind, TerrainModifiers>;
+}
+
+export interface UnitTemplate {
+  templateId: string;
+  classLabel: string;
+  unitClass: string;
+  era?: string;
+  geometry: Omit<EntityGeometry, 'currentWidth' | 'currentLength'>;
+  physics: EntityPhysics;
+  defaultStance: string;
+  stats: Omit<EntityStats, 'integrity' | 'cohesion' | 'stamina' | 'commandEfficiency'>;
+  subsystems: Array<{ id: string; label: string; maxHp: number; affects: SubsystemEffect }>;
+  weapons: Array<{ weaponId: string; mountArc: WeaponMount['mountArc']; ammo?: number }>;
+}
+
+export interface ScenarioUnitSpawn {
+  id: string;
+  name: string;
+  faction: FactionId;
+  templateId: string;
+  divisionId: string;
+  divisionName: string;
+  divisionFormation?: DivisionFormationId;
+  x: number;
+  y: number;
+  angleDeg: number;
+  stanceId?: string;
+}
+
+export interface ScenarioConfig {
+  id: string;
+  name: string;
+  era?: string;
+  description: string;
+  domain: DomainId;
+  terrain: TerrainPatch[];
+  units: ScenarioUnitSpawn[];
+}
+
+export interface DataPack {
+  rules: DomainRules;
+  formations: Record<string, FormationPreset>;
+  weapons: Record<string, WeaponSpec>;
+  templates: Record<string, UnitTemplate>;
+  scenarios: ScenarioConfig[];
+}
+
+export interface Projectile {
+  id: number;
+  ownerId: string;
+  faction: FactionId;
+  weaponId: string;
+  kind: WeaponSpec['kind'];
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  vx: number;
+  vy: number;
+  speed: number;
+  maxDist: number;
+  traveled: number;
+  damage: number;
+  cohesionDamage: number;
+  shockMorale: number;
+  penetration: number;
+  splashRadius: number;
+  subsystemChance: number;
+  caliberLabel: string;
+  alive: boolean;
+}
+
+export type CombatEventType =
+  | 'hit_penetrate'
+  | 'hit_ricochet'
+  | 'subsystem_damaged'
+  | 'subsystem_destroyed'
+  | 'torpedo_launch'
+  | 'charge_impact'
+  | 'melee_clash'
+  | 'formation_change'
+  | 'unit_routing'
+  | 'unit_destroyed'
+  | 'order_issued';
+
+export interface CombatEvent {
+  id: number;
+  time: number;
+  type: CombatEventType;
+  faction?: FactionId;
+  entityId: string;
+  targetId?: string;
+  subsystem?: string;
+  severity: number; // 0..1
+  text: string;
+  focusWeight: number; // 0..100 for 高光鏡頭
+  x: number;
+  y: number;
+}
+
+export interface FloatingText {
+  id: number;
+  text: string;
+  x: number;
+  y: number;
+  color: string;
+  age: number;
+  duration: number;
+  scale: number;
+}
+
+export interface ImpactEffect {
+  id: number;
+  kind: 'splash' | 'explosion' | 'catastrophic' | 'muzzle' | 'volley_smoke' | 'shield_hit' | 'charge_clash';
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  age: number;
+  duration: number;
+}

@@ -1,0 +1,204 @@
+import type { BattleSimulation } from '../engine/simulation';
+import { clamp, lerp } from '../engine/math';
+import type { Vec2 } from '../types';
+
+export type CameraMode = 'overview' | 'follow' | 'highlight';
+
+export class TacticalCamera {
+  public x = 18000;
+  public y = 18000;
+  public viewMetersWidth = 14000;
+  public targetX = 18000;
+  public targetY = 18000;
+  public targetMetersWidth = 14000;
+
+  public mode: CameraMode = 'overview';
+  public highlightTimer = 0;
+  public highlightLabel = '';
+  private lastHighlightEventId = 0;
+
+  public resetForSim(sim: BattleSimulation): void {
+    const rules = sim.pack.rules;
+    this.x = rules.worldWidth * 0.5;
+    this.y = rules.worldHeight * 0.5;
+    this.targetX = this.x;
+    this.targetY = this.y;
+    this.viewMetersWidth = rules.defaultZoomMeters;
+    this.targetMetersWidth = rules.defaultZoomMeters;
+    this.mode = 'overview';
+    this.highlightTimer = 0;
+    this.highlightLabel = '';
+    this.lastHighlightEventId = 0;
+    this.frameOverview(sim, true);
+  }
+
+  public setMode(mode: CameraMode, sim: BattleSimulation, selectedId: string | null): void {
+    this.mode = mode;
+    if (mode === 'overview') {
+      this.frameOverview(sim, false);
+    } else if (mode === 'follow' && selectedId) {
+      const ent = sim.getEntity(selectedId);
+      if (ent) {
+        this.targetX = ent.transform.x;
+        this.targetY = ent.transform.y;
+        const closeZoom = sim.pack.rules.domain === 'land' ? 420 : 1200;
+        this.targetMetersWidth = clamp(
+          Math.min(this.targetMetersWidth, closeZoom),
+          sim.pack.rules.minZoomMeters,
+          sim.pack.rules.maxZoomMeters,
+        );
+      }
+    } else if (mode === 'highlight') {
+      this.highlightTimer = 0; // trigger immediate search
+    }
+  }
+
+  public frameOverview(sim: BattleSimulation, immediate = false): void {
+    const alive = sim.entities.filter((e) => e.alive);
+    const list = alive.length > 0 ? alive : sim.entities;
+    if (list.length === 0) return;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const e of list) {
+      if (e.transform.x < minX) minX = e.transform.x;
+      if (e.transform.x > maxX) maxX = e.transform.x;
+      if (e.transform.y < minY) minY = e.transform.y;
+      if (e.transform.y > maxY) maxY = e.transform.y;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const span = Math.max(maxX - minX, maxY - minY) * 1.38;
+    const rules = sim.pack.rules;
+    const zoom = clamp(span, rules.minZoomMeters * 2.5, rules.maxZoomMeters);
+
+    this.targetX = cx;
+    this.targetY = cy;
+    this.targetMetersWidth = zoom;
+    if (immediate) {
+      this.x = cx;
+      this.y = cy;
+      this.viewMetersWidth = zoom;
+    }
+  }
+
+  public zoomByFactor(factor: number, sim: BattleSimulation, anchorWorld?: Vec2): void {
+    const rules = sim.pack.rules;
+    const prev = this.targetMetersWidth;
+    const next = clamp(prev * factor, rules.minZoomMeters, rules.maxZoomMeters);
+    this.targetMetersWidth = next;
+    if (anchorWorld && prev > 0) {
+      const ratio = 1 - next / prev;
+      this.targetX += (anchorWorld.x - this.targetX) * ratio;
+      this.targetY += (anchorWorld.y - this.targetY) * ratio;
+    }
+  }
+
+  public panByPixels(dxPx: number, dyPx: number, canvasWidth: number): void {
+    const mpp = this.viewMetersWidth / Math.max(1, canvasWidth);
+    this.targetX -= dxPx * mpp;
+    this.targetY -= dyPx * mpp;
+    this.x -= dxPx * mpp;
+    this.y -= dyPx * mpp;
+    if (this.mode !== 'overview') {
+      this.mode = 'overview';
+    }
+  }
+
+  public update(sim: BattleSimulation, selectedId: string | null, realDt: number): void {
+    const rules = sim.pack.rules;
+
+    if (this.mode === 'follow' && selectedId) {
+      const ent = sim.getEntity(selectedId);
+      if (ent) {
+        this.targetX = ent.transform.x;
+        this.targetY = ent.transform.y;
+      }
+    } else if (this.mode === 'highlight') {
+      this.highlightTimer -= realDt;
+      const recentHot = sim.eventBus.getHighestFocusSince(Math.max(0, sim.time - 8));
+      const shouldSwitch =
+        (recentHot && recentHot.id !== this.lastHighlightEventId && recentHot.focusWeight >= 60 && this.highlightTimer <= 1.2) ||
+        this.highlightTimer <= 0;
+
+      if (shouldSwitch) {
+        if (recentHot && recentHot.focusWeight >= 45) {
+          this.lastHighlightEventId = recentHot.id;
+          this.targetX = recentHot.x;
+          this.targetY = recentHot.y;
+          this.targetMetersWidth = rules.domain === 'land' ? 380 : 950;
+          this.highlightLabel = recentHot.text;
+          this.highlightTimer = 3.8;
+        } else {
+          // Fallback: pick an active engaging unit
+          const active = sim.entities.find((e) => e.alive && e.onFire > 0) ?? sim.entities.find((e) => e.alive);
+          if (active) {
+            this.targetX = active.transform.x;
+            this.targetY = active.transform.y;
+            this.targetMetersWidth = rules.domain === 'land' ? 520 : 1500;
+            this.highlightLabel = `${active.name} 戰術追蹤`;
+            this.highlightTimer = 3.2;
+          }
+        }
+      }
+    }
+
+    const smooth = clamp(realDt * 6.5, 0, 1);
+    this.x = lerp(this.x, this.targetX, smooth);
+    this.y = lerp(this.y, this.targetY, smooth);
+    this.viewMetersWidth = lerp(this.viewMetersWidth, this.targetMetersWidth, smooth);
+  }
+
+  public getScalePxPerMeter(canvasWidth: number): number {
+    return canvasWidth / Math.max(1, this.viewMetersWidth);
+  }
+
+  public worldToScreen(wx: number, wy: number, canvasWidth: number, canvasHeight: number): Vec2 {
+    const scale = this.getScalePxPerMeter(canvasWidth);
+    return {
+      x: (wx - this.x) * scale + canvasWidth * 0.5,
+      y: (wy - this.y) * scale + canvasHeight * 0.5,
+    };
+  }
+
+  public screenToWorld(sx: number, sy: number, canvasWidth: number, canvasHeight: number): Vec2 {
+    const scale = this.getScalePxPerMeter(canvasWidth);
+    return {
+      x: (sx - canvasWidth * 0.5) / scale + this.x,
+      y: (sy - canvasHeight * 0.5) / scale + this.y,
+    };
+  }
+
+  /**
+   * Compute a clean human-readable scale bar (e.g. 50 公尺, 1 公里, 0.2 光秒).
+   */
+  public getScaleBar(
+    canvasWidth: number,
+    distanceUnit: 'm' | 'km' | 'ls' = 'km',
+    distanceScale = 0.001,
+  ): { label: string; widthPx: number } {
+    const scale = this.getScalePxPerMeter(canvasWidth);
+    const targetPx = 78;
+    const rawMeters = targetPx / Math.max(1e-6, scale);
+    const niceSteps = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 15000];
+    let chosen = niceSteps[0];
+    for (const step of niceSteps) {
+      if (Math.abs(step - rawMeters) < Math.abs(chosen - rawMeters)) {
+        chosen = step;
+      }
+    }
+    const widthPx = clamp(chosen * scale, 36, 130);
+    let label: string;
+    if (distanceUnit === 'ls') {
+      const ls = chosen * distanceScale;
+      label = ls >= 0.1 ? `${ls.toFixed(2)} 光秒` : `${Math.round(ls * 30)} 萬公里`;
+    } else if (chosen >= 1000) {
+      label = `${chosen / 1000} 公里`;
+    } else {
+      label = `${chosen} 公尺`;
+    }
+    return { label, widthPx };
+  }
+}
