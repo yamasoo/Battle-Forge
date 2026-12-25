@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620">
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071929"/>
+      <stop offset="50%" stop-color="#0b2840"/>
+      <stop offset="100%" stop-color="#061523"/>
+    </linearGradient>
+    <radialGradient id="glowB" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowR" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f87171" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#f87171" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="arrowB" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowR" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,1 L9,5 L0,9 z" fill="#f87171"/>
+    </marker>
+  </defs>
+
+  <!-- Ocean background -->
+  <rect width="1200" height="620" fill="url(#sea)"/>
+
+  <!-- Nautical Grid -->
+  <g stroke="#38bdf8" stroke-opacity="0.1" stroke-width="1">
+    <path d="M0,100 H1200 M0,200 H1200 M0,300 H1200 M0,400 H1200 M0,500 H1200"/>
+    <path d="M150,0 V620 M300,0 V620 M450,0 V620 M600,0 V620 M750,0 V620 M900,0 V620 M1050,0 V620"/>
+  </g>
+  <!-- Center Axis -->
+  <line x1="600" y1="54" x2="600" y2="540" stroke="#7dd3fc" stroke-opacity="0.2" stroke-dasharray="6 6"/>
+
+  <!-- Shoal Terrain -->
+  <ellipse cx="380" cy="145" rx="95" ry="48" fill="#38bdf8" fill-opacity="0.08" stroke="#7dd3fc" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+  <text x="380" y="150" fill="#7dd3fc" fill-opacity="0.55" font-size="12" font-family="sans-serif" text-anchor="middle">大東溝淺灘區</text>
+
+  <!-- Range Ring around Dingyuan Flagship -->
+  <circle cx="395" cy="312" r="220" fill="none" stroke="#38bdf8" stroke-opacity="0.22" stroke-dasharray="6 6"/>
+  <circle cx="395" cy="312" r="110" fill="url(#glowB)"/>
+  <circle cx="805" cy="315" r="120" fill="url(#glowR)"/>
+
+  <!-- Preset Historical Tactical Routes -->
+  <!-- Beiyang Wedge Advance -->
+  <path d="M395,312 L570,312 L685,315" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-dasharray="7 5" marker-end="url(#arrowB)"/>
+  <path d="M340,255 L520,235 L640,220" fill="none" stroke="#38bdf8" stroke-opacity="0.7" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#arrowB)"/>
+  <path d="M340,395 L520,410 L650,395" fill="none" stroke="#38bdf8" stroke-opacity="0.7" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#arrowB)"/>
+
+  <!-- IJN First Flying Squadron (Yoshino) High-Speed Flanking Arc -->
+  <path d="M770,190 Q600,115 445,145 T345,230" fill="none" stroke="#f87171" stroke-width="2.4" stroke-dasharray="7 5" marker-end="url(#arrowR)"/>
+  <!-- IJN Main Fleet Sweeping South -->
+  <path d="M805,315 Q700,385 570,425" fill="none" stroke="#f87171" stroke-opacity="0.8" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrowR)"/>
+
+  <!-- Artillery Tracer Arcs -->
+  <g stroke="#fbbf24" stroke-linecap="round">
+    <line x1="418" y1="308" x2="778" y2="312" stroke-width="2" stroke-opacity="0.85" stroke-dasharray="14 8"/>
+    <line x1="418" y1="350" x2="795" y2="330" stroke-width="1.6" stroke-opacity="0.65" stroke-dasharray="10 8"/>
+    <line x1="752" y1="194" x2="352" y2="250" stroke-width="1.8" stroke-opacity="0.78" stroke-dasharray="12 7"/>
+  </g>
+  <!-- Water Splashes / Hits -->
+  <circle cx="778" cy="312" r="9" fill="#f59e0b" fill-opacity="0.65"/>
+  <circle cx="778" cy="312" r="18" fill="none" stroke="#fde68a" stroke-opacity="0.55" stroke-width="1.5"/>
+  <circle cx="352" cy="250" r="7" fill="#fbbf24" fill-opacity="0.55"/>
+
+  <!-- BLUE FLEET: Beiyang 10-Ship Historic Wedge (人字橫陣) -->
+  <g fill="#38bdf8" stroke="#e0f2fe" stroke-width="1.4">
+    <!-- Center Ironclads: Dingyuan & Zhenyuan -->
+    <polygon points="416,312 396,302 374,304 374,320 396,322" fill="#0284c7" stroke="#facc15" stroke-width="2"/>
+    <polygon points="414,352 394,342 372,344 372,360 394,362" fill="#0284c7"/>
+    <!-- Left Wing (North): Zhiyuan, Laiyuan, Jiyuan, Guangjia -->
+    <polygon points="356,255 340,248 324,250 324,260 340,262"/>
+    <polygon points="312,218 296,211 280,213 280,223 296,225"/>
+    <polygon points="268,184 252,177 236,179 236,189 252,191"/>
+    <polygon points="224,152 210,146 196,148 196,156 210,158"/>
+    <!-- Right Wing (South): Jingyuan, Jingyuan2, Chaoyong, Yangwei -->
+    <polygon points="356,396 340,389 324,391 324,401 340,403"/>
+    <polygon points="312,434 296,427 280,429 280,439 296,441"/>
+    <polygon points="268,470 252,463 236,465 236,475 252,477"/>
+    <polygon points="224,504 210,498 196,500 196,508 210,510"/>
+  </g>
+  <g fill="#e0f2fe" font-family="sans-serif" font-size="12" font-weight="700">
+    <text x="395" y="294" text-anchor="middle" fill="#fde047">★ 定遠號（總旗艦）</text>
+    <text x="392" y="378" text-anchor="middle">鎮遠號</text>
+    <text x="340" y="241" text-anchor="middle">致遠（鄧世昌）</text>
+    <text x="340" y="420" text-anchor="middle">靖遠・經遠右翼隊</text>
+  </g>
+
+  <!-- RED FLEET: IJN 10-Ship Line Ahead (Main + 1st Flying Squadron) -->
+  <g fill="#f87171" stroke="#fee2e2" stroke-width="1.4">
+    <!-- Main Fleet (6 ships) -->
+    <polygon points="784,315 804,306 824,308 824,322 804,324" fill="#dc2626" stroke="#fde047" stroke-width="1.8"/>
+    <polygon points="834,326 852,318 870,320 870,332 852,334"/>
+    <polygon points="882,337 900,329 918,331 918,343 900,345"/>
+    <polygon points="930,348 948,340 966,342 966,354 948,356"/>
+    <polygon points="978,359 996,351 1014,353 1014,365 996,367"/>
+    <polygon points="1026,370 1044,362 1062,364 1062,376 1044,378"/>
+    <!-- First Flying Squadron (4 ships) -->
+    <polygon points="750,192 768,184 786,186 786,198 768,200" fill="#ef4444"/>
+    <polygon points="800,202 818,194 836,196 836,208 818,210"/>
+    <polygon points="850,212 868,204 886,206 886,218 868,220"/>
+    <polygon points="900,222 918,214 936,216 936,228 918,230"/>
+  </g>
+  <g fill="#fecaca" font-family="sans-serif" font-size="12" font-weight="700">
+    <text x="805" y="298" text-anchor="middle" fill="#fde047">松島號（聯合艦隊本隊）</text>
+    <text x="815" y="176" text-anchor="middle">吉野號・第一遊擊隊（高速繞翼）</text>
+  </g>
+
+  <!-- Top HUD Mock Bar -->
+  <rect x="18" y="14" width="1164" height="44" rx="10" fill="#091624" fill-opacity="0.88" stroke="#38bdf8" stroke-opacity="0.3"/>
+  <text x="36" y="41" fill="#e0f2fe" font-family="sans-serif" font-size="15" font-weight="800">⚔️ 甲午黃海海戰（1894 · 北洋水師 10 艦 vs 聯合艦隊 10 艦）</text>
+  <rect x="640" y="22" width="175" height="28" rx="6" fill="#0f2942" stroke="#38bdf8" stroke-opacity="0.35"/>
+  <text x="727" y="41" fill="#7dd3fc" font-family="monospace" font-size="13" text-anchor="middle">02:18 / 10:00</text>
+  <!-- Speed Gears -->
+  <g font-family="monospace" font-size="12" font-weight="700">
+    <rect x="930" y="22" width="44" height="28" rx="6" fill="#0f2942"/>
+    <text x="952" y="40" fill="#94a3b8" text-anchor="middle">1x</text>
+    <rect x="980" y="22" width="48" height="28" rx="6" fill="#0284c7"/>
+    <text x="1004" y="40" fill="#ffffff" text-anchor="middle">3x</text>
+    <rect x="1034" y="22" width="48" height="28" rx="6" fill="#0f2942"/>
+    <text x="1058" y="40" fill="#94a3b8" text-anchor="middle">6x</text>
+    <rect x="1088" y="22" width="54" height="28" rx="6" fill="#0f2942"/>
+    <text x="1115" y="40" fill="#94a3b8" text-anchor="middle">12x</text>
+  </g>
+
+  <!-- Bottom Command Dock Mock -->
+  <rect x="18" y="548" width="1164" height="58" rx="10" fill="#091624" fill-opacity="0.9" stroke="#38bdf8" stroke-opacity="0.3"/>
+  <text x="38" y="581" fill="#e0f2fe" font-family="sans-serif" font-size="13" font-weight="700">北洋中軍鐵甲隊｜分艦隊統一指揮｜人字橫陣</text>
+  <rect x="460" y="560" width="165" height="34" rx="7" fill="#7c2d12" stroke="#fb923c" stroke-width="1.2"/>
+  <text x="542" y="582" fill="#ffedd5" font-family="sans-serif" font-size="12.5" font-weight="700" text-anchor="middle">⚡ 丁汝昌：鐵壁防禦</text>
+  <rect x="638" y="560" width="165" height="34" rx="7" fill="#1e3a8a" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="720" y="582" fill="#dbeafe" font-family="sans-serif" font-size="12.5" font-weight="700" text-anchor="middle">⚡ 鄧世昌：疾風突擊</text>
+  <text x="1160" y="582" fill="#7dd3fc" font-family="sans-serif" font-size="12" text-anchor="end">Battle-Forge 純前端離線引擎</text>
+</svg>

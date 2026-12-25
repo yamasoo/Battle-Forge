@@ -434,6 +434,14 @@ def call_llm_provider(
         return text
 
     # Default: OpenAI-compatible Chat Completions (OpenAI, DeepSeek, OpenRouter, Chat Studio, llama.cpp, Ollama)
+    parsed_host = (urllib.parse.urlparse(base).hostname or "").lower()
+    if parsed_host not in ALLOWED_LOOPBACK_HOSTS and not api_key:
+        pname = str(provider.get("name") or provider.get("id") or "雲端 LLM")
+        proj_env = _project_env_name(str(provider.get("id") or ""))
+        raise RuntimeError(
+            f"「{pname}」尚未設定 API Key（請先輸入金鑰儲存至 Keyring，或設定環境變數 {proj_env}）"
+        )
+
     if base.endswith("/chat/completions"):
         url = base
     elif base.endswith("/v1"):
@@ -461,6 +469,8 @@ def call_llm_provider(
 
 def test_llm_provider(provider: dict[str, Any]) -> dict[str, Any]:
     t0 = time.perf_counter()
+    eff_key, key_source = _resolve_effective_key(provider)
+    key_preview = _mask_key(eff_key)
     try:
         reply = call_llm_provider(
             provider,
@@ -475,6 +485,8 @@ def test_llm_provider(provider: dict[str, Any]) -> dict[str, Any]:
             "latencyMs": ms,
             "model": provider.get("model") or "",
             "reply": reply.strip()[:120],
+            "keySource": key_source,
+            "keyPreview": key_preview,
             "error": "",
         }
     except Exception as exc:
@@ -484,5 +496,7 @@ def test_llm_provider(provider: dict[str, Any]) -> dict[str, Any]:
             "latencyMs": ms,
             "model": provider.get("model") or "",
             "reply": "",
+            "keySource": key_source,
+            "keyPreview": key_preview,
             "error": str(exc),
         }

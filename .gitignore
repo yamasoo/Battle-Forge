@@ -7,4 +7,9 @@ __pycache__/
 *.pyc
 .studio/
 skills/t2x-studio-scaffold/
+assets/bgm/**/*.mp3
+assets/bgm/**/*.ogg
+assets/bgm/**/*.wav
+assets/bgm/**/*.flac
+
 

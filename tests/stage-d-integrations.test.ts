@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BgmPlayer, resolveBgmProfile } from '../src/audio/bgm';
 import { getDataPack } from '../src/data';
 import { cloneDataPack, parseDataPack } from '../src/engine/forgeStore';
 import {
@@ -54,5 +55,43 @@ describe('Stage D: TX Suite Cross-Service Integrations', () => {
 
     const validated = parseDataPack(pack);
     expect(validated.errors).toEqual([]);
+  });
+
+  it('supports per-scenario BGM audio & synthesizer profile overrides with pack-default fallback', () => {
+    const pack = cloneDataPack(getDataPack('land'));
+    // Built-in historical land presets already assign Eastern vs Napoleonic profiles per scenario
+    expect(resolveBgmProfile(pack, 'land_hulao_621')).toBe('eastern_war');
+    expect(resolveBgmProfile(pack, 'land_austerlitz_1805')).toBe('napoleonic_fife');
+
+    const defaultRef = bindAsSongToPack(
+      pack,
+      {
+        id: 'default-battle',
+        title: '全專案通用開戰曲',
+        duration: 120,
+        tags: [],
+        audioPath: '/api/songs/default-battle/audio',
+        proxyAudioUrl: './api/integrations/as-audio?id=default-battle',
+      },
+      'battle',
+    );
+    const scRef = bindAsSongToPack(
+      pack,
+      {
+        id: 'hulao-special',
+        title: '虎牢關專屬戰鼓曲',
+        duration: 135,
+        tags: [],
+        audioPath: '/api/songs/hulao-special/audio',
+        proxyAudioUrl: './api/integrations/as-audio?id=hulao-special',
+      },
+      'battle',
+      'land_hulao_621',
+    );
+
+    const player = new BgmPlayer();
+    expect(player.resolveUri(pack, 'battle', 'land_hulao_621')).toBe(scRef.uri);
+    expect(player.resolveUri(pack, 'battle', 'land_austerlitz_1805')).toBe(defaultRef.uri);
+    expect(player.resolveUri(pack, 'battle')).toBe(defaultRef.uri);
   });
 });

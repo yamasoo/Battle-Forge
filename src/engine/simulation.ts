@@ -20,11 +20,43 @@ import { computeSteeringIntent, pickBestTarget } from './ai';
 import { resolveUnitState, tryFireWeapons, updateProjectiles, type CombatContext } from './combat';
 import { getDivisionFlagship, getDivisionFormationLabel } from './division';
 import { clamp, dist, headingTo, SeededRng } from './math';
-import { resolveEntityCommanders } from './commanders';
+import {
+  applySkillToModifiers,
+  NEUTRAL_COMMANDER_MODS,
+  resolveCommanderModifiers,
+  resolveCommanderSkills,
+  resolveEntityCommanders,
+} from './commanders';
 import { compareRemainingStrength, evaluateObjectives, updateHoldProgress } from './objectives';
 import { separateUnits, startStanceTransition, updateEntityPhysics, type SteeringIntent } from './physics';
 
-export type SimSpeed = 0.5 | 1 | 2 | 5 | 15;
+export type SimSpeed = number;
+
+export function resolveTimePaceScale(pack: DataPack): number {
+  const explicit = pack.rules.timePaceScale;
+  if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0.05) {
+    return clamp(explicit, 0.1, 3.0);
+  }
+  if (pack.presentation?.skin === 'space-opera') return 0.28;
+  if (pack.rules.domain === 'naval') return 0.75;
+  if (pack.rules.domain === 'space') return 0.65;
+  return 0.36;
+}
+
+export function resolveSpeedPresets(pack: DataPack): number[] {
+  const explicit = pack.rules.speedPresets;
+  if (Array.isArray(explicit) && explicit.length >= 2) {
+    const clean = explicit
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n) && n >= 0.1 && n <= 30)
+      .slice(0, 5);
+    if (clean.length >= 2) return clean;
+  }
+  if (pack.presentation?.skin === 'space-opera') return [0.5, 1, 2, 4];
+  if (pack.rules.domain === 'naval') return [1, 3, 6, 12];
+  if (pack.rules.domain === 'space') return [1, 2, 5, 10];
+  return [0.5, 1, 2, 5];
+}
 
 const MORALE_WAVER_RATIO = 0.35;
 const MORALE_WAVER_SECONDS = 2;
@@ -56,6 +88,11 @@ export class BattleSimulation {
   private objectiveHold = new Map<string, number>();
   private lastKnownEnemies = new Map<string, { x: number; y: number; time: number }>();
   private spawnedReinforcements = new Set<number>();
+  private activeSkillBuffs: Record<FactionId, { skill: import('../types').CommanderSkillSpec; commanderName: string; remainingSec: number } | null> = {
+    blue: null,
+    red: null,
+  };
+  private skillCooldowns = new Map<string, number>();
 
   /** `scenario` is an index into the pack's scenarios or a scenario of its own. */
   constructor(pack: DataPack, scenario: number | ScenarioConfig = 0, seed = 2026) {
@@ -81,6 +118,8 @@ export class BattleSimulation {
     this.objectiveHold.clear();
     this.lastKnownEnemies.clear();
     this.spawnedReinforcements.clear();
+    this.activeSkillBuffs = { blue: null, red: null };
+    this.skillCooldowns.clear();
     this.eventBus.clear();
 
     const divCounter = new Map<string, number>();
@@ -173,7 +212,11 @@ export class BattleSimulation {
       orders: {
         mode: 'ai_auto',
         speedOrder: 'auto',
-        waypoints: [],
+        waypoints: Array.isArray(u.initialWaypoints)
+          ? u.initialWaypoints
+              .filter((pt) => pt && Number.isFinite(pt.x) && Number.isFinite(pt.y))
+              .map((pt) => ({ x: pt.x, y: pt.y }))
+          : [],
         targetEntityId: null,
         holdFire: false,
         divisionId: u.divisionId,
@@ -204,6 +247,7 @@ export class BattleSimulation {
   public step(dt = this.fixedDt): void {
     if (this.outcome || this.phase === 'deployment') return;
     this.time += dt;
+    this.updateCommanderSkills(dt);
     this.spawnReinforcements();
 
     const combatCtx: CombatContext = {
@@ -777,6 +821,125 @@ export class BattleSimulation {
       }
     }
     return { blueAlive, redAlive, blueTotal, redTotal };
+  }
+
+  private refreshFactionCommanderMods(faction: FactionId): void {
+    const buff = this.activeSkillBuffs[faction];
+    for (const ent of this.entities) {
+      if (ent.faction !== faction) continue;
+      const baseMods = ent.commanders
+        ? resolveCommanderModifiers(ent.commanders.fleet, ent.commanders.division)
+        : { ...NEUTRAL_COMMANDER_MODS };
+      const finalMods = applySkillToModifiers(baseMods, buff?.skill.kind);
+      if (ent.commanders) {
+        ent.commanders.mods = finalMods;
+      } else if (buff) {
+        ent.commanders = { mods: finalMods };
+      }
+    }
+  }
+
+  private updateCommanderSkills(dt: number): void {
+    for (const [key, cd] of this.skillCooldowns.entries()) {
+      const next = cd - dt;
+      if (next <= 0) this.skillCooldowns.delete(key);
+      else this.skillCooldowns.set(key, next);
+    }
+    for (const faction of ['blue', 'red'] as const) {
+      const buff = this.activeSkillBuffs[faction];
+      if (!buff) continue;
+      buff.remainingSec -= dt;
+      if (buff.remainingSec <= 0) {
+        this.activeSkillBuffs[faction] = null;
+        this.refreshFactionCommanderMods(faction);
+      }
+    }
+  }
+
+  public getAvailableSkills(faction: FactionId): Array<{
+    skill: import('../types').CommanderSkillSpec;
+    commanderName: string;
+    activeRemaining: number;
+    cooldownRemaining: number;
+  }> {
+    const seen = new Set<string>();
+    const list: Array<{
+      skill: import('../types').CommanderSkillSpec;
+      commanderName: string;
+      activeRemaining: number;
+      cooldownRemaining: number;
+    }> = [];
+    const collectFrom = (cmd?: import('../types').CommanderSpec) => {
+      if (!cmd) return;
+      for (const sk of resolveCommanderSkills(cmd)) {
+        if (seen.has(sk.id)) continue;
+        seen.add(sk.id);
+        const active = this.activeSkillBuffs[faction];
+        const activeRemaining = active && active.skill.id === sk.id ? active.remainingSec : 0;
+        const cooldownRemaining = this.skillCooldowns.get(`${faction}:${sk.id}`) ?? 0;
+        list.push({ skill: sk, commanderName: cmd.name, activeRemaining, cooldownRemaining });
+      }
+    };
+    const fleetCmdId = this.scenario.fleetCommanders?.[faction];
+    if (fleetCmdId && this.pack.commanders?.[fleetCmdId]) {
+      collectFrom(this.pack.commanders[fleetCmdId]);
+    }
+    for (const ent of this.entities) {
+      if (ent.faction === faction && ent.alive && ent.commanders?.division) {
+        collectFrom(ent.commanders.division);
+      }
+      if (list.length >= 4) break;
+    }
+    return list;
+  }
+
+  public activateCommanderSkill(faction: FactionId, skillId: string): boolean {
+    if (this.phase !== 'battle' || this.outcome) return false;
+    const avail = this.getAvailableSkills(faction).find((x) => x.skill.id === skillId);
+    if (!avail || avail.cooldownRemaining > 0 || avail.activeRemaining > 0) return false;
+
+    const { skill, commanderName } = avail;
+    this.activeSkillBuffs[faction] = { skill, commanderName, remainingSec: skill.durationSec };
+    this.skillCooldowns.set(`${faction}:${skill.id}`, skill.cooldownSec);
+    this.refreshFactionCommanderMods(faction);
+
+    let flagship: FormationEntity | null = null;
+    for (const ent of this.entities) {
+      if (!ent.alive || ent.faction !== faction) continue;
+      if (!flagship) flagship = ent;
+      if (skill.kind === 'triple_salvo') {
+        for (const w of ent.weapons) w.cooldown = Math.max(0, w.cooldown * 0.45);
+      } else if (skill.kind === 'rally_cry') {
+        ent.stats.cohesion = clamp(ent.stats.cohesion + 28, 0, ent.stats.maxCohesion);
+        ent.wavering = 0;
+        ent.routing = false;
+      } else if (skill.kind === 'iron_wall') {
+        ent.stats.cohesion = clamp(ent.stats.cohesion + 15, 0, ent.stats.maxCohesion);
+      }
+    }
+
+    if (flagship) {
+      this.visuals.emit({
+        type: 'text',
+        text: `⚡ ${commanderName}：${skill.name}！`,
+        x: flagship.transform.x,
+        y: flagship.transform.y - 46,
+        color: '#fde047',
+        scale: 1.32,
+      });
+      this.eventBus.emit({
+        time: this.time,
+        type: 'commander_skill',
+        faction,
+        entityId: flagship.id,
+        severity: 0.85,
+        text: `【將領技能】${commanderName} 發動「${skill.name}」！${skill.description}`,
+        focusWeight: 82,
+        x: flagship.transform.x,
+        y: flagship.transform.y,
+      });
+    }
+    return true;
   }
 
   public getRecentEvents(limit = 16): CombatEvent[] {

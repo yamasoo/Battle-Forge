@@ -1,4 +1,6 @@
 import { getDataPack } from './index';
+import { applyBuiltInArtBackground } from './artCatalog';
+import { COMMANDER_SKILL_CATALOG } from '../engine/commanders';
 import { cloneDataPack, CURRENT_PACK_FORMAT_VERSION } from '../engine/forgeStore';
 import type {
   CommanderSpec,
@@ -38,6 +40,7 @@ export const LOGH_COMMANDERS: Record<string, CommanderSpec> = {
     mobility: 94,
     melee: 84,
     bio: '自由行星同盟第 13 艦隊司令官，擅長靈活變陣、誘敵包圍與以寡擊眾。',
+    skills: [COMMANDER_SKILL_CATALOG.precision_barrage, COMMANDER_SKILL_CATALOG.pincer_ambush],
   },
   cmd_bewcock: {
     id: 'cmd_bewcock',
@@ -52,6 +55,7 @@ export const LOGH_COMMANDERS: Record<string, CommanderSpec> = {
     mobility: 82,
     melee: 82,
     bio: '同盟宇宙艦隊總司令，指揮沉穩老練，極大幅度提升全軍士氣韌性。',
+    skills: [COMMANDER_SKILL_CATALOG.iron_wall, COMMANDER_SKILL_CATALOG.rally_cry],
   },
 
   // ── Free Planets Alliance: Division Commanders (Canon + Average) ──
@@ -67,6 +71,7 @@ export const LOGH_COMMANDERS: Record<string, CommanderSpec> = {
     defense: 86,
     mobility: 95,
     melee: 78,
+    skills: [COMMANDER_SKILL_CATALOG.pincer_ambush],
   },
   cmd_attenborough: {
     id: 'cmd_attenborough',
@@ -80,6 +85,7 @@ export const LOGH_COMMANDERS: Record<string, CommanderSpec> = {
     defense: 82,
     mobility: 92,
     melee: 85,
+    skills: [COMMANDER_SKILL_CATALOG.triple_salvo],
   },
   cmd_patrichev: {
     id: 'cmd_patrichev',
@@ -297,67 +303,67 @@ export const LOGH_COMMANDERS: Record<string, CommanderSpec> = {
 const LOGH_FORMATIONS: Record<string, FormationPreset> = {
   square_line: {
     id: 'square_line',
-    name: '方陣橫隊',
+    name: '方陣橫隊（標準）',
     shortLabel: '方陣',
-    geometryScale: { width: 1.15, length: 0.95 },
+    geometryScale: { width: 1.2, length: 0.92 },
     transitionDuration: 4.5,
     modifiers: {
       speed: 1.0,
       turnRate: 1.0,
-      rangedAttack: 1.04,
-      meleeAttack: 1.0,
-      defenseArc: { front: 1.05, flank: 0.92, rear: 0.72 },
+      rangedAttack: 1.1,
+      meleeAttack: 1.05,
+      defenseArc: { front: 1.15, flank: 0.92, rear: 0.72 },
     },
   },
   spindle: {
     id: 'spindle',
-    name: '紡錘陣',
+    name: '紡錘陣（高速突穿）',
     shortLabel: '紡錘',
-    geometryScale: { width: 0.78, length: 1.35 },
+    geometryScale: { width: 0.62, length: 1.65 },
     transitionDuration: 5.0,
     modifiers: {
-      speed: 1.22,
-      turnRate: 0.96,
-      rangedAttack: 1.26,
-      meleeAttack: 1.18,
-      chargeImpact: 1.35,
-      defenseArc: { front: 1.12, flank: 0.65, rear: 0.55 },
+      speed: 1.36,
+      turnRate: 0.94,
+      rangedAttack: 1.24,
+      meleeAttack: 1.25,
+      chargeImpact: 1.55,
+      defenseArc: { front: 1.18, flank: 0.45, rear: 0.3 },
     },
   },
   crane_wing: {
     id: 'crane_wing',
-    name: '鶴翼陣',
+    name: '鶴翼陣（包夾齊射）',
     shortLabel: '鶴翼',
-    geometryScale: { width: 1.55, length: 0.75 },
+    geometryScale: { width: 1.85, length: 0.65 },
     transitionDuration: 6.0,
     modifiers: {
-      speed: 0.88,
-      turnRate: 0.82,
-      rangedAttack: 1.2,
-      meleeAttack: 0.92,
-      defenseArc: { front: 1.08, flank: 0.88, rear: 0.62 },
+      speed: 0.82,
+      turnRate: 0.78,
+      rangedAttack: 1.32,
+      meleeAttack: 0.86,
+      defenseArc: { front: 0.94, flank: 0.58, rear: 0.38 },
     },
   },
   circular: {
     id: 'circular',
-    name: '圓陣',
+    name: '圓陣（360°鐵壁）',
     shortLabel: '圓陣',
-    geometryScale: { width: 1.05, length: 1.05 },
+    geometryScale: { width: 1.08, length: 1.08 },
     transitionDuration: 5.5,
     modifiers: {
-      speed: 0.62,
-      turnRate: 1.15,
-      rangedAttack: 0.86,
-      meleeAttack: 1.24,
-      chargeDefense: 1.45,
-      defenseArc: { front: 1.28, flank: 1.25, rear: 1.22 },
+      speed: 0.48,
+      turnRate: 1.25,
+      rangedAttack: 0.82,
+      meleeAttack: 1.35,
+      chargeDefense: 1.8,
+      defenseArc: { front: 1.48, flank: 1.45, rear: 1.42 },
     },
   },
   column: {
     id: 'column',
-    name: '單縱陣',
+    name: '單縱陣（機動轉進）',
     shortLabel: '縱陣',
-    geometryScale: { width: 0.68, length: 1.45 },
+    geometryScale: { width: 0.58, length: 1.75 },
     transitionDuration: 3.5,
     modifiers: {
       speed: 1.28,
@@ -898,6 +904,104 @@ const LOGH_SCENARIOS: ScenarioConfig[] = [
       { id: 'r7', name: '帝國第 7 縱隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_back', divisionName: '帝國後陣', x: 5220, y: 2100, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
     ],
   },
+
+  // ── Battle 6: 7th Battle of Iserlohn (796 UC) — Yang's 13th Fleet Capture ──
+  {
+    id: 'logh_06_iserlohn7',
+    name: '第六戰：第七次伊謝爾倫要塞攻略戰（以少勝多奇襲）',
+    era: '宇宙曆 796 年 5 月',
+    description:
+      '新編成第 13 艦隊出陣！先寇布薔薇騎士團已潛入要塞內部，楊威利正面誘出駐留艦隊並直取敵指揮旗艦，一舉奪下「難攻不落」伊謝爾倫要塞！',
+    domain: 'land',
+    fleetCommanders: { blue: 'cmd_yang', red: 'cmd_avg_empire' },
+    terrain: [
+      { id: 'is7_fort', kind: 'hill', x: 4650, y: 2100, rx: 320, ry: 320 },
+    ],
+    timeLimitSec: 420,
+    objectives: [
+      { id: 'is7_flag', kind: 'destroy_flagship', label: '擊破伊謝爾倫駐留艦隊總旗艦' },
+      { id: 'is7_elim', kind: 'eliminate', label: '擊潰駐留艦隊主力' },
+    ],
+    units: [
+      { id: 'b1', name: '休伯利安旗艦分隊', faction: 'blue', templateId: 'alliance_heavy_div', divisionId: 'b_13th', divisionName: '第 13 艦隊主力', x: 1860, y: 2100, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_fischer' },
+      { id: 'b2', name: '阿典納瓦突擊分隊', faction: 'blue', templateId: 'alliance_fast_div', divisionId: 'b_13th', divisionName: '第 13 艦隊主力', x: 2220, y: 1700, angleDeg: 8, stanceId: 'spindle', commanderId: 'cmd_attenborough' },
+      { id: 'b3', name: '先寇布強襲登艦分隊', faction: 'blue', templateId: 'alliance_carrier_div', divisionId: 'b_13th', divisionName: '第 13 艦隊主力', x: 2220, y: 2500, angleDeg: -8, stanceId: 'spindle', commanderId: 'cmd_schoenkopf' },
+      { id: 'b4', name: '帕特里契夫掩護分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_13th', divisionName: '第 13 艦隊主力', x: 1460, y: 1760, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_patrichev' },
+      { id: 'b5', name: '姆萊參謀支援分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_13th', divisionName: '第 13 艦隊主力', x: 1460, y: 2440, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_murai' },
+      { id: 'r1', name: '駐留艦隊總旗艦分隊', faction: 'red', templateId: 'empire_heavy_div', divisionId: 'r_gar', divisionName: '要塞駐留艦隊', x: 4320, y: 2100, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
+      { id: 'r2', name: '駐留艦隊北衛分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_gar', divisionName: '要塞駐留艦隊', x: 3940, y: 1700, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
+      { id: 'r3', name: '駐留艦隊南衛分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_gar', divisionName: '要塞駐留艦隊', x: 3940, y: 2500, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
+      { id: 'r4', name: '要塞外圍警戒分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_gar', divisionName: '要塞駐留艦隊', x: 4700, y: 1720, angleDeg: 180, stanceId: 'circular', commanderId: 'cmd_avg_empire' },
+      { id: 'r5', name: '要塞外圍哨戒分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_gar', divisionName: '要塞駐留艦隊', x: 4700, y: 2480, angleDeg: 180, stanceId: 'circular', commanderId: 'cmd_avg_empire' },
+    ],
+  },
+
+  // ── Battle 7: 8th Battle of Iserlohn (798 UC) — Fortress vs Fortress ──
+  {
+    id: 'logh_07_iserlohn8',
+    name: '第七戰：第八次伊謝爾倫攻防戰（要塞對要塞）',
+    era: '宇宙曆 798 年 4 月',
+    description:
+      '帝國軍驅動禿鷹之城要塞強襲伊謝爾倫！在楊威利主力趕回前，由要塞守軍與援軍合力死守中央防線 45 秒，或重創帝國攻城總旗艦！',
+    domain: 'land',
+    fleetCommanders: { blue: 'cmd_yang', red: 'cmd_muller' },
+    terrain: [
+      { id: 'is8_shield', kind: 'hill', x: 2450, y: 2100, rx: 340, ry: 340 },
+    ],
+    timeLimitSec: 450,
+    objectives: [
+      { id: 'is8_hold', kind: 'hold_point', label: '死守伊謝爾倫要塞防線（45 秒）', faction: 'blue', x: 2650, y: 2100, radius: 360, holdSec: 45 },
+      { id: 'is8_flag', kind: 'destroy_flagship', label: '擊破禿鷹之城進攻艦隊旗艦' },
+    ],
+    units: [
+      { id: 'b1', name: '休伯利安援軍本隊', faction: 'blue', templateId: 'alliance_heavy_div', divisionId: 'b_is8', divisionName: '伊謝爾倫守軍', x: 2050, y: 2100, angleDeg: 0, stanceId: 'circular', commanderId: 'cmd_fischer' },
+      { id: 'b2', name: '阿典納瓦側翼迎擊分隊', faction: 'blue', templateId: 'alliance_fast_div', divisionId: 'b_is8', divisionName: '伊謝爾倫守軍', x: 2420, y: 1680, angleDeg: 5, stanceId: 'crane_wing', commanderId: 'cmd_attenborough' },
+      { id: 'b3', name: '先寇布要塞迎擊分隊', faction: 'blue', templateId: 'alliance_carrier_div', divisionId: 'b_is8', divisionName: '伊謝爾倫守軍', x: 2420, y: 2520, angleDeg: -5, stanceId: 'crane_wing', commanderId: 'cmd_schoenkopf' },
+      { id: 'b4', name: '阮文紹反擊突擊隊', faction: 'blue', templateId: 'alliance_fast_div', divisionId: 'b_is8_wing', divisionName: '反擊游擊群', x: 1650, y: 1740, angleDeg: 0, stanceId: 'spindle', commanderId: 'cmd_nguyen' },
+      { id: 'b5', name: '帕特里契夫重砲陣列', faction: 'blue', templateId: 'alliance_heavy_div', divisionId: 'b_is8', divisionName: '伊謝爾倫守軍', x: 1650, y: 2460, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_patrichev' },
+      { id: 'b6', name: '同盟防禦警戒分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_is8_wing', divisionName: '反擊游擊群', x: 2740, y: 2100, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_murai' },
+      { id: 'r1', name: '禿鷹之城進攻總旗艦', faction: 'red', templateId: 'empire_heavy_div', divisionId: 'r_is8', divisionName: '要塞強襲軍', x: 4380, y: 2100, angleDeg: 180, stanceId: 'circular', commanderId: 'cmd_muller' },
+      { id: 'r2', name: '帝國攻城右前衛', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_is8', divisionName: '要塞強襲軍', x: 4000, y: 1700, angleDeg: 180, stanceId: 'spindle', commanderId: 'cmd_avg_empire' },
+      { id: 'r3', name: '帝國攻城左前衛', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_is8', divisionName: '要塞強襲軍', x: 4000, y: 2500, angleDeg: 180, stanceId: 'spindle', commanderId: 'cmd_avg_empire' },
+      { id: 'r4', name: '帝國強襲突穿分隊 A', faction: 'red', templateId: 'empire_lancer_div', divisionId: 'r_is8', divisionName: '要塞強襲軍', x: 4760, y: 1700, angleDeg: 180, stanceId: 'spindle', commanderId: 'cmd_avg_empire' },
+      { id: 'r5', name: '帝國強襲突穿分隊 B', faction: 'red', templateId: 'empire_lancer_div', divisionId: 'r_is8', divisionName: '要塞強襲軍', x: 4760, y: 2500, angleDeg: 180, stanceId: 'spindle', commanderId: 'cmd_avg_empire' },
+      { id: 'r6', name: '帝國砲擊支援分隊', faction: 'red', templateId: 'empire_heavy_div', divisionId: 'r_is8', divisionName: '要塞強襲軍', x: 4760, y: 2100, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
+    ],
+  },
+
+  // ── Battle 8: Battle of Marr-Adetta (800 UC) — Bewcock's Last Stand ──
+  {
+    id: 'logh_08_marr_adetta',
+    name: '第八戰：馬爾・亞迪特星域會戰（老將最後的尊嚴）',
+    era: '宇宙曆 800 年 1 月',
+    description:
+      '老將比克古率領同盟最後正規軍在恆星邊緣決死迎戰萊因哈特親征軍！在太陽風暴干擾下死守榮耀防線 50 秒或以精銳反擊重創帝國主力！',
+    domain: 'land',
+    fleetCommanders: { blue: 'cmd_bewcock', red: 'cmd_reinhard' },
+    terrain: [
+      { id: 'ma_star_flare', kind: 'nebula', x: 3200, y: 1200, rx: 420, ry: 260 },
+      { id: 'ma_star_flare2', kind: 'nebula', x: 3200, y: 3000, rx: 420, ry: 260 },
+    ],
+    timeLimitSec: 450,
+    objectives: [
+      { id: 'ma_hold', kind: 'hold_point', label: '死守馬爾・亞迪特防線（50 秒）', faction: 'blue', x: 2550, y: 2100, radius: 360, holdSec: 50 },
+      { id: 'ma_flag', kind: 'destroy_flagship', label: '反擊擊破帝國前鋒旗艦' },
+    ],
+    units: [
+      { id: 'b1', name: '里歐・格蘭德總旗艦', faction: 'blue', templateId: 'alliance_heavy_div', divisionId: 'b_ma', divisionName: '同盟最後艦隊', x: 2150, y: 2100, angleDeg: 0, stanceId: 'circular', commanderId: 'cmd_bewcock' },
+      { id: 'b2', name: '同盟第 1 榮耀分隊', faction: 'blue', templateId: 'alliance_heavy_div', divisionId: 'b_ma', divisionName: '同盟最後艦隊', x: 2520, y: 1700, angleDeg: 6, stanceId: 'crane_wing', commanderId: 'cmd_borodin' },
+      { id: 'b3', name: '同盟第 2 榮耀分隊', faction: 'blue', templateId: 'alliance_heavy_div', divisionId: 'b_ma', divisionName: '同盟最後艦隊', x: 2520, y: 2500, angleDeg: -6, stanceId: 'crane_wing', commanderId: 'cmd_ulanhu' },
+      { id: 'b4', name: '同盟空母決死支援隊', faction: 'blue', templateId: 'alliance_carrier_div', divisionId: 'b_ma', divisionName: '同盟最後艦隊', x: 1750, y: 1740, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_avg_alliance' },
+      { id: 'b5', name: '同盟機動突擊分隊', faction: 'blue', templateId: 'alliance_fast_div', divisionId: 'b_ma', divisionName: '同盟最後艦隊', x: 1750, y: 2460, angleDeg: 0, stanceId: 'spindle', commanderId: 'cmd_avg_alliance' },
+      { id: 'b6', name: '比克古直屬衛隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_ma', divisionName: '同盟最後艦隊', x: 2580, y: 2100, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_avg_alliance' },
+      { id: 'r1', name: '布倫希爾德親征本隊', faction: 'red', templateId: 'empire_heavy_div', divisionId: 'r_ma', divisionName: '皇帝親征軍', x: 4460, y: 2100, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_reinhard' },
+      { id: 'r2', name: '米達麥亞疾風先鋒', faction: 'red', templateId: 'empire_lancer_div', divisionId: 'r_ma', divisionName: '皇帝親征軍', x: 4060, y: 1680, angleDeg: 175, stanceId: 'spindle', commanderId: 'cmd_mittermeier' },
+      { id: 'r3', name: '法倫海特強襲先鋒', faction: 'red', templateId: 'empire_lancer_div', divisionId: 'r_ma', divisionName: '皇帝親征軍', x: 4060, y: 2520, angleDeg: 185, stanceId: 'spindle', commanderId: 'cmd_fahrenheit' },
+      { id: 'r4', name: '帝國中央戰列 A', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_ma', divisionName: '皇帝親征軍', x: 4060, y: 2100, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
+      { id: 'r5', name: '繆拉鐵壁重裝隊', faction: 'red', templateId: 'empire_heavy_div', divisionId: 'r_ma', divisionName: '皇帝親征軍', x: 4840, y: 1700, angleDeg: 180, stanceId: 'circular', commanderId: 'cmd_muller' },
+      { id: 'r6', name: '梅克林格援護分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_ma', divisionName: '皇帝親征軍', x: 4840, y: 2500, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_mecklinger' },
+    ],
+  },
 ];
 
 export function buildLoghAlliancePack(): DataPack {
@@ -921,11 +1025,13 @@ export function buildLoghAlliancePack(): DataPack {
     cohesionRouteThreshold: 14,
     disorderedAttackMult: 0.68,
     disorderedDefenseMult: 0.72,
-    flankDamageMult: 1.48,
-    rearDamageMult: 1.85,
+    flankDamageMult: 1.52,
+    rearDamageMult: 1.92,
     engageRangeRatio: 0.68,
     exponentialHitFalloff: 1.75,
     overlapBrawlEnabled: true,
+    timePaceScale: 0.28,
+    speedPresets: [0.5, 1, 2, 4],
     defaultVisionRange: UNIT_LEN * 22,
     camera: {
       follow: 1450,
@@ -968,15 +1074,20 @@ export function buildLoghAlliancePack(): DataPack {
   base.presentation = {
     skin: 'space-opera',
     termPackId: 'logh_alliance',
+    bgmProfile: 'symphonic_space',
   };
+  applyBuiltInArtBackground(base, 'bg_nebula_imperial', 'default');
+  applyBuiltInArtBackground(base, 'bg_nebula_corridor', 'logh_05_corridor');
+  applyBuiltInArtBackground(base, 'bg_nebula_corridor', 'logh_06_iserlohn7');
+  applyBuiltInArtBackground(base, 'bg_nebula_corridor', 'logh_07_iserlohn8');
 
   base.campaigns = [
     {
       id: 'logh_alliance_campaign',
-      title: '自由行星同盟軍戰役史（宇宙曆 796–800）',
-      subtitle: '亞斯提 → 亞姆立札 → 蘭提馬里歐 → 巴米利恩 → 伊謝爾倫迴廊',
+      title: '自由行星同盟軍戰役史（宇宙曆 796–800 · 8 場完整版）',
+      subtitle: '亞斯提 → 第7次伊謝爾倫 → 亞姆立札 → 第8次伊謝爾倫 → 蘭提馬里歐 → 巴米利恩 → 馬爾・亞迪特 → 伊謝爾倫迴廊',
       description:
-        '以 1,000 艘混編分艦隊為單位、嚴格 10–15 倍單位長度交戰距離、指數級命中衰減與貼身亂戰機制重現銀河英雄傳說同盟軍五大經典戰役。',
+        '以 1,000 艘混編分艦隊為單位、嚴格 10–15 倍單位長度交戰距離、指數級命中衰減與貼身亂戰機制重現銀河英雄傳說同盟軍八大經典戰役。',
       chapters: [
         {
           id: 'ch1_astarte',
@@ -988,40 +1099,70 @@ export function buildLoghAlliancePack(): DataPack {
           seed: 79601,
         },
         {
-          id: 'ch2_amritsar',
-          title: '第二章：亞姆立札星域會戰（殿後掩護）',
-          scenarioId: 'logh_02_amritsar',
+          id: 'ch2_iserlohn7',
+          title: '第二章：第七次伊謝爾倫要塞攻略戰',
+          scenarioId: 'logh_06_iserlohn7',
           unlockAfter: ['ch1_astarte'],
+          briefing: '新編成第 13 艦隊以少勝多奇襲要塞駐留艦隊，直取敵指揮旗艦奪取難攻不落要塞！',
+          debriefWin: '不流血奇蹟！第 13 艦隊成功奪下伊謝爾倫要塞！',
+          debriefLose: '奇襲未能奏效，第 13 艦隊被迫撤回補給線。',
+          seed: 79605,
+        },
+        {
+          id: 'ch3_amritsar',
+          title: '第三章：亞姆立札星域會戰（殿後掩護）',
+          scenarioId: 'logh_02_amritsar',
+          unlockAfter: ['ch2_iserlohn7'],
           briefing: '遠征軍大敗撤退，死守中央撤退航道 45 秒以抵擋吉爾菲艾斯與黑色槍騎兵的猛攻！',
           debriefWin: '第 13 艦隊成功掩護同盟主力撤回伊謝爾倫，楊威利聲望響徹銀河！',
           debriefLose: '殿後防線遭到突破，同盟撤退軍團蒙受重大打擊。',
           seed: 79610,
         },
         {
-          id: 'ch3_rentemario',
-          title: '第三章：蘭提馬里歐星域會戰',
+          id: 'ch4_iserlohn8',
+          title: '第四章：第八次伊謝爾倫攻防戰（要塞對要塞）',
+          scenarioId: 'logh_07_iserlohn8',
+          unlockAfter: ['ch3_amritsar'],
+          briefing: '帝國軍驅動禿鷹之城要塞強襲！死守伊謝爾倫防線 45 秒或擊破攻城艦隊旗艦！',
+          debriefWin: '禿鷹之城遭到重創瓦解，伊謝爾倫要塞屹立不搖！',
+          debriefLose: '要塞外圍防線失守，同盟被迫退入深空。',
+          seed: 79804,
+        },
+        {
+          id: 'ch5_rentemario',
+          title: '第五章：蘭提馬里歐星域會戰',
           scenarioId: 'logh_03_rentemario',
-          unlockAfter: ['ch2_amritsar'],
+          unlockAfter: ['ch4_iserlohn8'],
           briefing: '比克古率最後正規軍迎擊羅嚴塔爾主力，提防 70 秒後米達麥亞疾風之狼的側翼突襲！',
           debriefWin: '老將比克古力挫帝國雙璧前鋒，為海尼森爭取了寶貴時間！',
           debriefLose: '在帝國雙璧前後夾擊下防線瓦解，首都門戶洞開。',
           seed: 79902,
         },
         {
-          id: 'ch4_vermilion',
-          title: '第四章：巴米利恩星域會戰（突擊布倫希爾德）',
+          id: 'ch6_vermilion',
+          title: '第六章：巴米利恩星域會戰（突擊布倫希爾德）',
           scenarioId: 'logh_04_vermilion',
-          unlockAfter: ['ch3_rentemario'],
+          unlockAfter: ['ch5_rentemario'],
           briefing: '趁鐵壁繆拉援軍尚未完全合攏，集中高速與近戰分隊突擊萊因哈特總旗艦「布倫希爾德」！',
           debriefWin: '休伯利安主砲直指布倫希爾德！同盟軍贏得奇蹟般的戰術大勝！',
           debriefLose: '布倫希爾德在鐵壁繆拉護衛下穩住陣腳，同盟軍無力再戰。',
           seed: 79904,
         },
         {
-          id: 'ch5_corridor',
-          title: '第五章：伊謝爾倫迴廊會戰',
+          id: 'ch7_marr_adetta',
+          title: '第七章：馬爾・亞迪特星域會戰（老將的尊嚴）',
+          scenarioId: 'logh_08_marr_adetta',
+          unlockAfter: ['ch6_vermilion'],
+          briefing: '比克古率同盟最後正規軍在恆星邊緣迎戰皇帝親征主力，死守榮耀防線 50 秒！',
+          debriefWin: '老將比克古以不屈意志重創帝國先鋒，為民主共和留下最後的光輝！',
+          debriefLose: '同盟正規軍在壓倒性兵力下壯烈殞落。',
+          seed: 80001,
+        },
+        {
+          id: 'ch8_corridor',
+          title: '第八章：伊謝爾倫迴廊會戰',
           scenarioId: 'logh_05_corridor',
-          unlockAfter: ['ch4_vermilion'],
+          unlockAfter: ['ch7_marr_adetta'],
           briefing: '善用狹窄迴廊兩側障礙地形形成交叉火網，頂住帝國名將波狀攻勢 50 秒或擊破敵旗艦！',
           debriefWin: '民主共和的火種在伊謝爾倫迴廊奇蹟般地延續了下來！',
           debriefLose: '迴廊防線終告失守，帝國大軍長驅直入伊謝爾倫要塞。',

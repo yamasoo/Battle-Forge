@@ -1,4 +1,5 @@
-import type { CommanderSpec, DataPack } from '../../types';
+import type { CommanderSkillKind, CommanderSpec, DataPack } from '../../types';
+import { COMMANDER_SKILL_CATALOG } from '../../engine/commanders';
 import { clearChildren, h } from '../../ui/dom';
 
 export interface CommandersEditorContext {
@@ -157,6 +158,43 @@ export function renderCommandersEditor(container: HTMLElement, ctx: CommandersEd
       ),
       h('div', { style: { marginTop: '10px', fontWeight: '700', fontSize: '12.5px' } }, '六圍數值（基準 70 = 1.00x）'),
       ...statRows,
+      h('div', { style: { marginTop: '10px', fontWeight: '700', fontSize: '12.5px' } }, '主動戰術技能（戰鬥中可於底部指揮列施放）'),
+      h(
+        'div',
+        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
+        ...(Object.keys(COMMANDER_SKILL_CATALOG) as CommanderSkillKind[]).map((kind) => {
+          const spec = COMMANDER_SKILL_CATALOG[kind];
+          const checked = (draft.skills ?? []).some((s) => s.kind === kind);
+          return h(
+            'label',
+            {
+              title: spec.description,
+              style: {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontSize: '12px',
+                padding: '4px 9px',
+                borderRadius: '999px',
+                border: '1px solid var(--line)',
+                background: checked ? 'var(--accent-soft)' : 'var(--bg-sunken)',
+                cursor: 'pointer',
+              },
+            },
+            h('input', {
+              type: 'checkbox',
+              checked: checked ? true : undefined,
+              onChange: (e: Event) => {
+                const on = (e.target as HTMLInputElement).checked;
+                const list = [...(draft.skills ?? [])].filter((s) => s.kind !== kind);
+                if (on) list.push({ ...spec });
+                draft.skills = list.length > 0 ? list : undefined;
+              },
+            }),
+            `⚡ ${spec.name}`,
+          );
+        }),
+      ),
       h(
         'div',
         { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' } },

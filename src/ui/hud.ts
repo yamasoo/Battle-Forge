@@ -1,4 +1,4 @@
-import type { BattleSimulation, SimSpeed } from '../engine/simulation';
+import { resolveSpeedPresets, type BattleSimulation, type SimSpeed } from '../engine/simulation';
 import { getDivisionFlagship, getDivisionFormationLabel } from '../engine/division';
 import { dist } from '../engine/math';
 import { describeTerrainModifiers, getTerrainModifiersAt } from '../engine/terrain';
@@ -94,6 +94,8 @@ export class TacticalHud {
   private standaloneModeTagEl: HTMLElement | null = null;
   private standalone: boolean;
   private pauseBtn: HTMLButtonElement;
+  private speedSegEl: HTMLElement;
+  private speedPresetKey = '';
   private speedBtns = new Map<SimSpeed, HTMLButtonElement>();
   private camBtns = new Map<CameraMode, HTMLButtonElement>();
   private scaleLineEl: HTMLElement;
@@ -103,6 +105,8 @@ export class TacticalHud {
   private cmdRowEl: HTMLElement;
   private dockBarEl: HTMLElement;
   private dockSummaryEl: HTMLElement;
+  private skillBarEl: HTMLElement;
+  private lastSkillSig = '';
   private dockModeBtns = new Map<DockMode, HTMLButtonElement>();
   private dockMode: DockMode = loadDockMode();
   private cmdBtns: Record<CommandId, HTMLButtonElement>;
@@ -194,16 +198,9 @@ export class TacticalHud {
       },
       '⏸',
     );
-    const speedSeg = h('div', { className: 'bf-glass bf-segmented' }, this.pauseBtn);
-    for (const spd of [0.5, 1, 2, 5] as SimSpeed[]) {
-      const btn = h(
-        'button',
-        { className: 'bf-seg-btn', 'aria-label': `設定速度 ${spd}x`, 'aria-pressed': 'false', onClick: () => this.cb.onSetSpeed(spd) },
-        `${spd}x`,
-      );
-      this.speedBtns.set(spd, btn);
-      speedSeg.appendChild(btn);
-    }
+    this.speedSegEl = h('div', { className: 'bf-glass bf-segmented' }, this.pauseBtn);
+    this.syncSpeedButtons([0.5, 1, 2, 5]);
+    const speedSeg = this.speedSegEl;
 
     this.reportBtn = h(
       'button',
@@ -316,6 +313,9 @@ export class TacticalHud {
     );
 
     this.dockSummaryEl = h('div', { className: 'bf-dock-summary' }, '未選取單位');
+    this.skillBarEl = h('div', {
+      style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginLeft: 'auto', marginRight: '8px' },
+    });
     const dockModes: DockMode[] = ['collapsed', 'compact', 'full'];
     const dockModeSeg = h('div', { className: 'bf-dock-mode-seg' });
     for (const m of dockModes) {
@@ -337,6 +337,7 @@ export class TacticalHud {
       'div',
       { className: 'bf-dock-bar' },
       this.dockSummaryEl,
+      this.skillBarEl,
       dockModeSeg,
     );
 
@@ -435,13 +436,14 @@ export class TacticalHud {
       btn.setAttribute('aria-pressed', String(d === rules.domain));
     }
 
+    this.syncSpeedButtons(resolveSpeedPresets(sim.pack));
     this.pauseBtn.disabled = deploying || ended;
     const pausedActive = !deploying && !ended && sim.paused;
     this.pauseBtn.classList.toggle('active', pausedActive);
     this.pauseBtn.setAttribute('aria-pressed', String(pausedActive));
     for (const [spd, btn] of this.speedBtns) {
       btn.disabled = deploying || ended;
-      const active = !deploying && !ended && !sim.paused && sim.speed === spd;
+      const active = !deploying && !ended && !sim.paused && Math.abs(sim.speed - spd) < 1e-4;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     }
@@ -478,6 +480,29 @@ export class TacticalHud {
   }
 
   /** Drop everything tied to the previous battle. */
+  private syncSpeedButtons(presets: number[]): void {
+    const key = presets.join(',');
+    if (key === this.speedPresetKey) return;
+    this.speedPresetKey = key;
+    clearChildren(this.speedSegEl);
+    this.speedBtns.clear();
+    this.speedSegEl.appendChild(this.pauseBtn);
+    for (const spd of presets) {
+      const btn = h(
+        'button',
+        {
+          className: 'bf-seg-btn',
+          'aria-label': `設定速度 ${spd}x`,
+          'aria-pressed': 'false',
+          onClick: () => this.cb.onSetSpeed(spd),
+        },
+        `${spd}x`,
+      );
+      this.speedBtns.set(spd, btn);
+      this.speedSegEl.appendChild(btn);
+    }
+  }
+
   public reset(): void {
     this.hideHover();
     clearChildren(this.hoverCard);
@@ -745,6 +770,7 @@ export class TacticalHud {
     if (this.dockSummaryEl.textContent !== summaryText) {
       this.dockSummaryEl.textContent = summaryText;
     }
+    this.renderSkillBar(sim);
     const terrain = getTerrainModifiersAt(rules, sim.scenario.terrain, ent.transform.x, ent.transform.y);
     const terrainDetail = describeTerrainModifiers(terrain.modifiers);
 
@@ -928,5 +954,42 @@ export class TacticalHud {
     btns.holdFire.setAttribute('aria-pressed', String(ent.orders.holdFire));
     btns.clearWaypoints.style.display = wpCount > 0 ? '' : 'none';
     btns.clearTarget.style.display = target?.alive ? '' : 'none';
+  }
+
+  private renderSkillBar(sim: BattleSimulation): void {
+    const skills = sim.getAvailableSkills('blue').slice(0, 3);
+    const sig = skills
+      .map((s) => `${s.skill.id}:${Math.ceil(s.activeRemaining)}:${Math.ceil(s.cooldownRemaining)}:${sim.phase}`)
+      .join('|');
+    if (sig === this.lastSkillSig) return;
+    this.lastSkillSig = sig;
+    clearChildren(this.skillBarEl);
+    if (skills.length === 0) return;
+
+    for (const item of skills) {
+      const isActive = item.activeRemaining > 0;
+      const isCd = item.cooldownRemaining > 0;
+      const label = isActive
+        ? `⚡ ${item.skill.name} ${Math.ceil(item.activeRemaining)}s`
+        : isCd
+          ? `⏳ ${item.skill.name} ${Math.ceil(item.cooldownRemaining)}s`
+          : `⚡ ${item.skill.name}`;
+      const btn = h(
+        'button',
+        {
+          className: `bf-cmd-btn ${isActive ? 'warn-active' : !isCd && sim.phase === 'battle' ? 'active' : ''}`,
+          style: { padding: '3px 9px', fontSize: '11.5px', opacity: isCd ? '0.6' : '1' },
+          title: `${item.commanderName}：${item.skill.description}`,
+          disabled: isCd || isActive || sim.phase !== 'battle',
+          onClick: () => {
+            sim.activateCommanderSkill('blue', item.skill.id);
+            this.lastSkillSig = '';
+            this.renderSkillBar(sim);
+          },
+        },
+        label,
+      );
+      this.skillBarEl.appendChild(btn);
+    }
   }
 }

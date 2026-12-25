@@ -9,8 +9,10 @@ export type StudioRouteId =
   | 'commanders'
   | 'units'
   | 'weapons'
+  | 'media'
   | 'rules'
   | 'writer'
+  | 'shared'
   | 'catalog'
   | 'preview'
   | 'export'
@@ -84,6 +86,10 @@ export function parseStudioHash(hash: string): StudioRouteId {
       return 'units';
     case 'weapons':
       return 'weapons';
+    case 'media':
+      return 'media';
+    case 'shared':
+      return 'shared';
     case 'rules':
       return 'rules';
     case 'writer':

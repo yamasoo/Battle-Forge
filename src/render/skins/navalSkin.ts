@@ -163,72 +163,112 @@ export function drawNavalEntity(
     ctx.lineWidth = isSelected ? 1.8 : 1;
     ctx.stroke();
   } else {
-    // Detailed top-down warship hull + superstructure + turrets
+    // Detailed top-down warship hull + class-specific superstructure
     const hl = lenPx * 0.5;
     const hw = widPx * 0.5;
+    const clsTag = `${ent.unitClass} ${ent.classLabel}`.toLowerCase();
+    const isCarrier = /carrier|航母|空母/.test(clsTag);
+    const isSub = /sub|潛艇/.test(clsTag);
+    const isIronclad = /鐵甲|衝角|ironclad|ram/.test(clsTag);
 
-    // Hull shadow / water outline
-    ctx.beginPath();
-    ctx.moveTo(hl, 0);
-    ctx.quadraticCurveTo(hl * 0.55, hw * 0.95, 0, hw);
-    ctx.lineTo(-hl * 0.8, hw * 0.85);
-    ctx.quadraticCurveTo(-hl, hw * 0.4, -hl, 0);
-    ctx.quadraticCurveTo(-hl, -hw * 0.4, -hl * 0.8, -hw * 0.85);
-    ctx.lineTo(0, -hw);
-    ctx.quadraticCurveTo(hl * 0.55, -hw * 0.95, hl, 0);
-    ctx.closePath();
-
-    ctx.fillStyle = hullColor;
-    ctx.fill();
-    ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
-    ctx.lineWidth = isSelected ? 2 : 1.2;
-    ctx.stroke();
-
-    // Inner teak deck
-    ctx.beginPath();
-    ctx.moveTo(hl * 0.82, 0);
-    ctx.lineTo(-hl * 0.72, hw * 0.68);
-    ctx.lineTo(-hl * 0.72, -hw * 0.68);
-    ctx.closePath();
-    ctx.fillStyle = deckColor;
-    ctx.fill();
-
-    // Superstructure / Bridge
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(-hl * 0.18, -hw * 0.42, hl * 0.44, hw * 0.84);
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(hl * 0.05, -hw * 0.28, hl * 0.16, hw * 0.56);
-
-    // Funnel
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.ellipse(-hl * 0.08, 0, Math.max(2, hl * 0.07), Math.max(1.5, hw * 0.22), 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Turrets
-    const turretPositions = ent.unitClass === 'battleship' ? [0.55, 0.34, -0.52] : ent.unitClass === 'cruiser' ? [0.48, -0.46] : [0.45, -0.45];
-    const turretWorldAngle = ent.weapons[0]?.turretAngle ?? ent.transform.angle;
-    const relTurret = turretWorldAngle - ent.transform.angle;
-
-    for (const pos of turretPositions) {
-      const tx = hl * pos;
-      ctx.save();
-      ctx.translate(tx, 0);
-      ctx.rotate(relTurret);
-      const r = Math.max(2, hw * 0.38);
-      ctx.fillStyle = '#64748b';
+    if (isCarrier) {
+      // Flat-top aircraft carrier flight deck + starboard island + runway stripes
+      ctx.fillStyle = ent.faction === 'blue' ? '#475569' : '#574645';
+      ctx.fillRect(-hl * 0.92, -hw * 0.95, hl * 1.84, hw * 1.9);
+      ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
+      ctx.lineWidth = isSelected ? 2 : 1.2;
+      ctx.strokeRect(-hl * 0.92, -hw * 0.95, hl * 1.84, hw * 1.9);
+      // Runway centerline dashed stripe
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.lineWidth = Math.max(1, hw * 0.14);
+      ctx.setLineDash([Math.max(3, hl * 0.14), Math.max(2, hl * 0.1)]);
       ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = Math.max(1, r * 0.35);
-      ctx.beginPath();
-      ctx.moveTo(0, -r * 0.3);
-      ctx.lineTo(r * 2.1, -r * 0.3);
-      ctx.moveTo(0, r * 0.3);
-      ctx.lineTo(r * 2.1, r * 0.3);
+      ctx.moveTo(-hl * 0.82, 0);
+      ctx.lineTo(hl * 0.82, 0);
       ctx.stroke();
-      ctx.restore();
+      ctx.setLineDash([]);
+      // Starboard island superstructure
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(-hl * 0.1, hw * 0.45, hl * 0.36, hw * 0.42);
+    } else if (isSub) {
+      // Sleek cigar-shaped submarine hull + conning tower
+      ctx.beginPath();
+      ctx.ellipse(0, 0, hl, hw * 0.88, 0, 0, Math.PI * 2);
+      ctx.fillStyle = ent.faction === 'blue' ? '#334155' : '#4a3535';
+      ctx.fill();
+      ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : accentColor;
+      ctx.lineWidth = isSelected ? 2 : 1.2;
+      ctx.stroke();
+      // Conning tower sail
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.ellipse(hl * 0.1, 0, hl * 0.2, hw * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Hull shadow / water outline
+      ctx.beginPath();
+      ctx.moveTo(isIronclad ? hl * 1.12 : hl, 0);
+      ctx.quadraticCurveTo(hl * 0.55, hw * 0.95, 0, hw);
+      ctx.lineTo(-hl * 0.8, hw * 0.85);
+      ctx.quadraticCurveTo(-hl, hw * 0.4, -hl, 0);
+      ctx.quadraticCurveTo(-hl, -hw * 0.4, -hl * 0.8, -hw * 0.85);
+      ctx.lineTo(0, -hw);
+      ctx.quadraticCurveTo(hl * 0.55, -hw * 0.95, isIronclad ? hl * 1.12 : hl, 0);
+      ctx.closePath();
+
+      ctx.fillStyle = isIronclad ? (ent.faction === 'blue' ? '#64748b' : '#6b534b') : hullColor;
+      ctx.fill();
+      ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
+      ctx.lineWidth = isSelected ? 2 : 1.2;
+      ctx.stroke();
+
+      // Inner teak deck
+      ctx.beginPath();
+      ctx.moveTo(hl * 0.82, 0);
+      ctx.lineTo(-hl * 0.72, hw * 0.68);
+      ctx.lineTo(-hl * 0.72, -hw * 0.68);
+      ctx.closePath();
+      ctx.fillStyle = deckColor;
+      ctx.fill();
+
+      // Superstructure / Bridge
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(-hl * 0.18, -hw * 0.42, hl * 0.44, hw * 0.84);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(hl * 0.05, -hw * 0.28, hl * 0.16, hw * 0.56);
+
+      // Funnel
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.ellipse(-hl * 0.08, 0, Math.max(2, hl * 0.07), Math.max(1.5, hw * 0.22), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Turrets
+      const isHeavyBB = /battleship|戰列|無畏|超無畏/.test(clsTag);
+      const turretPositions = isHeavyBB ? [0.55, 0.34, -0.52] : [0.46, -0.46];
+      const turretWorldAngle = ent.weapons[0]?.turretAngle ?? ent.transform.angle;
+      const relTurret = turretWorldAngle - ent.transform.angle;
+
+      for (const pos of turretPositions) {
+        const tx = hl * pos;
+        ctx.save();
+        ctx.translate(tx, 0);
+        ctx.rotate(relTurret);
+        const r = Math.max(2, hw * 0.38);
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = Math.max(1, r * 0.35);
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.3);
+        ctx.lineTo(r * 2.1, -r * 0.3);
+        ctx.moveTo(0, r * 0.3);
+        ctx.lineTo(r * 2.1, r * 0.3);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
   }
 

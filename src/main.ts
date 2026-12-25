@@ -17,7 +17,7 @@ import {
   savePackOverride,
   validateScenario,
 } from './engine/forgeStore';
-import { BattleSimulation, type SimSpeed } from './engine/simulation';
+import { BattleSimulation, resolveSpeedPresets, resolveTimePaceScale, type SimSpeed } from './engine/simulation';
 import { clamp, dist } from './engine/math';
 import { terrainSummary } from './engine/terrain';
 import { TacticalCamera } from './render/camera';
@@ -189,6 +189,9 @@ function bootstrap(): void {
     appendWaypointMode = false;
     syncReplayUrl(pack, scenario);
     syncStandaloneHeader();
+    if (bgm.getCurrentContext()) {
+      bgm.playForContext(pack, 'deploy', scenario.id);
+    }
     showToast(`已展開會戰：${scenario.name}`);
   };
 
@@ -209,7 +212,7 @@ function bootstrap(): void {
         activeCampaign = campaign ?? activePack.campaigns?.[0] ?? null;
         activeChapter = chapter ?? activeCampaign?.chapters.find((c) => c.scenarioId === scenario.id) ?? null;
         launchScenario(activePack, scenario, seed);
-        bgm.playForContext(activePack, 'deploy');
+        bgm.playForContext(activePack, 'deploy', scenario.id);
       },
       onResume: () => {
         closeTitleScreen = null;
@@ -322,7 +325,7 @@ function bootstrap(): void {
           ? () => {
               activeChapter = nextChapter;
               launchScenario(activePack, nextScenario!, nextChapter!.seed);
-              bgm.playForContext(activePack, 'deploy');
+              bgm.playForContext(activePack, 'deploy', nextScenario!.id);
             }
           : undefined,
       onReturnToTitle:
@@ -361,8 +364,8 @@ function bootstrap(): void {
     currentStars = recorded.stars;
     newBestRecord = recorded.newBestStars;
     saveRecords(recorded.state);
-    if (outcome.winner === 'blue') bgm.playForContext(activePack, 'victory');
-    else if (outcome.winner === 'red') bgm.playForContext(activePack, 'defeat');
+    if (outcome.winner === 'blue') bgm.playForContext(activePack, 'victory', sim.scenario.id);
+    else if (outcome.winner === 'red') bgm.playForContext(activePack, 'defeat', sim.scenario.id);
     if (outcome.winner === 'blue' && activePack.campaigns) {
       for (const camp of activePack.campaigns) {
         for (const ch of camp.chapters) {
@@ -472,7 +475,7 @@ function bootstrap(): void {
     if (sim.phase !== 'deployment') return;
     autoPauseResumeAt = 0;
     sim.startBattle();
-    bgm.playForContext(activePack, 'battle');
+    bgm.playForContext(activePack, 'battle', sim.scenario.id);
     showToast('會戰開始');
   };
 
@@ -498,10 +501,10 @@ function bootstrap(): void {
   const handleAction = (action: InputAction) => {
     switch (action) {
       case 'pause_or_start': startOrTogglePause(); break;
-      case 'speed_1': setSpeed(0.5); break;
-      case 'speed_2': setSpeed(1); break;
-      case 'speed_3': setSpeed(2); break;
-      case 'speed_4': setSpeed(5); break;
+      case 'speed_1': setSpeed(resolveSpeedPresets(sim.pack)[0] ?? 0.5); break;
+      case 'speed_2': setSpeed(resolveSpeedPresets(sim.pack)[1] ?? 1); break;
+      case 'speed_3': setSpeed(resolveSpeedPresets(sim.pack)[2] ?? 2); break;
+      case 'speed_4': setSpeed(resolveSpeedPresets(sim.pack)[3] ?? 5); break;
       case 'next_unit': selectNextUnit(); break;
       case 'follow': camera.setMode('follow', sim, selectedId); break;
       case 'overview': camera.setMode('overview', sim, selectedId); break;
@@ -821,11 +824,11 @@ function bootstrap(): void {
       }
     }
 
-    // Comfortable tactical pacing for human play (headless tests still call sim.step directly)
-    const REALTIME_PACE_SCALE = 0.28;
+    // Domain-appropriate tactical pacing (customizable per project via rules.timePaceScale)
+    const paceScale = resolveTimePaceScale(sim.pack);
     const timeScale = slowMoRemaining > 0 ? 0.35 : 1;
     if (slowMoRemaining > 0) slowMoRemaining = Math.max(0, slowMoRemaining - realDt);
-    const steps = sim.advanceRealTime(realDt * timeScale * REALTIME_PACE_SCALE);
+    const steps = sim.advanceRealTime(realDt * timeScale * paceScale);
     processNewEvents();
     if (steps > 0) {
       renderer.trails.update(sim.entities, steps * sim.fixedDt);

@@ -141,6 +141,8 @@ export interface FormationEntity {
   visionRange: number;
   /** Optional resolved Fleet + Division commanders and their combined multipliers. */
   commanders?: EntityCommanders;
+  /** Last hit arc & simulation time for rendering flank/rear warning arcs. */
+  lastHitArc?: { arc: 'front' | 'flank' | 'rear'; time: number };
 }
 
 export interface FormationModifiers {
@@ -266,6 +268,10 @@ export interface DomainRules {
   exponentialHitFalloff?: number;
   /** When true, overlapping opposing units suffer heavy main-gun penalty and enter close-quarters brawl. */
   overlapBrawlEnabled?: boolean;
+  /** Real-time simulation pace scale at 1x speed (higher = faster; naval ~0.75, space ~0.65, land ~0.36, logh ~0.28). */
+  timePaceScale?: number;
+  /** Custom 4-step speed gear presets shown on HUD and mapped to keys 1-4 (e.g. [1, 3, 6, 12] for naval). */
+  speedPresets?: number[];
 }
 
 export interface UnitTemplate {
@@ -283,6 +289,23 @@ export interface UnitTemplate {
   visionRange?: number;
 }
 
+export type CommanderSkillKind =
+  | 'triple_salvo'
+  | 'iron_wall'
+  | 'gale_charge'
+  | 'pincer_ambush'
+  | 'rally_cry'
+  | 'precision_barrage';
+
+export interface CommanderSkillSpec {
+  id: string;
+  name: string;
+  kind: CommanderSkillKind;
+  description: string;
+  durationSec: number;
+  cooldownSec: number;
+}
+
 export interface CommanderSpec {
   id: string;
   name: string;
@@ -296,6 +319,8 @@ export interface CommanderSpec {
   mobility: number;
   melee: number;
   bio?: string;
+  /** Optional active tactical skills usable by this commander in battle. */
+  skills?: CommanderSkillSpec[];
 }
 
 export interface CommanderModifiers {
@@ -330,6 +355,8 @@ export interface ScenarioUnitSpawn {
   tag?: string;
   /** Optional division/unit commander ID referencing DataPack.commanders. */
   commanderId?: string;
+  /** Optional historical/preset tactical route waypoints assigned on scenario load. */
+  initialWaypoints?: Vec2[];
 }
 
 export interface ScenarioConfig {
@@ -416,6 +443,13 @@ export interface TermPack {
 
 export type PresentationSkin = 'default' | 'space-opera' | 'parchment' | 'crt';
 
+export type BgmProfileId =
+  | 'symphonic_space'
+  | 'naval_march'
+  | 'eastern_war'
+  | 'napoleonic_fife'
+  | 'scifi_ambient';
+
 export interface PackPresentation {
   skin?: PresentationSkin;
   termPackId?: string;
@@ -429,6 +463,12 @@ export interface PackPresentation {
     victory?: string;
     defeat?: string;
   };
+  /** Per-scenario BGM audio asset overrides: scenarioId -> slot -> assetId. */
+  scenarioBgm?: Record<string, Partial<Record<'deploy' | 'battle' | 'climax' | 'victory' | 'defeat', string>>>;
+  /** Built-in multi-voice orchestral BGM synthesizer theme when no custom audio file is bound. */
+  bgmProfile?: BgmProfileId;
+  /** Per-scenario built-in orchestral synthesizer theme override: scenarioId -> BgmProfileId. */
+  scenarioBgmProfiles?: Record<string, BgmProfileId>;
   sfxProfile?: string;
 }
 
@@ -512,6 +552,8 @@ export interface Projectile {
 export type CombatEventType =
   | 'hit_penetrate'
   | 'hit_ricochet'
+  | 'flank_hit'
+  | 'commander_skill'
   | 'subsystem_damaged'
   | 'subsystem_destroyed'
   | 'torpedo_launch'

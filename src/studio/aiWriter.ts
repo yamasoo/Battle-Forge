@@ -160,19 +160,109 @@ export function generateOfflineScenarioDraft(basePack: DataPack, req: AiWriterRe
 
 export function buildAiScenarioPrompt(basePack: DataPack, req: AiWriterRequest): string {
   const templates = Object.keys(basePack.templates).join(', ');
+  const firstTpl = Object.keys(basePack.templates)[0] ?? 'alliance_line_div';
   const cx = Math.round(basePack.rules.worldWidth / 2);
   const cy = Math.round(basePack.rules.worldHeight / 2);
+  const bx = Math.max(400, Math.round(cx - basePack.rules.worldWidth * 0.18));
+  const rx = Math.min(basePack.rules.worldWidth - 400, Math.round(cx + basePack.rules.worldWidth * 0.18));
   return [
-    '你是 Battle-Forge 戰術劇本編劇。請只輸出合法 JSON（不要 markdown 圍欄），結構為 {"scenarios": [...], "campaign": {...}}。',
+    '你是 Battle-Forge 戰術劇本編劇。請只輸出合法 JSON（不要 markdown 圍欄、不要解釋文字），頂層結構為 {"scenarios": [...], "campaign": {...}}。',
     CAMPAIGN_SKILL_PROMPT_DIGEST,
-    `領域 domain: "${basePack.rules.domain}"，世界尺寸: ${basePack.rules.worldWidth}x${basePack.rules.worldHeight}（中心 (${cx}, ${cy})），可用單位模板 templateId: [${templates}]。`,
+    `領域 domain: "${basePack.rules.domain}"，世界尺寸: ${basePack.rules.worldWidth}x${basePack.rules.worldHeight}（中心 (${cx}, ${cy})），可用 templateId: [${templates}]。`,
     `戰役標題：${req.title}，章節數：${req.chapterCount}。`,
     `需求說明：${req.brief}`,
     req.contextNote ? `世界觀／設定參考：${req.contextNote}` : '',
-    '每個劇本必須包含 id, name, description, domain, terrain([]), units(至少藍紅各2個單位，使用上述合法 templateId，且相鄰距離 >= 300)。',
+    '嚴格遵守以下 JSON 欄位名稱（x、y、angleDeg 必須為數字，不可巢狀包在 position 裡）：',
+    `{"scenarios":[{"id":"ch1_id","name":"第一章標題","era":"紀元","description":"簡報","domain":"${basePack.rules.domain}","terrain":[],"timeLimitSec":420,"objectives":[{"id":"o1","kind":"eliminate","label":"擊潰敵軍"}],"units":[{"id":"b1","name":"我方旗艦分隊","faction":"blue","templateId":"${firstTpl}","divisionId":"b_main","divisionName":"我方本隊","x":${bx},"y":${cy - 180},"angleDeg":0},{"id":"r1","name":"敵方旗艦分隊","faction":"red","templateId":"${firstTpl}","divisionId":"r_main","divisionName":"敵方本隊","x":${rx},"y":${cy - 180},"angleDeg":180}]}],"campaign":{"id":"camp_id","title":"${req.title}","subtitle":"副標","description":"簡介","chapters":[{"id":"ch1","title":"第一章標題","scenarioId":"ch1_id","briefing":"戰前簡報","debriefWin":"勝利講評","debriefLose":"敗北講評","seed":79601}]}}`,
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function toFiniteNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const n = Number(val);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+/**
+ * Normalizes minor LLM schema quirks (e.g. `position: {x,y}`, `heading`/`angle` instead of `angleDeg`,
+ * numeric strings, missing `divisionId`/`terrain`) before strict `parseDataPack` validation.
+ */
+function normalizeLlmDraft(rawObj: unknown, basePack: DataPack): {
+  scenarios: ScenarioConfig[];
+  campaign?: NonNullable<DataPack['campaigns']>[number];
+} {
+  const obj = (rawObj && typeof rawObj === 'object' ? rawObj : {}) as Record<string, unknown>;
+  const rawScenarios = Array.isArray(obj.scenarios) ? obj.scenarios : [];
+  const validTpls = Object.keys(basePack.templates);
+  const fallbackTpl = validTpls[0] ?? '';
+  const cx = Math.round(basePack.rules.worldWidth / 2);
+  const cy = Math.round(basePack.rules.worldHeight / 2);
+
+  const scenarios: ScenarioConfig[] = rawScenarios.map((item, sIdx) => {
+    const sc = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const rawUnits = Array.isArray(sc.units) ? sc.units : [];
+    const units = rawUnits.map((uRaw, uIdx) => {
+      const u = (uRaw && typeof uRaw === 'object' ? uRaw : {}) as Record<string, unknown>;
+      const faction: 'blue' | 'red' = u.faction === 'red' ? 'red' : 'blue';
+      const pos = (u.position && typeof u.position === 'object' ? u.position : null) as Record<string, unknown> | null;
+      const posArr = Array.isArray(u.pos) ? u.pos : Array.isArray(u.position) ? u.position : null;
+
+      const xNum =
+        toFiniteNumber(u.x) ??
+        toFiniteNumber(pos?.x) ??
+        toFiniteNumber(posArr?.[0]) ??
+        (faction === 'blue' ? cx - 900 : cx + 900);
+      const yNum =
+        toFiniteNumber(u.y) ??
+        toFiniteNumber(pos?.y) ??
+        toFiniteNumber(posArr?.[1]) ??
+        cy + (uIdx - 2) * 320;
+      const angleNum =
+        toFiniteNumber(u.angleDeg) ??
+        toFiniteNumber(u.angle) ??
+        toFiniteNumber(u.heading) ??
+        toFiniteNumber(u.headingDeg) ??
+        (faction === 'blue' ? 0 : 180);
+
+      const tplCandidate =
+        typeof u.templateId === 'string' && u.templateId.trim() ? u.templateId.trim() : fallbackTpl;
+
+      return {
+        ...u,
+        id: typeof u.id === 'string' && u.id.trim() ? u.id.trim() : `${faction[0]}${uIdx + 1}`,
+        name: typeof u.name === 'string' && u.name.trim() ? u.name.trim() : `${faction === 'blue' ? '我方' : '敵方'}分隊 #${uIdx + 1}`,
+        faction,
+        templateId: tplCandidate,
+        divisionId: typeof u.divisionId === 'string' && u.divisionId.trim() ? u.divisionId.trim() : `${faction}_main`,
+        divisionName: typeof u.divisionName === 'string' && u.divisionName.trim() ? u.divisionName.trim() : `${faction === 'blue' ? '我方主力' : '敵方主力'}`,
+        x: Math.round(xNum),
+        y: Math.round(yNum),
+        angleDeg: angleNum,
+      };
+    });
+
+    return {
+      ...sc,
+      id: typeof sc.id === 'string' && sc.id.trim() ? sc.id.trim() : `ai_sc_${sIdx + 1}`,
+      name: typeof sc.name === 'string' && sc.name.trim() ? sc.name.trim() : `戰役 #${sIdx + 1}`,
+      description: typeof sc.description === 'string' ? sc.description : '',
+      domain: basePack.rules.domain,
+      terrain: Array.isArray(sc.terrain) ? sc.terrain : [],
+      timeLimitSec: toFiniteNumber(sc.timeLimitSec) ?? 420,
+      units,
+    } as ScenarioConfig;
+  });
+
+  const campaign = obj.campaign && typeof obj.campaign === 'object'
+    ? (obj.campaign as NonNullable<DataPack['campaigns']>[number])
+    : undefined;
+
+  return { scenarios, campaign };
 }
 
 function extractJsonObject(rawText: string): unknown {
@@ -203,19 +293,16 @@ export async function runAiDraftWithRepair(
   for (let round = 1; round <= AI_WRITER_MAX_REPAIR_ROUNDS; round++) {
     try {
       const rawText = await callLlm(basePrompt, lastErrors, round);
-      const parsedObj = extractJsonObject(rawText) as {
-        scenarios?: ScenarioConfig[];
-        campaign?: DataPack['campaigns'] extends Array<infer T> ? T : never;
-      };
+      const parsedObj = normalizeLlmDraft(extractJsonObject(rawText), basePack);
       if (!Array.isArray(parsedObj.scenarios) || parsedObj.scenarios.length === 0) {
         lastErrors = ['輸出 JSON 缺少非空 scenarios 陣列'];
         continue;
       }
       const candidate = cloneDataPack(basePack);
       candidate.formatVersion = candidate.formatVersion ?? CURRENT_PACK_FORMAT_VERSION;
-      candidate.scenarios = [...parsedObj.scenarios, ...candidate.scenarios];
+      candidate.scenarios = parsedObj.scenarios;
       if (parsedObj.campaign) {
-        candidate.campaigns = [parsedObj.campaign, ...(candidate.campaigns ?? [])];
+        candidate.campaigns = [parsedObj.campaign];
       }
       const validated = parseDataPack(candidate);
       if (validated.pack && validated.errors.length === 0) {

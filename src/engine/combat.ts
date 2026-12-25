@@ -505,11 +505,18 @@ export function applyHitToEntity(
   const shielded = rules.cohesionRole === 'shield' && defender.stats.cohesion > 0;
   const cmdMelee = hit.kind === 'melee' && attacker?.commanders ? attacker.commanders.mods.meleeMult : 1.0;
   const cmdResilience = defender.commanders?.mods.moraleResilienceMult ?? 1.0;
+  // Extra morale shock on flank/rear hits applies to rout-based (land / space-opera) formations only,
+  // scaled per projectile so multi-salvo volleys feel painful without instant 1-volley routs.
+  const arcShock = rules.cohesionRole === 'rout' ? (hit.hitArc === 'rear' ? 1.5 : hit.hitArc === 'flank' ? 0.5 : 0) : 0;
   const finalDamage = (hit.damage * cmdMelee * arcMult * artVuln * (shielded ? 1 - rules.shieldAbsorb : 1)) / Math.max(0.75, Math.sqrt(cmdDef));
-  const finalCohesion = (hit.cohesionDamage * cmdMelee * arcMult * artVuln + hit.shockMorale) / cmdResilience;
+  const finalCohesion = (hit.cohesionDamage * cmdMelee * arcMult * artVuln + hit.shockMorale + arcShock) / cmdResilience;
 
   defender.stats.integrity = clamp(defender.stats.integrity - finalDamage, 0, defender.stats.maxIntegrity);
   defender.stats.cohesion = clamp(defender.stats.cohesion - finalCohesion, 0, defender.stats.maxCohesion);
+  const prevHitTime = defender.lastHitArc?.time ?? -99;
+  if (!hit.isBlast) {
+    defender.lastHitArc = { arc: hit.hitArc, time: ctx.time };
+  }
 
   if (!hit.isBlast && defender.domain === 'naval' && ctx.rng.next() < 0.28) {
     defender.onFire = clamp(defender.onFire + 0.35, 0, 1);
@@ -521,28 +528,53 @@ export function applyHitToEntity(
       shielded ? 'shield_hit' : hit.kind === 'torpedo' ? 'catastrophic' : hit.kind === 'melee' ? 'charge_clash' : 'explosion',
       defender.transform.x,
       defender.transform.y,
-      hit.kind === 'torpedo' ? 85 : 44,
+      hit.kind === 'torpedo' ? 85 : hit.hitArc === 'rear' ? 56 : 44,
       0,
       hit.kind === 'torpedo' ? 2.1 : 1.15,
       18,
     );
   }
 
-  const isFlankOrRear = hit.hitArc !== 'front' && defender.domain === 'land';
-  const arcSuffix = hit.hitArc === 'rear' ? '·後方' : hit.hitArc === 'flank' ? '·側面' : '';
+  const isFlankOrRear = hit.hitArc !== 'front';
+  const arcSuffix = hit.hitArc === 'rear' ? '·背後奇襲！' : hit.hitArc === 'flank' ? '·側翼重創！' : '';
   const isSpaceOpera = ctx.pack.presentation?.skin === 'space-opera';
   const floatLabel =
     hit.kind === 'melee'
-      ? (isSpaceOpera ? '近戰／艦載機' : '白刃肉搏')
-      : isFlankOrRear
-        ? `${rules.labels.flankHit}${arcSuffix}`
-        : hit.kind === 'torpedo'
-          ? `${hit.caliberLabel}命中${arcSuffix}`
-          : shielded
-            ? '護盾吸收'
-            : `${rules.labels.penetrate}${arcSuffix}`;
-  const floatColor = hit.kind === 'torpedo' || isFlankOrRear ? '#fbbf24' : shielded ? '#7dd3fc' : '#f87171';
-  if (!hit.isBlast) spawnFloatingText(ctx, floatLabel, defender.transform.x, defender.transform.y - 28, floatColor, hit.kind === 'torpedo' ? 1.25 : 1.0);
+      ? (isSpaceOpera ? `近戰／艦載機${arcSuffix}` : `白刃肉搏${arcSuffix}`)
+      : hit.hitArc === 'rear'
+        ? `⚡ 背後奇襲！`
+        : hit.hitArc === 'flank'
+          ? `⚠ ${rules.labels.flankHit}！`
+          : hit.kind === 'torpedo'
+            ? `${hit.caliberLabel}命中`
+            : shielded
+              ? '護盾吸收'
+              : `${rules.labels.penetrate}`;
+  const floatColor =
+    hit.hitArc === 'rear'
+      ? '#fde047'
+      : hit.hitArc === 'flank' || hit.kind === 'torpedo'
+        ? '#fb923c'
+        : shielded
+          ? '#7dd3fc'
+          : '#f87171';
+  const floatScale = hit.hitArc === 'rear' ? 1.28 : hit.hitArc === 'flank' ? 1.15 : hit.kind === 'torpedo' ? 1.25 : 1.0;
+  if (!hit.isBlast) spawnFloatingText(ctx, floatLabel, defender.transform.x, defender.transform.y - 28, floatColor, floatScale);
+  // Deterministic throttle (no rng consumption) so seeded determinism & fairness stay exact
+  if (!hit.isBlast && isFlankOrRear && ctx.time - prevHitTime > 4.0) {
+    ctx.eventBus.emit({
+      time: ctx.time,
+      type: 'flank_hit',
+      faction: attacker?.faction,
+      entityId: defender.id,
+      targetId: attacker?.id,
+      severity: hit.hitArc === 'rear' ? 0.85 : 0.6,
+      text: `${prefix}${defender.name} 遭受${hit.hitArc === 'rear' ? '背後奇襲' : '側翼重創'}！`,
+      focusWeight: hit.hitArc === 'rear' ? 76 : 58,
+      x: defender.transform.x,
+      y: defender.transform.y,
+    });
+  }
 
   if (defender.subsystems.length > 0 && ctx.rng.next() < hit.subsystemChance) {
     const sub = defender.subsystems[Math.floor(ctx.rng.next() * defender.subsystems.length)];

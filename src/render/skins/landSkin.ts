@@ -180,35 +180,124 @@ export function drawLandEntity(
   ctx.closePath();
   ctx.fill();
 
+  const clsTag = `${ent.unitClass} ${ent.classLabel}`.toLowerCase();
+  const isTank = /tank|坦克/.test(clsTag);
+  const isChariot = /chariot|戰車/.test(clsTag);
+  const isArtillery = /artillery|砲|炮/.test(clsTag) && !/鐵砲/.test(clsTag);
+  const isCavalry = /cavalry|騎|騎士|赤備/.test(clsTag) && !/下馬/.test(clsTag);
+  const isRanged = /弓|弩|銃|鐵砲|火器|槍兵|機槍|長弓|散兵|步兵|line/.test(clsTag);
+
   if (!isDetailed) {
-    // NATO tactical symbol inside block
+    // NATO / Historical tactical symbol inside block
     ctx.strokeStyle = palette.unitDetail;
-    ctx.lineWidth = 1.2;
-    if (ent.unitClass === 'infantry') {
+    ctx.lineWidth = 1.3;
+    if (isTank) {
       ctx.beginPath();
-      ctx.moveTo(-depthPx * 0.4, -frontPx * 0.4);
-      ctx.lineTo(depthPx * 0.4, frontPx * 0.4);
-      ctx.moveTo(-depthPx * 0.4, frontPx * 0.4);
-      ctx.lineTo(depthPx * 0.4, -frontPx * 0.4);
+      ctx.ellipse(0, 0, depthPx * 0.34, frontPx * 0.24, 0, 0, Math.PI * 2);
       ctx.stroke();
-    } else if (ent.unitClass === 'cavalry') {
+    } else if (isArtillery) {
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.min(depthPx, frontPx) * 0.24, 0, Math.PI * 2);
+      ctx.fillStyle = palette.unitDetail;
+      ctx.fill();
+    } else if (isCavalry || isChariot) {
       ctx.beginPath();
       ctx.moveTo(-depthPx * 0.4, frontPx * 0.4);
       ctx.lineTo(depthPx * 0.4, -frontPx * 0.4);
       ctx.stroke();
     } else {
       ctx.beginPath();
-      ctx.arc(0, 0, Math.min(depthPx, frontPx) * 0.24, 0, Math.PI * 2);
-      ctx.fillStyle = palette.unitDetail;
-      ctx.fill();
+      ctx.moveTo(-depthPx * 0.4, -frontPx * 0.4);
+      ctx.lineTo(depthPx * 0.4, frontPx * 0.4);
+      ctx.moveTo(-depthPx * 0.4, frontPx * 0.4);
+      ctx.lineTo(depthPx * 0.4, -frontPx * 0.4);
+      ctx.stroke();
     }
+  } else if (isTank) {
+    // Detailed Armored Tank Squadron silhouettes (tracks + hull + turret + cannon)
+    const count = Math.max(1, Math.min(3, Math.round(frontPx / 22)));
+    for (let i = 0; i < count; i++) {
+      const ty = count === 1 ? 0 : ((i / (count - 1)) - 0.5) * frontPx * 0.62;
+      const tw = Math.min(depthPx * 0.72, 22);
+      const th = Math.min(frontPx * 0.38, 12);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-tw * 0.5, ty - th * 0.62, tw, th * 0.28);
+      ctx.fillRect(-tw * 0.5, ty + th * 0.34, tw, th * 0.28);
+      ctx.fillStyle = fillCol;
+      ctx.fillRect(-tw * 0.42, ty - th * 0.38, tw * 0.84, th * 0.76);
+      ctx.fillStyle = dotCol;
+      ctx.beginPath();
+      ctx.arc(0, ty, th * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, ty);
+      ctx.lineTo(tw * 0.75, ty);
+      ctx.stroke();
+    }
+  } else if (isArtillery) {
+    // Detailed Wheeled Cannon Battery (wheels + carriage + barrels)
+    const guns = Math.max(2, Math.min(5, Math.round(frontPx / 16)));
+    for (let i = 0; i < guns; i++) {
+      const gy = guns === 1 ? 0 : ((i / (guns - 1)) - 0.5) * frontPx * 0.72;
+      // Wheels
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-3, gy - 5.5, 6, 2.2);
+      ctx.fillRect(-3, gy + 3.3, 6, 2.2);
+      // Cannon barrel pointing +X
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-4, gy);
+      ctx.lineTo(depthPx * 0.42, gy);
+      ctx.stroke();
+    }
+  } else if (isCavalry || isChariot) {
+    // Detailed Cavalry / Chariot elongated mount silhouettes + lances
+    const aliveFrac = Math.max(0.2, ent.stats.integrity / Math.max(1, ent.stats.maxIntegrity));
+    const cols = Math.max(3, Math.min(10, Math.round(frontPx / 9)));
+    const rows = Math.max(2, Math.min(4, Math.round(depthPx / 11)));
+    const total = Math.max(2, Math.round(cols * rows * aliveFrac));
+    let drawn = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (drawn >= total) break;
+        const dx = rows === 1 ? 0 : ((r / (rows - 1)) - 0.5) * depthPx * 0.7;
+        const dy = cols === 1 ? 0 : ((c / (cols - 1)) - 0.5) * frontPx * 0.8;
+        ctx.fillStyle = dotCol;
+        ctx.beginPath();
+        ctx.ellipse(dx, dy, 3.6, 1.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (isChariot) {
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(dx - 2, dy - 3);
+          ctx.lineTo(dx - 2, dy + 3);
+          ctx.stroke();
+        } else {
+          // Forward lance / saber glint
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.75)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(dx, dy);
+          ctx.lineTo(dx + 6.5, dy - 0.8);
+          ctx.stroke();
+        }
+        drawn++;
+      }
+    }
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(-1.8, -1.8, 3.6, 3.6);
   } else {
-    // Soldier dot formation matrix (pure presentation layer!)
+    // Detailed Infantry / Pikemen / Archers / Musketeers formation matrix
     const aliveFrac = Math.max(0.15, ent.stats.integrity / Math.max(1, ent.stats.maxIntegrity));
-    const cols = ent.unitClass === 'artillery' ? 4 : Math.max(3, Math.min(14, Math.round(frontPx / 6)));
-    const rows = ent.unitClass === 'artillery' ? 1 : Math.max(2, Math.min(8, Math.round(depthPx / 6)));
+    const cols = Math.max(3, Math.min(14, Math.round(frontPx / 6)));
+    const rows = Math.max(2, Math.min(8, Math.round(depthPx / 6)));
     const totalDots = Math.max(2, Math.round(cols * rows * aliveFrac));
     const isSquare = ent.stance.currentId === 'square';
+    const isPike = /槍|戈|陌刀|騎士/.test(clsTag);
 
     ctx.fillStyle = dotCol;
     let drawn = 0;
@@ -220,10 +309,28 @@ export function drawLandEntity(
         const dy = cols === 1 ? 0 : ((c / (cols - 1)) - 0.5) * frontPx * 0.84;
         const jitter = ent.stance.isDisordered ? Math.sin(r * 7 + c * 13) * 2.5 : 0;
         ctx.beginPath();
-        ctx.arc(dx + jitter, dy - jitter, ent.unitClass === 'cavalry' ? 2.1 : 1.5, 0, Math.PI * 2);
+        ctx.arc(dx + jitter, dy - jitter, 1.5, 0, Math.PI * 2);
         ctx.fill();
+        if (isPike && r === rows - 1) {
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(dx, dy);
+          ctx.lineTo(dx + 5.5, dy);
+          ctx.stroke();
+        }
         drawn++;
       }
+    }
+
+    if (isRanged && !isPike) {
+      // Front-edge golden fire/bow arc indicator
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(depthPx * 0.52, -frontPx * 0.35);
+      ctx.lineTo(depthPx * 0.52, frontPx * 0.35);
+      ctx.stroke();
     }
 
     // Regimental banner / flag in center
