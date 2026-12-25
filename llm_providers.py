@@ -1,0 +1,411 @@
+"""Multi-provider LLM manager for Battle-Forge Studio.
+
+Supports cloud LLM APIs (Google Gemini, OpenAI, Anthropic Claude, DeepSeek, OpenRouter, custom
+OpenAI-compatible endpoints) and local loopback servers (Chat Studio / llama.cpp / Ollama).
+Secrets are stored strictly in local `.studio/llm_config.json` (git-ignored) and never exported.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException
+
+ROOT_DIR = Path(__file__).resolve().parent
+STUDIO_DIR = ROOT_DIR / ".studio"
+CONFIG_FILE = STUDIO_DIR / "llm_config.json"
+
+ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+DEFAULT_LLM_PROVIDERS: list[dict[str, Any]] = [
+    {
+        "id": "gemini",
+        "name": "Google Gemini API",
+        "type": "gemini",
+        "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+        "model": "gemini-2.5-flash",
+        "keyEnv": "GEMINI_API_KEY",
+        "temperature": 0.4,
+        "apiKey": "",
+    },
+    {
+        "id": "openai",
+        "name": "OpenAI",
+        "type": "openai",
+        "baseUrl": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
+        "keyEnv": "OPENAI_API_KEY",
+        "temperature": 0.4,
+        "apiKey": "",
+    },
+    {
+        "id": "anthropic",
+        "name": "Anthropic Claude",
+        "type": "anthropic",
+        "baseUrl": "https://api.anthropic.com",
+        "model": "claude-sonnet-4-20250514",
+        "keyEnv": "ANTHROPIC_API_KEY",
+        "temperature": 0.4,
+        "apiKey": "",
+    },
+    {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "type": "openai",
+        "baseUrl": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat",
+        "keyEnv": "DEEPSEEK_API_KEY",
+        "temperature": 0.4,
+        "apiKey": "",
+    },
+    {
+        "id": "openrouter",
+        "name": "OpenRouter",
+        "type": "openai",
+        "baseUrl": "https://openrouter.ai/api/v1",
+        "model": "google/gemini-2.5-flash",
+        "keyEnv": "OPENROUTER_API_KEY",
+        "temperature": 0.4,
+        "apiKey": "",
+    },
+    {
+        "id": "local_cs",
+        "name": "本機 Chat Studio / llama.cpp",
+        "type": "openai",
+        "baseUrl": "http://127.0.0.1:8020/v1",
+        "model": "local-model",
+        "keyEnv": "",
+        "temperature": 0.4,
+        "apiKey": "",
+    },
+    {
+        "id": "local_ollama",
+        "name": "本機 Ollama",
+        "type": "openai",
+        "baseUrl": "http://127.0.0.1:11434/v1",
+        "model": "qwen2.5:14b",
+        "keyEnv": "",
+        "temperature": 0.4,
+        "apiKey": "",
+    },
+]
+
+
+def validate_llm_url(raw_url: str) -> str:
+    """Allow loopback HTTP/HTTPS for local LLMs or public HTTPS for cloud LLM APIs."""
+    cleaned = (raw_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if not host or parsed.scheme not in {"http", "https"}:
+        raise HTTPException(status_code=400, detail="無效的 LLM API 位址（需為 http:// 或 https://）")
+    if host in ALLOWED_LOOPBACK_HOSTS:
+        return cleaned
+    if parsed.scheme != "https":
+        raise HTTPException(status_code=400, detail="雲端 LLM 位址必須使用 https://（本機請用 127.0.0.1 / localhost）")
+    # Block private/link-local LAN IPs for SSRF hygiene
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise HTTPException(status_code=400, detail="基於安全邊界，禁止連線至非本機的內網 IP")
+    except ValueError:
+        pass
+    return cleaned
+
+
+def _mask_key(key: str) -> str:
+    k = (key or "").strip()
+    if not k:
+        return ""
+    if len(k) <= 8:
+        return "••••"
+    return f"{k[:4]}••••{k[-4:]}"
+
+
+def _resolve_effective_key(provider: dict[str, Any]) -> tuple[str, str]:
+    saved = str(provider.get("apiKey") or "").strip()
+    if saved:
+        return saved, "saved"
+    env_name = str(provider.get("keyEnv") or "").strip()
+    if env_name:
+        env_val = (os.environ.get(env_name) or "").strip()
+        if env_val:
+            return env_val, f"env:{env_name}"
+    return "", "none"
+
+
+def load_llm_config() -> dict[str, Any]:
+    if CONFIG_FILE.is_file():
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("providers"), list) and data["providers"]:
+                return {
+                    "activeId": str(data.get("activeId") or data["providers"][0].get("id") or "gemini"),
+                    "providers": data["providers"],
+                }
+        except Exception:
+            pass
+    return {
+        "activeId": "gemini",
+        "providers": [dict(p) for p in DEFAULT_LLM_PROVIDERS],
+    }
+
+
+def save_llm_config(cfg: dict[str, Any]) -> None:
+    STUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(CONFIG_FILE)
+
+
+def get_public_llm_config() -> dict[str, Any]:
+    cfg = load_llm_config()
+    public_providers = []
+    for p in cfg["providers"]:
+        eff_key, key_source = _resolve_effective_key(p)
+        public_providers.append(
+            {
+                "id": str(p.get("id") or ""),
+                "name": str(p.get("name") or p.get("id") or ""),
+                "type": str(p.get("type") or "openai"),
+                "baseUrl": str(p.get("baseUrl") or ""),
+                "model": str(p.get("model") or ""),
+                "keyEnv": str(p.get("keyEnv") or ""),
+                "temperature": float(p.get("temperature") if p.get("temperature") is not None else 0.4),
+                "hasKey": bool(eff_key),
+                "keySource": key_source,
+                "keyPreview": _mask_key(eff_key),
+            }
+        )
+    return {
+        "activeId": cfg["activeId"],
+        "providers": public_providers,
+    }
+
+
+def upsert_llm_provider(payload: dict[str, Any], set_active: bool = False) -> dict[str, Any]:
+    cfg = load_llm_config()
+    pid = str(payload.get("id") or "").strip()
+    if not pid:
+        raise HTTPException(status_code=400, detail="缺少供應商 id")
+    ptype = str(payload.get("type") or "openai").strip().lower()
+    if ptype not in {"openai", "gemini", "anthropic"}:
+        raise HTTPException(status_code=400, detail=f"不支援的協定類型：{ptype}")
+    base_url = validate_llm_url(str(payload.get("baseUrl") or ""))
+
+    existing = next((p for p in cfg["providers"] if p.get("id") == pid), None)
+    new_key_input = payload.get("apiKey")
+    clear_key = bool(payload.get("clearKey"))
+    if clear_key:
+        stored_key = ""
+    elif isinstance(new_key_input, str) and new_key_input.strip():
+        stored_key = new_key_input.strip()
+    else:
+        stored_key = str(existing.get("apiKey") or "") if existing else ""
+
+    record = {
+        "id": pid,
+        "name": str(payload.get("name") or pid).strip(),
+        "type": ptype,
+        "baseUrl": base_url,
+        "model": str(payload.get("model") or "").strip(),
+        "keyEnv": str(payload.get("keyEnv") or "").strip(),
+        "temperature": float(payload.get("temperature") if payload.get("temperature") is not None else 0.4),
+        "apiKey": stored_key,
+    }
+    if existing is not None:
+        idx = cfg["providers"].index(existing)
+        cfg["providers"][idx] = record
+    else:
+        cfg["providers"].append(record)
+
+    if set_active:
+        cfg["activeId"] = pid
+    save_llm_config(cfg)
+    return get_public_llm_config()
+
+
+def set_active_llm_provider(provider_id: str) -> dict[str, Any]:
+    cfg = load_llm_config()
+    if not any(p.get("id") == provider_id for p in cfg["providers"]):
+        raise HTTPException(status_code=404, detail=f"找不到供應商：{provider_id}")
+    cfg["activeId"] = provider_id
+    save_llm_config(cfg)
+    return get_public_llm_config()
+
+
+def delete_llm_provider(provider_id: str) -> dict[str, Any]:
+    cfg = load_llm_config()
+    remaining = [p for p in cfg["providers"] if p.get("id") != provider_id]
+    if not remaining:
+        raise HTTPException(status_code=400, detail="至少須保留一個 LLM 供應商")
+    cfg["providers"] = remaining
+    if cfg["activeId"] == provider_id:
+        cfg["activeId"] = remaining[0]["id"]
+    save_llm_config(cfg)
+    return get_public_llm_config()
+
+
+def resolve_provider(provider_id: str | None = None, base_url_override: str | None = None, model_override: str | None = None) -> dict[str, Any]:
+    cfg = load_llm_config()
+    target_id = (provider_id or "").strip() or cfg["activeId"]
+    found = next((p for p in cfg["providers"] if p.get("id") == target_id), None)
+    if found:
+        prov = dict(found)
+    else:
+        prov = {
+            "id": target_id or "ad_hoc",
+            "name": "臨時端點",
+            "type": "openai",
+            "baseUrl": base_url_override or "http://127.0.0.1:8020/v1",
+            "model": model_override or "local-model",
+            "keyEnv": "",
+            "temperature": 0.4,
+            "apiKey": "",
+        }
+    if base_url_override and base_url_override.strip():
+        prov["baseUrl"] = base_url_override.strip()
+    if model_override and model_override.strip():
+        prov["model"] = model_override.strip()
+    return prov
+
+
+def _post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float) -> dict[str, Any]:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json", "Accept": "application/json", **headers},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="replace")[:320]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {exc.code}: {body or exc.reason}") from exc
+    except Exception as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def call_llm_provider(
+    provider: dict[str, Any],
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    json_mode: bool = True,
+    timeout: float = 60.0,
+) -> str:
+    ptype = str(provider.get("type") or "openai").lower()
+    base = validate_llm_url(str(provider.get("baseUrl") or ""))
+    model = str(provider.get("model") or "").strip() or "local-model"
+    temp = float(provider.get("temperature") if provider.get("temperature") is not None else 0.4)
+    api_key, _ = _resolve_effective_key(provider)
+
+    if ptype == "gemini":
+        if not api_key:
+            raise RuntimeError("Google Gemini API 缺少 API Key（請於設定頁填入或設定環境變數 GEMINI_API_KEY）")
+        model_path = model if model.startswith("models/") else f"models/{model}"
+        url = f"{base}/{model_path}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
+        gen_cfg: dict[str, Any] = {"temperature": temp}
+        if json_mode:
+            gen_cfg["responseMimeType"] = "application/json"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": gen_cfg,
+        }
+        raw = _post_json(url, payload, {}, timeout)
+        candidates = raw.get("candidates") or []
+        parts = (((candidates[0] or {}).get("content") or {}).get("parts") or []) if candidates else []
+        text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
+        if not text:
+            raise RuntimeError("Gemini 回傳空白內容")
+        return text
+
+    if ptype == "anthropic":
+        if not api_key:
+            raise RuntimeError("Anthropic Claude 缺少 API Key（請於設定頁填入或設定環境變數 ANTHROPIC_API_KEY）")
+        url = base if base.endswith("/v1/messages") else f"{base}/v1/messages"
+        payload = {
+            "model": model,
+            "max_tokens": 4096,
+            "temperature": temp,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        raw = _post_json(url, payload, headers, timeout)
+        blocks = raw.get("content") or []
+        text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+        if not text:
+            raise RuntimeError("Anthropic 回傳空白內容")
+        return text
+
+    # Default: OpenAI-compatible Chat Completions (OpenAI, DeepSeek, OpenRouter, Chat Studio, llama.cpp, Ollama)
+    if base.endswith("/chat/completions"):
+        url = base
+    elif base.endswith("/v1"):
+        url = f"{base}/chat/completions"
+    else:
+        url = f"{base}/v1/chat/completions"
+
+    headers = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    payload = {
+        "model": model,
+        "temperature": temp,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    raw = _post_json(url, payload, headers, timeout)
+    content = str(((raw.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+    if not content:
+        raise RuntimeError("OpenAI 相容端點回傳空白內容")
+    return content
+
+
+def test_llm_provider(provider: dict[str, Any]) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    try:
+        reply = call_llm_provider(
+            provider,
+            "You are a concise connection check assistant.",
+            "Reply with exactly: OK",
+            json_mode=False,
+            timeout=20.0,
+        )
+        ms = int((time.perf_counter() - t0) * 1000)
+        return {
+            "ok": True,
+            "latencyMs": ms,
+            "model": provider.get("model") or "",
+            "reply": reply.strip()[:120],
+            "error": "",
+        }
+    except Exception as exc:
+        ms = int((time.perf_counter() - t0) * 1000)
+        return {
+            "ok": False,
+            "latencyMs": ms,
+            "model": provider.get("model") or "",
+            "reply": "",
+            "error": str(exc),
+        }

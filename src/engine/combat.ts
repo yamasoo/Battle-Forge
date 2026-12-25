@@ -94,7 +94,10 @@ export function tryFireWeapons(
 
     mount.turretAngle = headingTo(attacker.transform, target.transform);
 
-    if (spec.kind === 'melee' && d <= effectiveRange) {
+    const overlapRadius = (attacker.geometry.currentLength + target.geometry.currentLength) * 0.65;
+    const isOverlapping = Boolean(ctx.pack.rules.overlapBrawlEnabled) && d <= overlapRadius;
+
+    if ((spec.kind === 'melee' && d <= effectiveRange) || isOverlapping) {
       attacker.inMelee = true;
     }
 
@@ -115,10 +118,24 @@ export function tryFireWeapons(
     const leadY = target.transform.y + target.transform.vy * flightTime * 0.72;
     const aimAngle = Math.atan2(leadY - attacker.transform.y, leadX - attacker.transform.x);
 
-    const spreadRad = (spec.spreadDeg * Math.PI) / 180;
+    const cmdAttack = attacker.commanders?.mods.attackMult ?? 1.0;
+    const falloffK = ctx.pack.rules.exponentialHitFalloff ?? 0;
+    const rangeRatio = clamp(d / Math.max(1, effectiveRange), 0, 1);
+    // Exponential hit-rate falloff: high accuracy up close, steep drop near max range
+    const expHitMult = falloffK > 0 ? Math.exp(-falloffK * rangeRatio) : 1.0;
+    // Overlapping brawl prevents heavy main batteries from concentrating fire
+    const brawlPenalty =
+      isOverlapping && (spec.kind === 'shell' || spec.kind === 'plasma' || spec.kind === 'artillery')
+        ? 0.28
+        : 1.0;
+
+    const spreadRad = (spec.spreadDeg * Math.PI) / 180 * (falloffK > 0 ? 0.75 + rangeRatio * 0.85 : 1.0);
     const attackMult =
       form.modifiers.rangedAttack *
       offenseFactor *
+      cmdAttack *
+      expHitMult *
+      brawlPenalty *
       (attacker.stance.isDisordered ? ctx.pack.rules.disorderedAttackMult : 1.0);
 
     const salvo = Math.max(1, spec.salvoCount);
@@ -432,9 +449,10 @@ export function applyHitToEntity(
   const baseArcArmor = defender.stats.defenseArcs[hit.hitArc];
   const formArcMod = defForm.modifiers.defenseArc[hit.hitArc] ?? 1.0;
   const disorderedMult = defender.stance.isDisordered ? rules.disorderedDefenseMult : 1.0;
+  const cmdDef = defender.commanders?.mods.defenseMult ?? 1.0;
   const effectiveDefense = Math.max(
     1,
-    baseArcArmor * formArcMod * disorderedMult + terr.defenseBonus,
+    baseArcArmor * formArcMod * disorderedMult * cmdDef + terr.defenseBonus,
   );
 
   const penRoll = hit.penetration * ctx.rng.range(0.84, 1.18);
@@ -485,8 +503,10 @@ export function applyHitToEntity(
 
   // A shield soaks up most of the damage until it is drained
   const shielded = rules.cohesionRole === 'shield' && defender.stats.cohesion > 0;
-  const finalDamage = hit.damage * arcMult * artVuln * (shielded ? 1 - rules.shieldAbsorb : 1);
-  const finalCohesion = hit.cohesionDamage * arcMult * artVuln + hit.shockMorale;
+  const cmdMelee = hit.kind === 'melee' && attacker?.commanders ? attacker.commanders.mods.meleeMult : 1.0;
+  const cmdResilience = defender.commanders?.mods.moraleResilienceMult ?? 1.0;
+  const finalDamage = (hit.damage * cmdMelee * arcMult * artVuln * (shielded ? 1 - rules.shieldAbsorb : 1)) / Math.max(0.75, Math.sqrt(cmdDef));
+  const finalCohesion = (hit.cohesionDamage * cmdMelee * arcMult * artVuln + hit.shockMorale) / cmdResilience;
 
   defender.stats.integrity = clamp(defender.stats.integrity - finalDamage, 0, defender.stats.maxIntegrity);
   defender.stats.cohesion = clamp(defender.stats.cohesion - finalCohesion, 0, defender.stats.maxCohesion);
@@ -510,9 +530,10 @@ export function applyHitToEntity(
 
   const isFlankOrRear = hit.hitArc !== 'front' && defender.domain === 'land';
   const arcSuffix = hit.hitArc === 'rear' ? '·後方' : hit.hitArc === 'flank' ? '·側面' : '';
+  const isSpaceOpera = ctx.pack.presentation?.skin === 'space-opera';
   const floatLabel =
     hit.kind === 'melee'
-      ? '白刃肉搏'
+      ? (isSpaceOpera ? '近戰／艦載機' : '白刃肉搏')
       : isFlankOrRear
         ? `${rules.labels.flankHit}${arcSuffix}`
         : hit.kind === 'torpedo'

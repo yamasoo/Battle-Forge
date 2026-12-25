@@ -116,7 +116,8 @@ export class TacticalRenderer {
   ): void {
     const scale = camera.getScalePxPerMeter(canvasW);
     const domain = sim.pack.rules.domain;
-    const palette = getDomainPalette(domain);
+    const visualDomain = sim.pack.presentation?.skin === 'space-opera' ? 'space' : domain;
+    const palette = getDomainPalette(visualDomain);
 
     // World layers follow the camera shake; screen-space UI (minimap, indicators) does not.
     const shake = camera.getShakeOffset();
@@ -124,9 +125,9 @@ export class TacticalRenderer {
     if (shake.x !== 0 || shake.y !== 0) ctx.translate(shake.x, shake.y);
 
     // 1. Background & Terrain
-    if (domain === 'naval') {
+    if (visualDomain === 'naval') {
       drawNavalBackground(ctx, canvasW, canvasH, camera.x, camera.y, scale, sim.time, sim.scenario.terrain);
-    } else if (domain === 'land') {
+    } else if (visualDomain === 'land') {
       drawLandBackground(ctx, canvasW, canvasH, camera.x, camera.y, scale, sim.scenario.terrain);
     } else {
       drawSpaceBackground(ctx, canvasW, canvasH, camera.x, camera.y, scale, sim.scenario.terrain);
@@ -135,14 +136,17 @@ export class TacticalRenderer {
     // 1b. World boundary, safe margin and deployment zones (under the entities)
     this.drawWorldBounds(ctx, canvasW, canvasH, sim, camera, palette);
 
+    // 1c. Strategic objective zones (retreat beacons, hold points)
+    this.drawObjectiveZones(ctx, canvasW, canvasH, sim, camera, scale);
+
     // 2. Wakes / Dust / Ion Trails
     for (const ent of sim.entities) {
       if (ent.faction !== 'blue' && !sim.isEnemySpotted(ent.id)) continue;
       const nodes = this.trails.getTrail(ent.id);
       if (nodes.length === 0) continue;
-      if (domain === 'naval') {
+      if (visualDomain === 'naval') {
         drawNavalTrail(ctx, nodes, camera.x, camera.y, canvasW, canvasH, scale);
-      } else if (domain === 'land') {
+      } else if (visualDomain === 'land') {
         drawLandTrail(ctx, nodes, camera.x, camera.y, canvasW, canvasH, scale);
       } else {
         drawSpaceTrail(ctx, nodes, ent.faction, camera.x, camera.y, canvasW, canvasH, scale);
@@ -248,9 +252,9 @@ export class TacticalRenderer {
       if (p.x < -120 || p.x > canvasW + 120 || p.y < -120 || p.y > canvasH + 120) continue;
 
       const isSel = ent.id === selectedId || (divisionMode && selected !== null && ent.divisionId === selected.divisionId);
-      if (domain === 'naval') {
+      if (visualDomain === 'naval') {
         drawNavalEntity(ctx, ent, p.x, p.y, scale, isSel, sim.time);
-      } else if (domain === 'land') {
+      } else if (visualDomain === 'land') {
         drawLandEntity(ctx, ent, p.x, p.y, scale, isSel);
       } else {
         drawSpaceEntity(ctx, ent, p.x, p.y, scale, isSel);
@@ -305,8 +309,8 @@ export class TacticalRenderer {
     for (const proj of sim.projectiles) {
       const p = camera.worldToScreen(proj.x, proj.y, canvasW, canvasH);
       if (p.x < -40 || p.x > canvasW + 40 || p.y < -40 || p.y > canvasH + 40) continue;
-      if (domain === 'naval') drawNavalProjectile(ctx, proj, p.x, p.y, scale);
-      else if (domain === 'land') drawLandProjectile(ctx, proj, p.x, p.y);
+      if (visualDomain === 'naval') drawNavalProjectile(ctx, proj, p.x, p.y, scale);
+      else if (visualDomain === 'land') drawLandProjectile(ctx, proj, p.x, p.y);
       else drawSpaceProjectile(ctx, proj, p.x, p.y);
     }
 
@@ -314,8 +318,8 @@ export class TacticalRenderer {
     for (const fx of this.effects.impacts) {
       const p = camera.worldToScreen(fx.x, fx.y, canvasW, canvasH);
       if (p.x < -80 || p.x > canvasW + 80 || p.y < -80 || p.y > canvasH + 80) continue;
-      if (domain === 'naval') drawNavalImpact(ctx, fx, p.x, p.y, scale);
-      else if (domain === 'land') drawLandImpact(ctx, fx, p.x, p.y, scale);
+      if (visualDomain === 'naval') drawNavalImpact(ctx, fx, p.x, p.y, scale);
+      else if (visualDomain === 'land') drawLandImpact(ctx, fx, p.x, p.y, scale);
       else drawSpaceImpact(ctx, fx, p.x, p.y, scale);
     }
 
@@ -344,6 +348,7 @@ export class TacticalRenderer {
     if (this.options.showOffscreenIndicators && selected) {
       this.drawOffscreenIndicators(ctx, canvasW, canvasH, sim, camera, selected, palette);
     }
+    this.drawOffscreenObjectives(ctx, canvasW, canvasH, sim, camera);
 
     // 9. Minimap (drawn last, above the world and offscreen indicators)
     drawMinimap(ctx, sim, camera, selectedId);
@@ -535,6 +540,114 @@ export class TacticalRenderer {
   }
 
   /** World boundary, 120 m safe margin and (during deployment) both deployment zones. */
+  private drawObjectiveZones(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    sim: BattleSimulation,
+    camera: TacticalCamera,
+    scale: number,
+  ): void {
+    const objs = sim.scenario.objectives;
+    if (!objs || objs.length === 0) return;
+    const states = sim.getObjectiveStates();
+
+    for (const obj of objs) {
+      if ((obj.kind !== 'escort' && obj.kind !== 'hold_point') || obj.x === undefined || obj.y === undefined || !obj.radius) {
+        continue;
+      }
+      const p = camera.worldToScreen(obj.x, obj.y, w, h);
+      const rPx = Math.max(18, obj.radius * scale);
+      const isEscort = obj.kind === 'escort';
+      const st = states.find((s) => s.id === obj.id);
+      const pct = st ? Math.round(st.blue.progress * 100) : 0;
+      const stroke = isEscort ? '#34d399' : '#fbbf24';
+      const fill = isEscort ? 'rgba(52, 211, 153, 0.14)' : 'rgba(251, 191, 36, 0.14)';
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rPx, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.setLineDash([8, 6]);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.moveTo(p.x - 10, p.y);
+      ctx.lineTo(p.x + 10, p.y);
+      ctx.moveTo(p.x, p.y - 10);
+      ctx.lineTo(p.x, p.y + 10);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      const badge = `★ ${isEscort ? '撤退目標區' : '死守目標區'}：${obj.label}${pct > 0 ? ` (${pct}%)` : ''}`;
+      ctx.font = '700 12px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
+      const tw = ctx.measureText(badge).width;
+      const bx = p.x - tw / 2 - 8;
+      const by = p.y - rPx - 26;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(bx, by, tw + 16, 20);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, tw + 16, 20);
+      ctx.fillStyle = stroke;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badge, p.x, by + 10);
+      ctx.restore();
+    }
+  }
+
+  private drawOffscreenObjectives(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    sim: BattleSimulation,
+    camera: TacticalCamera,
+  ): void {
+    const objs = sim.scenario.objectives;
+    if (!objs || objs.length === 0) return;
+    const safe = indicatorSafeArea(camera.getViewport());
+    for (const obj of objs) {
+      if ((obj.kind !== 'escort' && obj.kind !== 'hold_point') || obj.x === undefined || obj.y === undefined) {
+        continue;
+      }
+      const p = camera.worldToScreen(obj.x, obj.y, w, h);
+      if (p.x >= safe.left && p.x <= safe.right && p.y >= safe.top && p.y <= safe.bottom) continue;
+      const cx = (safe.left + safe.right) * 0.5;
+      const cy = (safe.top + safe.bottom) * 0.5;
+      const ang = Math.atan2(p.y - cy, p.x - cx);
+      const ix = Math.max(safe.left + 32, Math.min(safe.right - 32, p.x));
+      const iy = Math.max(safe.top + 28, Math.min(safe.bottom - 28, p.y));
+      const distText = sim.formatDistance(dist({ x: camera.x, y: camera.y }, { x: obj.x, y: obj.y }));
+      const col = obj.kind === 'escort' ? '#34d399' : '#fbbf24';
+
+      ctx.save();
+      ctx.translate(ix, iy);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(-8, -7);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-8, 7);
+      ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.font = '700 11px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
+      ctx.fillStyle = col;
+      ctx.textAlign = ix > cx ? 'right' : 'left';
+      ctx.fillText(`★ ${obj.kind === 'escort' ? '撤退點' : '目標區'} ${distText}`, ix + (ix > cx ? -16 : 16), iy + 4);
+      ctx.restore();
+    }
+  }
+
   private drawWorldBounds(
     ctx: CanvasRenderingContext2D,
     w: number,

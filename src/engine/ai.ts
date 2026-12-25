@@ -102,20 +102,42 @@ export function computeSteeringIntent(
   allEntities: FormationEntity[],
   pack: DataPack,
 ): SteeringIntent {
-  // 1. Follow own manual waypoints (supports multi-waypoint chains!)
+  // 1. Follow own manual/synchronized division waypoints (supports multi-waypoint chains!)
   if (entity.orders.waypoints.length > 0) {
     const wp = entity.orders.waypoints[0];
     const d = dist(entity.transform, wp);
-    const arriveDist = entity.domain === 'land' ? 32 : 240;
+    const arriveDist = Math.max(entity.domain === 'land' ? 56 : 240, entity.geometry.currentLength * 0.65);
     if (d <= arriveDist) {
       entity.orders.waypoints.shift();
       if (entity.orders.waypoints.length === 0 && entity.orders.mode === 'manual') {
         return holdPosition(entity, target, pack, entity.transform.angle);
       }
     } else {
+      let throttle = entity.orders.waypoints.length === 1 && d < arriveDist * 2.5 ? 0.55 : 1.0;
+
+      // Synchronized whole-division pacing: match slowest member speed & hold back if ahead of peers
+      const peers = allEntities.filter(
+        (m) => m.alive && m.divisionId === entity.divisionId && m.orders.waypoints.length > 0,
+      );
+      if (peers.length > 1) {
+        let minMaxSpeed = entity.physics.maxSpeed;
+        let sumDist = 0;
+        for (const p of peers) {
+          if (p.physics.maxSpeed < minMaxSpeed) minMaxSpeed = p.physics.maxSpeed;
+          sumDist += dist(p.transform, p.orders.waypoints[0]);
+        }
+        const syncCap = Math.max(0.45, Math.min(1, minMaxSpeed / Math.max(1, entity.physics.maxSpeed)));
+        throttle = Math.min(throttle, syncCap);
+        const avgDist = sumDist / peers.length;
+        // If this unit is significantly ahead of the division average, ease throttle to stay abreast
+        if (d < avgDist - Math.max(45, entity.geometry.currentLength * 0.45)) {
+          throttle *= 0.55;
+        }
+      }
+
       return {
         desiredAngle: headingTo(entity.transform, wp),
-        desiredThrottle: entity.orders.waypoints.length === 1 && d < arriveDist * 2.5 ? 0.55 : 1.0,
+        desiredThrottle: throttle,
       };
     }
   }

@@ -64,7 +64,8 @@ export function updateStanceAndGeometry(
   if (entity.stance.targetId && formations[entity.stance.targetId]) {
     const target = formations[entity.stance.targetId];
     const cmdEff = getSubsystemFactor(entity, 'commandEfficiency');
-    const duration = Math.max(0.5, target.transitionDuration / Math.max(0.35, cmdEff));
+    const cmdTrans = entity.commanders?.mods.transitionMult ?? 1.0;
+    const duration = Math.max(0.4, target.transitionDuration / Math.max(0.35, cmdEff * cmdTrans));
     entity.stance.transitionProgress = clamp(
       entity.stance.transitionProgress + dt / duration,
       0,
@@ -130,7 +131,9 @@ export function updateEntityPhysics(
     cavPenalty = clamp(1 - terr.cavalryPenalty, 0.3, 1);
   }
 
-  let speedMult = form.modifiers.speed * terr.speedMult * propulsionFactor * staminaFactor * cavPenalty;
+  const cmdSpeed = entity.commanders?.mods.speedMult ?? 1.0;
+  const cmdTurn = entity.commanders?.mods.turnMult ?? 1.0;
+  let speedMult = form.modifiers.speed * terr.speedMult * propulsionFactor * staminaFactor * cavPenalty * cmdSpeed;
   if (entity.stance.isDisordered) speedMult *= 0.72;
 
   // Explicit player speed order; it sets the pace of a move, it does not start one
@@ -143,12 +146,17 @@ export function updateEntityPhysics(
   const effectiveTurnRate =
     entity.physics.turnRate *
     form.modifiers.turnRate *
+    cmdTurn *
     (0.55 + 0.45 * commandFactor) *
     getCohesionFactor(entity, rules) *
     (entity.stance.isDisordered ? 0.65 : 1.0);
 
-  // Rotate toward desiredAngle
+  // Rotate toward desiredAngle; ease forward throttle during sharp turns on directional-drag units to prevent wide circling
   const diff = angleDiff(entity.transform.angle, intent.desiredAngle);
+  if (entity.physics.dragMode === 'directional' && Math.abs(diff) > 0.72 && throttle > 0.15) {
+    const turnScale = clamp(Math.cos(diff) * 0.75 + 0.25, 0.14, 1);
+    throttle *= turnScale;
+  }
   const maxStep = effectiveTurnRate * dt;
   const deltaAngle = clamp(diff, -maxStep, maxStep);
   entity.transform.angularVelocity = deltaAngle / Math.max(dt, 1e-5);

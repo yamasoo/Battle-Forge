@@ -19,6 +19,7 @@ export type InputAction =
   | 'toggle_ai'
   | 'cycle_stance'
   | 'clear_target'
+  | 'toggle_dock'
   | 'escape';
 
 export type InputZone = 'map' | 'minimap';
@@ -67,6 +68,7 @@ export function resolveActionKey(key: string, code: string): InputAction | null 
     case 'KeyB': return 'cycle_speed';
     case 'KeyT': return 'toggle_append';
     case 'KeyR': return 'clear_waypoints';
+    case 'KeyC': return 'toggle_dock';
     case 'Escape': return 'escape';
     default: break;
   }

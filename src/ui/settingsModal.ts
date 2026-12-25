@@ -1,5 +1,6 @@
 import type { DataPack } from '../types';
 import { parseDataPack } from '../engine/forgeStore';
+import { isZipBytes, readBfPackArchive } from '../engine/bfpack';
 import type { RenderOptions } from '../render/renderer';
 import type { GameSettings } from '../app/settings';
 import { h } from './dom';
@@ -43,8 +44,44 @@ export function openSettingsModal(params: SettingsModalParams): void {
 
   const jsonArea = h('textarea', {
     className: 'bf-textarea',
-    placeholder: '貼上自訂 DataPack JSON（含 rules / formations / weapons / templates / scenarios）…',
+    placeholder: '貼上自訂 DataPack JSON，或點擊「匯入 .bfpack / .json 檔」…',
   }) as HTMLTextAreaElement;
+
+  const fileInput = h('input', {
+    type: 'file',
+    accept: '.bfpack,.zip,.json',
+    style: { display: 'none' },
+    onChange: async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+      try {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let parsedPack: DataPack | null = null;
+        let errors: string[] = [];
+        if (isZipBytes(buf) || file.name.toLowerCase().endsWith('.bfpack')) {
+          const res = readBfPackArchive(buf);
+          parsedPack = res.pack;
+          errors = res.errors;
+        } else {
+          const text = new TextDecoder('utf-8').decode(buf);
+          const res = parseDataPack(JSON.parse(text));
+          parsedPack = res.pack;
+          errors = res.errors;
+        }
+        if (!parsedPack) {
+          const more = errors.length > 3 ? `（另有 ${errors.length - 3} 項）` : '';
+          params.onNotify(`檔案驗證失敗：${errors.slice(0, 3).join('；')}${more}`);
+          return;
+        }
+        params.onImportPack(parsedPack);
+        params.onNotify(`已載入資料包：${parsedPack.rules.title}`);
+        close();
+      } catch (err) {
+        params.onNotify(`讀取檔案失敗：${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+  }) as HTMLInputElement;
 
   const makeToggle = (label: string, desc: string, checked: boolean, onChange: (v: boolean) => void) => {
     const cb = h('input', {
@@ -171,16 +208,25 @@ export function openSettingsModal(params: SettingsModalParams): void {
       h(
         'div',
         { className: 'bf-field-desc' },
-        `Space 開始作戰／暫停 · 1–4 速度（1x／2x／5x／15x）· Tab 下一我軍 · F 跟隨 · Home 全局 · ${SHORTCUT_HINTS.pan} 平移 · ${SHORTCUT_HINTS.zoom} 縮放 · Q／E 分隊陣型 · V 分隊／單一指揮 · B 航速 · T 轉折點模式 · R 清除航路 · H 停火 · G AI 接管 · X 態勢 · Del 解除目標 · Esc 關閉轉折點模式。開啟設定視窗時戰鬥會自動暫停。`,
+        `Space 開始作戰／暫停 · 1–4 速度（0.5x／1x／2x／5x）· Tab 下一我軍 · F 跟隨 · Home 全局 · ${SHORTCUT_HINTS.pan} 平移 · ${SHORTCUT_HINTS.zoom} 縮放 · Q／E 分隊陣型 · V 分隊／單一指揮 · B 航速 · T 轉折點模式 · R 清除航路 · H 停火 · G AI 接管 · X 態勢 · Del 解除目標 · Esc 關閉轉折點模式。開啟設定視窗時戰鬥會自動暫停。`,
       ),
     ),
     h(
       'div',
       { className: 'bf-field' },
-      h('div', { className: 'bf-field-label' }, 'JSON 資料包匯出／匯入（Data-Driven）'),
+      h('div', { className: 'bf-field-label' }, '資料包匯出／匯入（JSON / .bfpack）'),
+      fileInput,
       h(
         'div',
         { className: 'bf-btn-row' },
+        h(
+          'button',
+          {
+            className: 'bf-icon-btn',
+            onClick: () => fileInput.click(),
+          },
+          '⬆ 匯入 .bfpack / .json 檔',
+        ),
         h(
           'button',
           {

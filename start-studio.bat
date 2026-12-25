@@ -1,0 +1,102 @@
+@echo off
+chcp 65001 >nul
+cd /d "%~dp0"
+title Battle-Forge Studio
+set PYTHONIOENCODING=utf-8
+set PYTHONUTF8=1
+
+rem NOTE: keep this file UTF-8 (no BOM) with CRLF line endings.
+rem ASCII-only comments: non-ASCII remarks get split by cmd in some code pages.
+rem
+rem Options:
+rem   BF_VENV      = override virtualenv path (default: .venv inside project folder)
+rem   BF_PORT      = override local Studio port (default: 8780)
+rem   --setup-only = create venv and install Python deps, then exit
+rem   --build      = force frontend rebuild via npm.cmd run build before launch
+rem   --no-open    = do not auto-open browser window
+
+set "SETUP_ONLY=0"
+set "FORCE_BUILD=0"
+for %%A in (%*) do (
+  if /I "%%~A"=="--setup-only" set "SETUP_ONLY=1"
+  if /I "%%~A"=="--build" set "FORCE_BUILD=1"
+)
+
+if defined BF_VENV (
+  set "VENV=%BF_VENV%"
+) else (
+  set "VENV=%~dp0.venv"
+)
+
+rem 1. Detect or create Python virtualenv
+if not exist "%VENV%\Scripts\python.exe" (
+  echo [setup] Virtualenv not found. Creating: %VENV%
+  where py >nul 2>nul && (py -3 -m venv "%VENV%") || (python -m venv "%VENV%")
+  if not exist "%VENV%\Scripts\python.exe" (
+    echo [error] Python 3.10+ not found. Please install Python first: https://www.python.org/downloads/
+    if "%SETUP_ONLY%"=="0" pause
+    exit /b 1
+  )
+  echo [setup] Upgrading pip...
+  "%VENV%\Scripts\python.exe" -m pip install --upgrade pip >nul
+)
+
+rem 2. Install or update Python dependencies when requirements.txt changes
+set "STAMP=%VENV%\requirements.installed"
+fc /b requirements.txt "%STAMP%" >nul 2>nul
+if errorlevel 1 (
+  echo [setup] Installing Python dependencies from requirements.txt...
+  "%VENV%\Scripts\python.exe" -m pip install -r requirements.txt
+  if errorlevel 1 (
+    echo [error] Python package install failed. Check your network and try again.
+    if "%SETUP_ONLY%"=="0" pause
+    exit /b 1
+  )
+  copy /y requirements.txt "%STAMP%" >nul
+)
+
+if "%SETUP_ONLY%"=="1" (
+  echo [setup] Virtualenv is ready: %VENV%
+  exit /b 0
+)
+
+rem 3. Ensure frontend dist bundle exists (build if missing or --build requested)
+set "NEED_BUILD=0"
+if not exist "dist\studio.html" set "NEED_BUILD=1"
+if not exist "dist\index.html" set "NEED_BUILD=1"
+if "%FORCE_BUILD%"=="1" set "NEED_BUILD=1"
+
+if "%NEED_BUILD%"=="1" (
+  echo [build] Building Battle-Forge Studio and Runtime frontend...
+  where npm.cmd >nul 2>nul
+  if errorlevel 1 (
+    echo [error] npm.cmd not found. Install Node.js 18+ to build frontend assets.
+    pause
+    exit /b 1
+  )
+  if not exist "node_modules" (
+    echo [build] Installing Node packages...
+    call npm.cmd install
+    if errorlevel 1 (
+      echo [error] npm install failed.
+      pause
+      exit /b 1
+    )
+  )
+  call npm.cmd run build
+  if errorlevel 1 (
+    echo [error] Frontend build failed.
+    pause
+    exit /b 1
+  )
+)
+
+rem 4. Launch local loopback Studio server
+echo [run] venv: %VENV%
+"%VENV%\Scripts\python.exe" studio_server.py %*
+set "EXIT_CODE=%ERRORLEVEL%"
+if not "%EXIT_CODE%"=="0" (
+  echo [exit] Studio exited with code %EXIT_CODE%
+  pause
+)
+exit /b %EXIT_CODE%

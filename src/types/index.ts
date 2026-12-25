@@ -139,6 +139,8 @@ export interface FormationEntity {
   tag?: string;
   /** Detection radius in logical meters for the player-side fog of war. */
   visionRange: number;
+  /** Optional resolved Fleet + Division commanders and their combined multipliers. */
+  commanders?: EntityCommanders;
 }
 
 export interface FormationModifiers {
@@ -260,6 +262,10 @@ export interface DomainRules {
     aiAuto: string;
   };
   terrainRules: Record<TerrainKind, TerrainModifiers>;
+  /** Optional exponential hit/damage falloff factor k in exp(-k * d/range). */
+  exponentialHitFalloff?: number;
+  /** When true, overlapping opposing units suffer heavy main-gun penalty and enter close-quarters brawl. */
+  overlapBrawlEnabled?: boolean;
 }
 
 export interface UnitTemplate {
@@ -277,6 +283,37 @@ export interface UnitTemplate {
   visionRange?: number;
 }
 
+export interface CommanderSpec {
+  id: string;
+  name: string;
+  title?: string;
+  tier: 'fleet' | 'division';
+  faction: FactionId;
+  leadership: number;
+  command: number;
+  attack: number;
+  defense: number;
+  mobility: number;
+  melee: number;
+  bio?: string;
+}
+
+export interface CommanderModifiers {
+  attackMult: number;
+  defenseMult: number;
+  speedMult: number;
+  turnMult: number;
+  transitionMult: number;
+  meleeMult: number;
+  moraleResilienceMult: number;
+}
+
+export interface EntityCommanders {
+  fleet?: CommanderSpec;
+  division?: CommanderSpec;
+  mods: CommanderModifiers;
+}
+
 export interface ScenarioUnitSpawn {
   id: string;
   name: string;
@@ -291,6 +328,8 @@ export interface ScenarioUnitSpawn {
   stanceId?: string;
   /** Free-form role tag; escort objectives match it via unitTag. */
   tag?: string;
+  /** Optional division/unit commander ID referencing DataPack.commanders. */
+  commanderId?: string;
 }
 
 export interface ScenarioConfig {
@@ -301,6 +340,8 @@ export interface ScenarioConfig {
   domain: DomainId;
   terrain: TerrainPatch[];
   units: ScenarioUnitSpawn[];
+  /** Optional fleet-level commanders affecting all units on each side. */
+  fleetCommanders?: { blue?: string; red?: string };
   /** Optional victory conditions; when absent the battle ends only by annihilation. */
   objectives?: ObjectiveConfig[];
   /** Battle clock limit in simulated seconds; when reached the stronger side wins. */
@@ -352,12 +393,93 @@ export interface ObjectiveState {
 
 export type BattleEndReason = 'elimination' | 'objective' | 'time_limit';
 
+export type AssetKind = 'background' | 'sprite' | 'portrait' | 'bgm' | 'sfx';
+export type AssetSource = 'inline' | 'pack' | 'ns' | 'vn' | 'as';
+
+export interface AssetRef {
+  id: string;
+  kind: AssetKind;
+  uri: string;
+  mimeType?: string;
+  source?: AssetSource;
+  label?: string;
+}
+
+export interface TermPack {
+  id: string;
+  name: string;
+  ui?: Record<string, string>;
+  domains?: Partial<Record<DomainId, string>>;
+  factions?: { blue?: string; red?: string };
+  units?: Record<string, string>;
+}
+
+export type PresentationSkin = 'default' | 'space-opera' | 'parchment' | 'crt';
+
+export interface PackPresentation {
+  skin?: PresentationSkin;
+  termPackId?: string;
+  backgrounds?: Record<string, string>;
+  unitSprites?: Record<string, string>;
+  bgm?: {
+    menu?: string;
+    deploy?: string;
+    battle?: string;
+    climax?: string;
+    victory?: string;
+    defeat?: string;
+  };
+  sfxProfile?: string;
+}
+
+export interface CampaignChapterSpec {
+  id: string;
+  title: string;
+  scenarioId: string;
+  unlockAfter?: string[];
+  briefing?: string;
+  debriefWin?: string;
+  debriefLose?: string;
+  seed?: number;
+}
+
+export interface CampaignSpec {
+  id: string;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  chapters: CampaignChapterSpec[];
+}
+
+export interface BfPackManifest {
+  formatVersion: string;
+  title: string;
+  domain: DomainId;
+  exportedAt: string;
+  scenarioCount: number;
+  campaignCount: number;
+  assetCount: number;
+  packFile: string;
+}
+
 export interface DataPack {
+  /** Optional pack format version (e.g. 'bfpack-1.0'); omitted in legacy packs. */
+  formatVersion?: string;
   rules: DomainRules;
   formations: Record<string, FormationPreset>;
   weapons: Record<string, WeaponSpec>;
   templates: Record<string, UnitTemplate>;
   scenarios: ScenarioConfig[];
+  /** Optional multi-chapter campaigns referencing scenarios in this pack. */
+  campaigns?: CampaignSpec[];
+  /** Optional catalog of art/audio assets referenced by presentation or scenarios. */
+  assets?: Record<string, AssetRef>;
+  /** Optional terminology override packs for reskinning UI/faction/unit labels. */
+  termPacks?: Record<string, TermPack>;
+  /** Optional presentation settings (skin, active termPack, backgrounds, sprites, BGM). */
+  presentation?: PackPresentation;
+  /** Optional roster of fleet & division commanders. */
+  commanders?: Record<string, CommanderSpec>;
 }
 
 export interface Projectile {

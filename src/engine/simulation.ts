@@ -20,10 +20,11 @@ import { computeSteeringIntent, pickBestTarget } from './ai';
 import { resolveUnitState, tryFireWeapons, updateProjectiles, type CombatContext } from './combat';
 import { getDivisionFlagship, getDivisionFormationLabel } from './division';
 import { clamp, dist, headingTo, SeededRng } from './math';
+import { resolveEntityCommanders } from './commanders';
 import { compareRemainingStrength, evaluateObjectives, updateHoldProgress } from './objectives';
 import { separateUnits, startStanceTransition, updateEntityPhysics, type SteeringIntent } from './physics';
 
-export type SimSpeed = 1 | 2 | 5 | 15;
+export type SimSpeed = 0.5 | 1 | 2 | 5 | 15;
 
 const MORALE_WAVER_RATIO = 0.35;
 const MORALE_WAVER_SECONDS = 2;
@@ -100,6 +101,8 @@ export class BattleSimulation {
     const roleIdx = divCounter.get(u.divisionId) ?? 0;
     divCounter.set(u.divisionId, roleIdx + 1);
     const visionRange = (tpl.visionRange ?? this.pack.rules.defaultVisionRange) * (this.scenario.visionMultiplier ?? 1);
+    const fleetCmdId = this.scenario.fleetCommanders?.[u.faction];
+    const commanders = resolveEntityCommanders(this.pack, u.faction, fleetCmdId, u.commanderId);
 
     return {
       id: u.id,
@@ -178,6 +181,7 @@ export class BattleSimulation {
       },
       tag: u.tag,
       visionRange,
+      commanders,
     };
   }
 
@@ -578,17 +582,35 @@ export class BattleSimulation {
     if (applyToDivision) {
       const flagship = getDivisionFlagship(ent.divisionId, this.entities) ?? ent;
       const members = this.getDivisionMembers(ent.divisionId);
-      // Flagship follows the multi-waypoint path; subordinates keep formation relative to flagship!
+      const prevFlagRef =
+        appendWaypoint && flagship.orders.waypoints.length > 0
+          ? flagship.orders.waypoints[flagship.orders.waypoints.length - 1]
+          : { x: flagship.transform.x, y: flagship.transform.y };
+
       flagship.orders.mode = 'manual';
       if (appendWaypoint) {
         flagship.orders.waypoints.push({ x: point.x, y: point.y });
       } else {
         flagship.orders.waypoints = [{ x: point.x, y: point.y }];
       }
+
+      // Synchronize whole-division movement: every member receives an offset waypoint
+      // preserving the fleet's current spread so the entire division moves together as one block.
       for (const m of members) {
         if (m.id !== flagship.id) {
           m.orders.mode = 'division';
-          m.orders.waypoints = [];
+          const prevMemberRef =
+            appendWaypoint && m.orders.waypoints.length > 0
+              ? m.orders.waypoints[m.orders.waypoints.length - 1]
+              : { x: m.transform.x, y: m.transform.y };
+          const dx = prevMemberRef.x - prevFlagRef.x;
+          const dy = prevMemberRef.y - prevFlagRef.y;
+          const shifted = { x: point.x + dx, y: point.y + dy };
+          if (appendWaypoint) {
+            m.orders.waypoints.push(shifted);
+          } else {
+            m.orders.waypoints = [shifted];
+          }
         }
       }
       this.eventBus.emit({

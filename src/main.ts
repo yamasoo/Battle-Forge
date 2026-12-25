@@ -2,15 +2,18 @@ import './styles/app.css';
 import './styles/phase2-hud.css';
 import { getDataPack } from './data';
 import { SfxEngine } from './audio/sfx';
+import { BgmPlayer } from './audio/bgm';
 import { buildReportJson, computeMvp, isKeyEvent, selectHighlights } from './app/battleReport';
 import { buildReplaySearch, buildReplayUrl, parseReplayParams } from './app/replay';
 import { loadGameSettings, saveGameSettings } from './app/settings';
 import { countEnemyLosses, loadRecords, recordBattleOutcome, saveRecords } from './app/records';
+import { recordChapterVictory } from './app/campaignProgress';
+import { evaluateStrategicResult } from './app/strategicRating';
 import { DIVISION_FORMATIONS, getDivisionFlagship } from './engine/division';
 import {
-  clearPackOverride,
   cloneDataPack,
   loadPackOverride,
+  parseDataPack,
   savePackOverride,
   validateScenario,
 } from './engine/forgeStore';
@@ -21,14 +24,24 @@ import { TacticalCamera } from './render/camera';
 import { TacticalRenderer } from './render/renderer';
 import { minimapRect, minimapToWorld } from './render/minimap';
 import { h } from './ui/dom';
-import { ForgeView } from './ui/forgeView';
 import { openResultPanel } from './ui/resultPanel';
+import { openTitleScreen, type PlayMode } from './ui/titleScreen';
 import { TacticalHud } from './ui/hud';
 import { openSettingsModal } from './ui/settingsModal';
 import { openTutorial, shouldShowTutorial } from './ui/tutorial';
 import { InputController, type InputAction } from './ui/input';
+import { dockModeLabel } from './ui/dockState';
 import { resolveMapClick } from './app/mapClick';
-import type { CombatEvent, DataPack, DomainId, FormationEntity, ScenarioConfig, SpeedOrder } from './types';
+import type {
+  CampaignChapterSpec,
+  CampaignSpec,
+  CombatEvent,
+  DataPack,
+  DomainId,
+  FormationEntity,
+  ScenarioConfig,
+  SpeedOrder,
+} from './types';
 
 function showToast(msg: string): void {
   const el = h('div', { className: 'bf-toast' }, msg);
@@ -37,7 +50,21 @@ function showToast(msg: string): void {
 }
 
 function getEffectivePack(domain: DomainId): DataPack {
+  const embedded = (window as unknown as { __BF_EMBEDDED_PACK__?: unknown }).__BF_EMBEDDED_PACK__;
+  if (embedded) {
+    const parsed = parseDataPack(embedded);
+    if (parsed.pack && parsed.pack.rules.domain === domain) {
+      return parsed.pack;
+    }
+  }
   return loadPackOverride(domain) ?? cloneDataPack(getDataPack(domain));
+}
+
+function getEmbeddedInitialPack(): DataPack | null {
+  const embedded = (window as unknown as { __BF_EMBEDDED_PACK__?: unknown }).__BF_EMBEDDED_PACK__;
+  if (!embedded) return null;
+  const parsed = parseDataPack(embedded);
+  return parsed.pack;
 }
 
 function bootstrap(): void {
@@ -56,16 +83,25 @@ function bootstrap(): void {
   const sfx = new SfxEngine();
   sfx.setVolume(gameSettings.volume);
   sfx.setMuted(gameSettings.muted);
+  const bgm = new BgmPlayer();
+  bgm.setVolume(gameSettings.volume);
+  bgm.setMuted(gameSettings.muted);
 
   const replay = parseReplayParams(window.location.search);
-  let activePack: DataPack = getEffectivePack(replay?.domain ?? 'naval');
+  const embeddedPack = getEmbeddedInitialPack();
+  const standaloneMode = Boolean(embeddedPack);
+  let activePack: DataPack =
+    replay
+      ? getEffectivePack(replay.domain)
+      : (embeddedPack ?? getEffectivePack('naval'));
   const startScenario =
     (replay ? activePack.scenarios.find((s) => s.id === replay.scenarioId) : undefined) ?? activePack.scenarios[0];
-  let currentSeed = replay?.seed ?? 2026;
-  // The workshop works on its own copy; the battle on screen changes only on launch
-  let forgePack: DataPack = activePack;
-  let simBehindForge: BattleSimulation | null = null;
-  let wasPaused = false;
+  let playMode: PlayMode = activePack.campaigns && activePack.campaigns.length > 0 ? 'campaign' : 'single';
+  let activeCampaign: CampaignSpec | null = activePack.campaigns?.[0] ?? null;
+  let activeChapter: CampaignChapterSpec | null =
+    activeCampaign?.chapters.find((c) => c.scenarioId === startScenario.id) ?? activeCampaign?.chapters[0] ?? null;
+  let closeTitleScreen: (() => void) | null = null;
+  let currentSeed = replay?.seed ?? activeChapter?.seed ?? 2026;
   let closeResult: (() => void) | null = null;
   let resultOpen = false;
   let resultAutoOpened = false;
@@ -108,9 +144,14 @@ function bootstrap(): void {
     pack.scenarios.some((s) => s.id === scenario.id);
 
   const syncReplayUrl = (pack: DataPack, scenario: ScenarioConfig) => {
+    if (standaloneMode || window.location.protocol === 'file:') return;
     if (!isBuiltInScenario(pack, scenario)) return;
-    const search = buildReplaySearch(pack.rules.domain, scenario.id, currentSeed);
-    window.history.replaceState(null, '', `${window.location.pathname}?${search}`);
+    try {
+      const search = buildReplaySearch(pack.rules.domain, scenario.id, currentSeed);
+      window.history.replaceState(null, '', `${window.location.pathname}?${search}`);
+    } catch {
+      // ignore history errors under restricted origins
+    }
   };
 
   const copyText = (text: string) => {
@@ -147,7 +188,34 @@ function bootstrap(): void {
     selectedId = sim.entities.find((e) => e.faction === 'blue')?.id ?? null;
     appendWaypointMode = false;
     syncReplayUrl(pack, scenario);
+    syncStandaloneHeader();
     showToast(`已展開會戰：${scenario.name}`);
+  };
+
+  const showTitleScreen = (canResume: boolean) => {
+    closeTitleScreen?.();
+    closeResult?.();
+    closeResult = null;
+    resultOpen = false;
+    hud.hideHover();
+    const restorePause = canResume ? pauseForModal() : null;
+    closeTitleScreen = openTitleScreen({
+      pack: activePack,
+      initialMode: playMode,
+      canResume,
+      onStartScenario: ({ scenario, mode, campaign, chapter, seed }) => {
+        closeTitleScreen = null;
+        playMode = mode;
+        activeCampaign = campaign ?? activePack.campaigns?.[0] ?? null;
+        activeChapter = chapter ?? activeCampaign?.chapters.find((c) => c.scenarioId === scenario.id) ?? null;
+        launchScenario(activePack, scenario, seed);
+        bgm.playForContext(activePack, 'deploy');
+      },
+      onResume: () => {
+        closeTitleScreen = null;
+        restorePause?.();
+      },
+    });
   };
 
   const switchDomain = (domain: DomainId) => {
@@ -166,12 +234,14 @@ function bootstrap(): void {
   };
 
   const openForge = () => {
-    forgePack = cloneDataPack(activePack);
-    simBehindForge = sim;
-    wasPaused = sim.paused;
-    sim.paused = true;
     hud.hideHover();
-    forgeView.open('scenarios');
+    const studioUrl = './studio.html#/scenarios';
+    if (window.self !== window.top) {
+      window.open(studioUrl, '_blank', 'noopener');
+      showToast('已於新分頁開啟 Battle-Forge Studio');
+      return;
+    }
+    window.location.href = studioUrl;
   };
 
   const showResult = () => {
@@ -205,18 +275,63 @@ function bootstrap(): void {
       URL.revokeObjectURL(url);
       showToast('已下載戰報 JSON');
     };
+    const evaluation = evaluateStrategicResult(outcome, sim.entities);
+    let nextChapter: CampaignChapterSpec | null = null;
+    let nextScenario: ScenarioConfig | null = null;
+    let isFinalCampaignClear = false;
+    const chapterForDebrief =
+      activeChapter && activeChapter.scenarioId === scenario.id
+        ? activeChapter
+        : activePack.campaigns?.[0]?.chapters.find((c) => c.scenarioId === scenario.id) ?? null;
+    if (playMode === 'campaign' && activeCampaign && chapterForDebrief && outcome.winner === 'blue') {
+      const idx = activeCampaign.chapters.findIndex((c) => c.id === chapterForDebrief.id);
+      if (idx >= 0 && idx + 1 < activeCampaign.chapters.length) {
+        nextChapter = activeCampaign.chapters[idx + 1];
+        nextScenario = activePack.scenarios.find((s) => s.id === nextChapter!.scenarioId) ?? null;
+      } else if (idx >= 0 && idx === activeCampaign.chapters.length - 1) {
+        isFinalCampaignClear = true;
+      }
+    }
+    const debriefText =
+      outcome.winner === 'blue'
+        ? chapterForDebrief?.debriefWin
+        : outcome.winner === 'red'
+          ? chapterForDebrief?.debriefLose
+          : undefined;
+    const campaignClearedBanner =
+      isFinalCampaignClear && activeCampaign
+        ? `🏆 恭喜通關《${activeCampaign.title}》全部 ${activeCampaign.chapters.length} 場戰役！`
+        : undefined;
+
     closeResult = openResultPanel({
       outcome,
       scenarioName: scenario.name,
       seed: currentSeed,
-      replayUrl,
+      replayUrl: standaloneMode ? null : replayUrl,
       highlights,
       mvp,
       stars: currentStars,
       newBest: newBestRecord,
+      evaluation,
+      debriefText,
+      campaignClearedBanner,
+      nextChapterLabel: nextChapter ? `▶ 下一戰：${nextChapter.title}` : undefined,
+      hideForge: standaloneMode,
+      onNextChapter:
+        nextChapter && nextScenario && activeCampaign
+          ? () => {
+              activeChapter = nextChapter;
+              launchScenario(activePack, nextScenario!, nextChapter!.seed);
+              bgm.playForContext(activePack, 'deploy');
+            }
+          : undefined,
+      onReturnToTitle:
+        standaloneMode || Boolean(activePack.campaigns?.length)
+          ? () => showTitleScreen(false)
+          : undefined,
       onRestart: () => launchScenario(activePack, sim.scenario),
       onOpenForge: openForge,
-      onCopyReplay: () => copyText(replayUrl ?? window.location.href),
+      onCopyReplay: standaloneMode ? undefined : () => copyText(replayUrl ?? window.location.href),
       onExportReport: downloadReport,
       onFocusPoint: (x, y) => {
         camera.mode = 'overview';
@@ -246,6 +361,17 @@ function bootstrap(): void {
     currentStars = recorded.stars;
     newBestRecord = recorded.newBestStars;
     saveRecords(recorded.state);
+    if (outcome.winner === 'blue') bgm.playForContext(activePack, 'victory');
+    else if (outcome.winner === 'red') bgm.playForContext(activePack, 'defeat');
+    if (outcome.winner === 'blue' && activePack.campaigns) {
+      for (const camp of activePack.campaigns) {
+        for (const ch of camp.chapters) {
+          if (ch.scenarioId === sim.scenario.id) {
+            recordChapterVictory(camp.id, ch.id, currentStars);
+          }
+        }
+      }
+    }
   };
 
   const showTutorialCard = () => {
@@ -346,6 +472,7 @@ function bootstrap(): void {
     if (sim.phase !== 'deployment') return;
     autoPauseResumeAt = 0;
     sim.startBattle();
+    bgm.playForContext(activePack, 'battle');
     showToast('會戰開始');
   };
 
@@ -371,10 +498,10 @@ function bootstrap(): void {
   const handleAction = (action: InputAction) => {
     switch (action) {
       case 'pause_or_start': startOrTogglePause(); break;
-      case 'speed_1': setSpeed(1); break;
-      case 'speed_2': setSpeed(2); break;
-      case 'speed_3': setSpeed(5); break;
-      case 'speed_4': setSpeed(15); break;
+      case 'speed_1': setSpeed(0.5); break;
+      case 'speed_2': setSpeed(1); break;
+      case 'speed_3': setSpeed(2); break;
+      case 'speed_4': setSpeed(5); break;
       case 'next_unit': selectNextUnit(); break;
       case 'follow': camera.setMode('follow', sim, selectedId); break;
       case 'overview': camera.setMode('overview', sim, selectedId); break;
@@ -390,41 +517,36 @@ function bootstrap(): void {
       case 'toggle_ai': toggleAiAuto(); break;
       case 'cycle_stance': cycleStance(); break;
       case 'clear_target': clearTargetOrder(); break;
+      case 'toggle_dock': {
+        const nextMode = hud.cycleDockMode();
+        showToast(`指揮面板：${dockModeLabel(nextMode)}`);
+        break;
+      }
       case 'escape': setAppendMode(false); break;
     }
   };
 
-  const forgeView = new ForgeView({
-    getPack: () => forgePack,
-    onSwitchDomain: (domain) => {
-      forgePack = domain === activePack.rules.domain ? cloneDataPack(activePack) : getEffectivePack(domain);
-    },
-    onLaunchScenario: (scenario) => {
-      launchScenario(cloneDataPack(forgePack), scenario);
-    },
-    onPackMutated: (pack) => {
-      if (pack.rules.domain === activePack.rules.domain) activePack = cloneDataPack(pack);
-      const saved = savePackOverride(pack.rules.domain, pack);
-      if (!saved.ok) showToast(`本機儲存失敗：${saved.error ?? '未知錯誤'}。請立即到設定下載 JSON 備份`);
-    },
-    onResetDomainPack: () => {
-      const domain = forgePack.rules.domain;
-      clearPackOverride(domain);
-      forgePack = cloneDataPack(getDataPack(domain));
-      if (domain === activePack.rules.domain) activePack = cloneDataPack(forgePack);
-      showToast('已還原此領域為預設資料包');
-    },
-    onClose: () => {
-      // Back to the same battle: restore its state; a newly launched one just runs
-      if (sim === simBehindForge) sim.paused = wasPaused;
-    },
-    onNotify: showToast,
-  });
+  let hudReady = false;
+  let cssW = window.innerWidth;
+  let cssH = window.innerHeight;
+  let hud!: TacticalHud;
+  const updateViewport = () => {
+    if (!hudReady) return;
+    camera.setViewport(cssW, cssH, hud.topbar.offsetHeight, hud.dock.offsetHeight);
+  };
+  const syncStandaloneHeader = () => {
+    if (!hudReady) return;
+    const modeLabel = playMode === 'campaign' ? '破關模式' : '單一戰役';
+    hud.setStandaloneHeader(sim.scenario.name, modeLabel, Boolean(activePack.campaigns?.length));
+  };
 
-  const hud = new TacticalHud(container, {
-    onOpenResult: showResult,
-    onStartBattle: startBattle,
-    onOpenSettings: () => {
+  hud = new TacticalHud(
+    container,
+    {
+      onOpenResult: showResult,
+      onStartBattle: startBattle,
+      onOpenTitleScreen: () => showTitleScreen(true),
+      onOpenSettings: () => {
       const restorePause = pauseForModal();
       hud.hideHover();
       openSettingsModal({
@@ -445,6 +567,8 @@ function bootstrap(): void {
           saveGameSettings(next);
           sfx.setVolume(next.volume);
           sfx.setMuted(next.muted);
+          bgm.setVolume(next.volume);
+          bgm.setMuted(next.muted);
         },
         formatDistance: (m) => sim.formatDistance(m),
         onRestart: () => {
@@ -461,6 +585,7 @@ function bootstrap(): void {
       });
     },
     onOpenForge: openForge,
+    onDockResize: () => updateViewport(),
     onSwitchDomain: (domain) => {
       if (domain === sim.pack.rules.domain) return;
       switchDomain(domain);
@@ -483,17 +608,19 @@ function bootstrap(): void {
     onClearWaypoints: clearWaypoints,
     onToggleAiAuto: toggleAiAuto,
     onCycleSpeedOrder: cycleSpeedOrder,
-    onToggleHoldFire: toggleHoldFire,
-    onCycleStance: cycleStance,
-    onClearTarget: clearTargetOrder,
-  });
+      onToggleHoldFire: toggleHoldFire,
+      onCycleStance: cycleStance,
+      onClearTarget: clearTargetOrder,
+    },
+    {
+      standalone: standaloneMode,
+      hasCampaign: Boolean(activePack.campaigns?.length),
+    },
+  );
 
+  hudReady = true;
+  syncStandaloneHeader();
   // Resize canvas with devicePixelRatio
-  let cssW = window.innerWidth;
-  let cssH = window.innerHeight;
-  const updateViewport = () => {
-    camera.setViewport(cssW, cssH, hud.topbar.offsetHeight, hud.dock.offsetHeight);
-  };
   const resize = () => {
     cssW = window.innerWidth;
     cssH = window.innerHeight;
@@ -694,9 +821,11 @@ function bootstrap(): void {
       }
     }
 
+    // Comfortable tactical pacing for human play (headless tests still call sim.step directly)
+    const REALTIME_PACE_SCALE = 0.28;
     const timeScale = slowMoRemaining > 0 ? 0.35 : 1;
     if (slowMoRemaining > 0) slowMoRemaining = Math.max(0, slowMoRemaining - realDt);
-    const steps = sim.advanceRealTime(realDt * timeScale);
+    const steps = sim.advanceRealTime(realDt * timeScale * REALTIME_PACE_SCALE);
     processNewEvents();
     if (steps > 0) {
       renderer.trails.update(sim.entities, steps * sim.fixedDt);
@@ -729,7 +858,11 @@ function bootstrap(): void {
   }
 
   requestAnimationFrame(loop);
-  if (shouldShowTutorial()) openTutorial();
+  if (standaloneMode && !replay) {
+    showTitleScreen(false);
+  } else if (shouldShowTutorial()) {
+    openTutorial();
+  }
 }
 
 bootstrap();

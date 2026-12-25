@@ -19,12 +19,67 @@ export function drawSpaceBackground(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Parallax starfield
-  ctx.fillStyle = palette.starfield;
-  for (let i = 0; i < 70; i++) {
-    const sx = (((i * 997 - camX * 0.02) % w) + w) % w;
-    const sy = (((i * 613 - camY * 0.02) % h) + h) % h;
-    ctx.fillRect(sx, sy, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1);
+  // Deep-space nebula bands (subtle galactic star-chart glow)
+  const nebulae = [
+    { x: w * 0.24, y: h * 0.3, r: Math.max(w, h) * 0.38, col: 'rgba(56, 189, 248, 0.08)' },
+    { x: w * 0.74, y: h * 0.66, r: Math.max(w, h) * 0.42, col: 'rgba(139, 92, 246, 0.09)' },
+    { x: w * 0.52, y: h * 0.48, r: Math.max(w, h) * 0.32, col: 'rgba(30, 64, 175, 0.07)' },
+  ];
+  for (const n of nebulae) {
+    const ox = (((n.x - camX * 0.006) % (w * 1.4)) + w * 1.4) % (w * 1.4) - w * 0.2;
+    const oy = (((n.y - camY * 0.006) % (h * 1.4)) + h * 1.4) % (h * 1.4) - h * 0.2;
+    const rg = ctx.createRadialGradient(ox, oy, 10, ox, oy, n.r);
+    rg.addColorStop(0, n.col);
+    rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // Subtle tactical star-chart grid
+  const gridStepWorld = 600;
+  const gridStepPx = gridStepWorld * scale;
+  if (gridStepPx >= 28) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+    ctx.lineWidth = 1;
+    const startX = Math.floor((camX - w / (2 * scale)) / gridStepWorld) * gridStepWorld;
+    const endX = camX + w / (2 * scale);
+    for (let gx = startX; gx <= endX; gx += gridStepWorld) {
+      const sx = (gx - camX) * scale + w * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, h);
+      ctx.stroke();
+    }
+    const startY = Math.floor((camY - h / (2 * scale)) / gridStepWorld) * gridStepWorld;
+    const endY = camY + h / (2 * scale);
+    for (let gy = startY; gy <= endY; gy += gridStepWorld) {
+      const sy = (gy - camY) * scale + h * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(w, sy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Multi-layer parallax starfield (distant dust, mid stars, bright navigational stars)
+  for (let i = 0; i < 160; i++) {
+    const layer = i % 3;
+    const parallax = layer === 0 ? 0.012 : layer === 1 ? 0.025 : 0.045;
+    const sx = (((i * 997 + layer * 211 - camX * parallax) % w) + w) % w;
+    const sy = (((i * 613 + layer * 389 - camY * parallax) % h) + h) % h;
+    if (layer === 2 && i % 9 === 0) {
+      ctx.fillStyle = i % 18 === 0 ? 'rgba(186, 230, 253, 0.85)' : 'rgba(254, 240, 138, 0.78)';
+      ctx.fillRect(sx - 1, sy - 1, 2.5, 2.5);
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.28)';
+      ctx.fillRect(sx - 4, sy, 8.5, 0.8);
+      ctx.fillRect(sx, sy - 4, 0.8, 8.5);
+    } else {
+      ctx.fillStyle = layer === 0 ? 'rgba(148, 163, 184, 0.42)' : palette.starfield;
+      const sz = layer === 0 ? 1 : layer === 1 ? 1.5 : 2;
+      ctx.fillRect(sx, sy, sz, sz);
+    }
   }
 
   for (const t of terrain) {
@@ -37,9 +92,12 @@ export function drawSpaceBackground(
     ctx.rotate(t.angle ?? 0);
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    if (t.kind === 'nebula') {
+    if (t.kind === 'nebula' || t.kind === 'forest') {
       ctx.fillStyle = palette.terrain.nebula.fill;
+      ctx.strokeStyle = 'rgba(167, 139, 250, 0.35)';
+      ctx.lineWidth = 1.2;
       ctx.fill();
+      ctx.stroke();
     } else {
       ctx.fillStyle = palette.terrain.asteroid.fill;
       ctx.strokeStyle = palette.terrain.asteroid.stroke;

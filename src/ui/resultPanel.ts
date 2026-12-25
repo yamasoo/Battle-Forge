@@ -1,5 +1,6 @@
 import type { BattleOutcome, CombatEvent, SideSummary } from '../types';
 import type { MvpSummary } from '../app/battleReport';
+import type { StrategicEvaluation } from '../app/strategicRating';
 import { formatStars } from '../app/records';
 import { h } from './dom';
 import { trapModal } from './modal';
@@ -13,7 +14,14 @@ export interface ResultPanelParams {
   mvp?: MvpSummary | null;
   stars?: number;
   newBest?: boolean;
+  evaluation?: StrategicEvaluation;
+  debriefText?: string;
+  campaignClearedBanner?: string;
+  nextChapterLabel?: string;
+  hideForge?: boolean;
   onRestart: () => void;
+  onNextChapter?: () => void;
+  onReturnToTitle?: () => void;
   onOpenForge: () => void;
   onCopyReplay?: () => void;
   onExportReport?: () => void;
@@ -137,8 +145,30 @@ export function openResultPanel(params: ResultPanelParams): () => void {
       params.seed !== undefined
         ? h('div', { className: 'bf-field-desc bf-result-seed' }, `種子：${params.seed}`)
         : null,
+      params.campaignClearedBanner
+        ? h('div', { className: 'bf-debrief-box victory' }, params.campaignClearedBanner)
+        : null,
+      params.debriefText
+        ? h(
+            'div',
+            { className: `bf-debrief-box ${outcome.winner === 'blue' ? 'victory' : outcome.winner === 'red' ? 'defeat' : ''}` },
+            params.debriefText,
+          )
+        : null,
       sideRow('我方', outcome.blue),
       sideRow('敵方', outcome.red),
+      params.evaluation
+        ? h(
+            'div',
+            { className: 'bf-field-row' },
+            h('div', { className: 'bf-field-label' }, `戰略評價：${params.evaluation.grade} 級（${params.evaluation.score} 分）`),
+            h(
+              'div',
+              { className: 'bf-field-desc' },
+              `目的達成 ${Math.round(params.evaluation.objectiveRate * 100)}% · 殺傷比 ${params.evaluation.killRatio}x · 生存率 ${Math.round(params.evaluation.survivalRate * 100)}%（殘存 ${params.evaluation.blueShipsRemaining.toLocaleString()}/${params.evaluation.blueShipsInitial.toLocaleString()}）— ${params.evaluation.verdict}`,
+            ),
+          )
+        : null,
       ...objectiveRows,
       params.mvp
         ? h(
@@ -160,8 +190,12 @@ export function openResultPanel(params: ResultPanelParams): () => void {
       h(
         'div',
         { className: 'bf-btn-row' },
-        action('再打一場', true, params.onRestart),
-        action('前往工坊', false, params.onOpenForge),
+        params.onNextChapter
+          ? action(params.nextChapterLabel ?? '▶ 進入下一場戰役', true, params.onNextChapter)
+          : null,
+        action('再打一場', !params.onNextChapter, params.onRestart),
+        params.onReturnToTitle ? action('🏠 戰役選單', false, params.onReturnToTitle) : null,
+        params.hideForge ? null : action('前往工坊', false, params.onOpenForge),
         action('查看戰場', false),
       ),
     ),

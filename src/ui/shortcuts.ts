@@ -15,6 +15,7 @@ export const SHORTCUT_HINTS = {
   stance: 'X',
   clearWaypoints: 'R',
   clearTarget: 'Del',
+  toggleDock: 'C',
 } as const;
 
 export type ShortcutHintId = keyof typeof SHORTCUT_HINTS;

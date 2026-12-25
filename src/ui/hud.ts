@@ -6,15 +6,19 @@ import { MOUNT_ARCS } from '../engine/weapons';
 import type { CombatEvent, DomainId, FormationEntity, SpeedOrder } from '../types';
 import type { CameraMode, TacticalCamera } from '../render/camera';
 import { clearChildren, h } from './dom';
+import { resolveFactionLabel } from '../app/termPack';
 import { buildWeaponStatus, type WeaponBlocker } from './inspectInfo';
 import { cohesionBar, displayedTroopCount, resolveUnitStatus } from './phase2Info';
 import { withHint } from './shortcuts';
+import { type DockMode, dockModeLabel, loadDockMode, nextDockMode, saveDockMode } from './dockState';
 
 export interface HudCallbacks {
   onOpenResult: () => void;
   onStartBattle: () => void;
   onOpenSettings: () => void;
   onOpenForge: () => void;
+  onOpenTitleScreen?: () => void;
+  onDockResize?: () => void;
   onSwitchDomain: (domain: DomainId) => void;
   onSetPaused: (paused: boolean) => void;
   onSetSpeed: (speed: SimSpeed) => void;
@@ -85,6 +89,10 @@ export class TacticalHud {
   private countBlueEl: HTMLElement;
   private countRedEl: HTMLElement;
   private domainBtns = new Map<DomainId, HTMLButtonElement>();
+  private titleMenuBtn: HTMLButtonElement | null = null;
+  private standaloneTitleEl: HTMLElement | null = null;
+  private standaloneModeTagEl: HTMLElement | null = null;
+  private standalone: boolean;
   private pauseBtn: HTMLButtonElement;
   private speedBtns = new Map<SimSpeed, HTMLButtonElement>();
   private camBtns = new Map<CameraMode, HTMLButtonElement>();
@@ -93,6 +101,10 @@ export class TacticalHud {
   private unitTabsEl: HTMLElement;
   private unitInfoEl: HTMLElement;
   private cmdRowEl: HTMLElement;
+  private dockBarEl: HTMLElement;
+  private dockSummaryEl: HTMLElement;
+  private dockModeBtns = new Map<DockMode, HTMLButtonElement>();
+  private dockMode: DockMode = loadDockMode();
   private cmdBtns: Record<CommandId, HTMLButtonElement>;
   private unitTabs = new Map<string, { btn: HTMLButtonElement; fill: HTMLElement }>();
   private unitTabKey = '';
@@ -110,34 +122,66 @@ export class TacticalHud {
 
   private cb: HudCallbacks;
 
-  constructor(root: HTMLElement, callbacks: HudCallbacks) {
+  constructor(
+    root: HTMLElement,
+    callbacks: HudCallbacks,
+    options?: { standalone?: boolean; hasCampaign?: boolean },
+  ) {
     this.cb = callbacks;
     this.root = root;
+    this.standalone = Boolean(options?.standalone);
 
     this.clockTimeEl = h('div', { className: 'bf-clock-time' }, '00:00');
     this.countBlueEl = h('span', { className: 'bf-count-blue' }, '我方 0');
     this.countRedEl = h('span', { className: 'bf-count-red' }, '敵方 0');
 
-    const domains: Array<{ id: DomainId; label: string }> = [
-      { id: 'naval', label: '海戰' },
-      { id: 'land', label: '地面會戰' },
-      { id: 'space', label: '宇宙戰' },
-    ];
-    const domainSeg = h('div', { className: 'bf-glass bf-segmented' });
-    for (const d of domains) {
-      const btn = h(
-        'button',
-        {
-          className: 'bf-seg-btn',
-          'aria-label': `切換至${d.label}`,
-          'aria-pressed': 'false',
-          onClick: () => this.cb.onSwitchDomain(d.id),
-        },
-        d.label,
+    let topCenterContent: HTMLElement;
+    if (this.standalone) {
+      this.standaloneModeTagEl = h('span', { className: 'bf-standalone-mode-tag' }, '破關模式');
+      this.standaloneTitleEl = h('span', null, '');
+      topCenterContent = h(
+        'div',
+        { className: 'bf-glass bf-standalone-banner' },
+        this.standaloneModeTagEl,
+        this.standaloneTitleEl,
       );
-      this.domainBtns.set(d.id, btn);
-      domainSeg.appendChild(btn);
+    } else {
+      const domains: Array<{ id: DomainId; label: string }> = [
+        { id: 'naval', label: '海戰' },
+        { id: 'land', label: '地面會戰' },
+        { id: 'space', label: '宇宙戰' },
+      ];
+      const domainSeg = h('div', { className: 'bf-glass bf-segmented' });
+      for (const d of domains) {
+        const btn = h(
+          'button',
+          {
+            className: 'bf-seg-btn',
+            'aria-label': `切換至${d.label}`,
+            'aria-pressed': 'false',
+            onClick: () => this.cb.onSwitchDomain(d.id),
+          },
+          d.label,
+        );
+        this.domainBtns.set(d.id, btn);
+        domainSeg.appendChild(btn);
+      }
+      topCenterContent = domainSeg;
     }
+
+    this.titleMenuBtn = this.cb.onOpenTitleScreen
+      ? (h(
+          'button',
+          {
+            className: 'bf-icon-btn',
+            title: '返回戰役主選單（破關模式／單一戰役）',
+            'aria-label': '戰役主選單',
+            style: { display: this.standalone || options?.hasCampaign ? '' : 'none' },
+            onClick: () => this.cb.onOpenTitleScreen?.(),
+          },
+          this.standalone ? '🏠 戰役選單' : '★ 戰役選單',
+        ) as HTMLButtonElement)
+      : null;
 
     this.pauseBtn = h(
       'button',
@@ -151,7 +195,7 @@ export class TacticalHud {
       '⏸',
     );
     const speedSeg = h('div', { className: 'bf-glass bf-segmented' }, this.pauseBtn);
-    for (const spd of [1, 2, 5, 15] as SimSpeed[]) {
+    for (const spd of [0.5, 1, 2, 5] as SimSpeed[]) {
       const btn = h(
         'button',
         { className: 'bf-seg-btn', 'aria-label': `設定速度 ${spd}x`, 'aria-pressed': 'false', onClick: () => this.cb.onSetSpeed(spd) },
@@ -173,8 +217,14 @@ export class TacticalHud {
       h(
         'div',
         { className: 'bf-top-left' },
-        h('button', { className: 'bf-icon-btn', title: '設定與 JSON 資料包', 'aria-label': '設定與 JSON 資料包', onClick: () => this.cb.onOpenSettings() }, '☰'),
-        h('button', { className: 'bf-icon-btn', title: '開啟作戰大廳、DIY 編輯器與武器圖鑑', 'aria-label': '工坊', onClick: () => this.cb.onOpenForge() }, '⚒ 工坊'),
+        h('button', { className: 'bf-icon-btn', title: this.standalone ? '遊戲設定' : '設定與 JSON 資料包', 'aria-label': '遊戲設定', onClick: () => this.cb.onOpenSettings() }, '☰'),
+        this.titleMenuBtn,
+        this.standalone
+          ? null
+          : h('button', { className: 'bf-icon-btn', title: '開啟快速作戰大廳與自由編隊', 'aria-label': '快速大廳', onClick: () => this.cb.onOpenForge() }, '⚒ 編隊'),
+        this.standalone
+          ? null
+          : h('a', { className: 'bf-icon-btn', href: './studio.html', target: '_blank', rel: 'noopener', title: '開啟獨立三欄工坊（Battle-Forge Studio）', 'aria-label': '開啟獨立工坊', style: { textDecoration: 'none' } }, 'Studio'),
         h(
           'div',
           { className: 'bf-glass bf-clock-box' },
@@ -182,7 +232,7 @@ export class TacticalHud {
           h('div', { className: 'bf-clock-counts' }, this.countBlueEl, this.countRedEl),
         ),
       ),
-      h('div', { className: 'bf-top-center' }, domainSeg),
+      h('div', { className: 'bf-top-center' }, topCenterContent),
       h('div', { className: 'bf-top-right' }, this.reportBtn, speedSeg),
     );
 
@@ -265,9 +315,35 @@ export class TacticalHud {
       '會戰已結束 — 點擊右上方「戰報」可重看結算',
     );
 
+    this.dockSummaryEl = h('div', { className: 'bf-dock-summary' }, '未選取單位');
+    const dockModes: DockMode[] = ['collapsed', 'compact', 'full'];
+    const dockModeSeg = h('div', { className: 'bf-dock-mode-seg' });
+    for (const m of dockModes) {
+      const btn = h(
+        'button',
+        {
+          className: `bf-dock-mode-btn ${this.dockMode === m ? 'active' : ''}`,
+          title: withHint(`切換指揮列：${dockModeLabel(m)}`, 'toggleDock'),
+          'aria-label': `指揮列模式：${dockModeLabel(m)}`,
+          'aria-pressed': String(this.dockMode === m),
+          onClick: () => this.setDockMode(m),
+        },
+        dockModeLabel(m),
+      );
+      this.dockModeBtns.set(m, btn);
+      dockModeSeg.appendChild(btn);
+    }
+    this.dockBarEl = h(
+      'div',
+      { className: 'bf-dock-bar' },
+      this.dockSummaryEl,
+      dockModeSeg,
+    );
+
     this.dock = h(
       'div',
-      { className: 'bf-dock' },
+      { className: 'bf-dock', dataset: { mode: this.dockMode } },
+      this.dockBarEl,
       this.unitTabsEl,
       this.endedNoteEl,
       this.unitInfoEl,
@@ -286,6 +362,51 @@ export class TacticalHud {
       this.dock,
       this.hoverCard,
     );
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => this.syncDockHeight(true));
+      ro.observe(this.dock);
+    }
+    this.syncDockHeight(false);
+  }
+
+  public getDockMode(): DockMode {
+    return this.dockMode;
+  }
+
+  public setDockMode(mode: DockMode): void {
+    this.dockMode = mode;
+    this.dock.dataset.mode = mode;
+    saveDockMode(mode);
+    for (const [m, btn] of this.dockModeBtns) {
+      btn.classList.toggle('active', m === mode);
+      btn.setAttribute('aria-pressed', String(m === mode));
+    }
+    this.syncDockHeight();
+  }
+
+  public cycleDockMode(): DockMode {
+    const next = nextDockMode(this.dockMode);
+    this.setDockMode(next);
+    return next;
+  }
+
+  private syncDockHeight(notify = true): void {
+    const hPx = Math.round(this.dock.offsetHeight || 0);
+    if (hPx > 0) {
+      this.root.style.setProperty('--bf-dock-h', `${hPx}px`);
+    }
+    if (notify) {
+      this.cb.onDockResize?.();
+    }
+  }
+
+  public setStandaloneHeader(scenarioTitle: string, modeLabel: string, hasCampaign: boolean): void {
+    if (this.standaloneTitleEl) this.standaloneTitleEl.textContent = scenarioTitle;
+    if (this.standaloneModeTagEl) this.standaloneModeTagEl.textContent = modeLabel;
+    if (this.titleMenuBtn && !this.standalone) {
+      this.titleMenuBtn.style.display = hasCampaign ? '' : 'none';
+    }
   }
 
   public update(
@@ -306,8 +427,8 @@ export class TacticalHud {
     const limit = sim.scenario.timeLimitSec;
     this.clockTimeEl.textContent =
       limit !== undefined && limit > 0 ? `${formatClock(sim.time)} / ${formatClock(limit)}` : formatClock(sim.time);
-    this.countBlueEl.textContent = `我方 ${counts.blueAlive}`;
-    this.countRedEl.textContent = `敵方 ${counts.redAlive}`;
+    this.countBlueEl.textContent = `${resolveFactionLabel(sim.pack, 'blue')} ${counts.blueAlive}`;
+    this.countRedEl.textContent = `${resolveFactionLabel(sim.pack, 'red')} ${counts.redAlive}`;
 
     for (const [d, btn] of this.domainBtns) {
       btn.classList.toggle('active', d === rules.domain);
@@ -390,9 +511,27 @@ export class TacticalHud {
         'div',
         { className: 'bf-hover-head' },
         h('span', { className: 'bf-hover-name' }, entity.name),
-        h('span', { className: `bf-hover-faction ${entity.faction}` }, entity.faction === 'blue' ? '我方' : '敵方'),
+        h('span', { className: `bf-hover-faction ${entity.faction}` }, resolveFactionLabel(sim.pack, entity.faction)),
       ),
       h('div', { className: 'bf-hover-class' }, entity.classLabel),
+      ...(entity.commanders
+        ? [
+            h(
+              'div',
+              { className: 'bf-hover-class' },
+              [
+                entity.commanders.fleet
+                  ? `總指揮：${entity.commanders.fleet.name}${entity.commanders.fleet.title ? `（${entity.commanders.fleet.title}）` : ''}`
+                  : '',
+                entity.commanders.division
+                  ? `分艦隊：${entity.commanders.division.name}${entity.commanders.division.title ? `（${entity.commanders.division.title}）` : ''}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ｜ '),
+            ),
+          ]
+        : []),
       h(
         'div',
         { className: 'bf-hover-row' },
@@ -406,12 +545,13 @@ export class TacticalHud {
       ),
     );
     if (stats.troopCount !== undefined) {
+      const isSpaceOpera = sim.pack.presentation?.skin === 'space-opera';
       this.hoverCard.append(
         h(
           'div',
           { className: 'bf-hover-row' },
-          h('span', null, '兵力'),
-          h('span', { className: 'bf-hover-value' }, `${stats.troopCount}`),
+          h('span', null, isSpaceOpera ? '艦數' : '兵力'),
+          h('span', { className: 'bf-hover-value' }, isSpaceOpera ? `${stats.troopCount.toLocaleString()} 艘` : `${stats.troopCount}`),
         ),
       );
     }
@@ -576,7 +716,8 @@ export class TacticalHud {
       fill.style.background = hpPct > 65 ? 'var(--ok)' : hpPct > 35 ? 'var(--warn)' : 'var(--err)';
       const status = resolveUnitStatus(u, rules);
       const troops = displayedTroopCount(u);
-      const label = `${u.name}：${status.text}${troops !== undefined ? `，兵力 ${troops}` : ''}`;
+      const isSpaceOpera = sim.pack.presentation?.skin === 'space-opera';
+      const label = `${u.name}：${status.text}${troops !== undefined ? (isSpaceOpera ? `，艦數 ${troops} 艘` : `，兵力 ${troops}`) : ''}`;
       if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
       const title = `${u.name} — ${status.text}`;
       if (btn.title !== title) btn.title = title;
@@ -593,11 +734,17 @@ export class TacticalHud {
     this.cmdRowEl.style.display = ent && !sim.outcome ? '' : 'none';
     if (!ent) {
       clearChildren(this.unitInfoEl);
-        return;
+      this.dockSummaryEl.textContent = '未選取單位';
+      return;
     }
 
     const rules = sim.pack.rules;
     const unitStatus = resolveUnitStatus(ent, rules);
+    const hpPctSummary = Math.round(Math.max(0, Math.min(1, ent.stats.integrity / Math.max(1, ent.stats.maxIntegrity))) * 100);
+    const summaryText = `${ent.name}（${ent.classLabel}）· ${unitStatus.text} · 結構 ${hpPctSummary}% · 士氣 ${Math.round(ent.stats.cohesion)}%`;
+    if (this.dockSummaryEl.textContent !== summaryText) {
+      this.dockSummaryEl.textContent = summaryText;
+    }
     const terrain = getTerrainModifiersAt(rules, sim.scenario.terrain, ent.transform.x, ent.transform.y);
     const terrainDetail = describeTerrainModifiers(terrain.modifiers);
 
@@ -616,7 +763,9 @@ export class TacticalHud {
       h(
         'span',
         { className: 'bf-cohesion-label' },
-        troopCount !== undefined ? `兵力 ${troopCount} · 士氣` : '士氣／護盾',
+        troopCount !== undefined
+          ? (sim.pack.presentation?.skin === 'space-opera' ? `艦數 ${troopCount.toLocaleString()} 艘 · 士氣` : `兵力 ${troopCount} · 士氣`)
+          : '士氣／護盾',
       ),
       h(
         'div',

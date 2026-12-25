@@ -1,9 +1,19 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  base: './',
   server: {
     host: '127.0.0.1',
     port: 5173,
+  },
+  build: {
+    rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        studio: resolve(__dirname, 'studio.html'),
+      },
+    },
   },
   test: {
     environment: 'node',

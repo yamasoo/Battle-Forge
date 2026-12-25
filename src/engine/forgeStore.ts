@@ -14,6 +14,9 @@ import { getDataPack } from '../data';
 import { divisionSlotOffset } from './division';
 
 const STORAGE_PREFIX = 'battle_forge_pack_v1_';
+export const CURRENT_PACK_FORMAT_VERSION = 'bfpack-1.0';
+const VALID_ASSET_KINDS = new Set(['background', 'sprite', 'portrait', 'bgm', 'sfx']);
+const VALID_SKINS = new Set(['default', 'space-opera', 'parchment', 'crt']);
 
 export function cloneDataPack(pack: DataPack): DataPack {
   return JSON.parse(JSON.stringify(pack)) as DataPack;
@@ -147,6 +150,113 @@ function validateDataPack(pack: DataPack, reference: DomainRules): string[] {
   pack.scenarios.forEach((sc, i) => {
     guard(`劇本 ${sc?.name ?? i + 1}`, () => validateScenario(pack, sc));
   });
+
+  // Optional Stage C fields — completely backward-compatible when omitted.
+  if (pack.formatVersion !== undefined && (typeof pack.formatVersion !== 'string' || pack.formatVersion.trim() === '')) {
+    errors.push('formatVersion 必須是非空字串');
+  }
+
+  const scenarioIds = new Set(pack.scenarios.map((s) => s.id));
+
+  if (pack.assets !== undefined) {
+    if (!isRecord(pack.assets)) {
+      errors.push('assets 必須是物件');
+    } else {
+      for (const [id, asset] of Object.entries(pack.assets)) {
+        guard(`資產 ${id}`, () => {
+          if (!isRecord(asset)) return ['內容無效'];
+          const e: string[] = [];
+          if (asset.id !== id) e.push('id 與鍵名不一致');
+          if (typeof asset.kind !== 'string' || !VALID_ASSET_KINDS.has(asset.kind)) {
+            e.push(`不支援的資產類型：${String(asset.kind ?? '')}`);
+          }
+          if (typeof asset.uri !== 'string' || asset.uri.trim() === '') {
+            e.push('缺少有效 uri');
+          }
+          return e;
+        });
+      }
+    }
+  }
+
+  if (pack.termPacks !== undefined) {
+    if (!isRecord(pack.termPacks)) {
+      errors.push('termPacks 必須是物件');
+    } else {
+      for (const [id, tp] of Object.entries(pack.termPacks)) {
+        guard(`名詞包 ${id}`, () => {
+          if (!isRecord(tp)) return ['內容無效'];
+          const e: string[] = [];
+          if (tp.id !== id) e.push('id 與鍵名不一致');
+          if (typeof tp.name !== 'string' || tp.name.trim() === '') e.push('缺少名稱');
+          return e;
+        });
+      }
+    }
+  }
+
+  if (pack.presentation !== undefined) {
+    guard('presentation', () => {
+      if (!isRecord(pack.presentation)) return ['必須是物件'];
+      const e: string[] = [];
+      const pres = pack.presentation;
+      if (pres.skin !== undefined && (typeof pres.skin !== 'string' || !VALID_SKINS.has(pres.skin))) {
+        e.push(`不支援的 skin：${String(pres.skin)}`);
+      }
+      if (pres.termPackId !== undefined && pres.termPackId !== '') {
+        if (typeof pres.termPackId !== 'string') {
+          e.push('termPackId 必須是字串');
+        } else if (!pack.termPacks || !pack.termPacks[pres.termPackId]) {
+          e.push(`找不到指定的名詞包：${pres.termPackId}`);
+        }
+      }
+      return e;
+    });
+  }
+
+  if (pack.campaigns !== undefined) {
+    if (!Array.isArray(pack.campaigns)) {
+      errors.push('campaigns 必須是陣列');
+    } else {
+      const campIds = new Set<string>();
+      pack.campaigns.forEach((camp, idx) => {
+        guard(`戰役 ${camp?.title ?? idx + 1}`, () => {
+          if (!isRecord(camp)) return ['內容無效'];
+          const e: string[] = [];
+          if (typeof camp.id !== 'string' || camp.id.trim() === '' || campIds.has(camp.id)) {
+            e.push('戰役 id 重複或空白');
+          } else {
+            campIds.add(camp.id);
+          }
+          if (typeof camp.title !== 'string' || camp.title.trim() === '') e.push('缺少戰役標題');
+          if (!Array.isArray(camp.chapters) || camp.chapters.length === 0) {
+            e.push('至少需要一個章節');
+          } else {
+            const chIds = new Set<string>();
+            for (const ch of camp.chapters) {
+              if (!isRecord(ch)) {
+                e.push('章節內容無效');
+                continue;
+              }
+              if (typeof ch.id !== 'string' || ch.id.trim() === '' || chIds.has(ch.id)) {
+                e.push(`章節 id 重複或空白：${String(ch.id ?? '')}`);
+              } else {
+                chIds.add(ch.id);
+              }
+              if (typeof ch.title !== 'string' || ch.title.trim() === '') {
+                e.push(`章節 ${String(ch.id ?? '')} 缺少標題`);
+              }
+              if (typeof ch.scenarioId !== 'string' || !scenarioIds.has(ch.scenarioId)) {
+                e.push(`章節 ${String(ch.id ?? '')} 指向不存在的劇本：${String(ch.scenarioId ?? '')}`);
+              }
+            }
+          }
+          return e;
+        });
+      });
+    }
+  }
+
   return errors;
 }
 
