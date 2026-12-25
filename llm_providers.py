@@ -2,7 +2,9 @@
 
 Supports cloud LLM APIs (Google Gemini, OpenAI, Anthropic Claude, DeepSeek, OpenRouter, custom
 OpenAI-compatible endpoints) and local loopback servers (Chat Studio / llama.cpp / Ollama).
-Secrets are stored strictly in local `.studio/llm_config.json` (git-ignored) and never exported.
+API keys are stored ONLY in the OS Keyring under the project-scoped service namespace
+`battle-forge-studio` (or read from project-scoped env `BF_LLM_<ID>_API_KEY`) and are NEVER
+written in plaintext to `.studio/llm_config.json` or exported packages.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -19,10 +22,18 @@ from typing import Any
 
 from fastapi import HTTPException
 
+try:
+    import keyring  # type: ignore[import-untyped]
+    from keyring.errors import PasswordDeleteError  # type: ignore[import-untyped]
+except Exception:  # pragma: no cover - optional fallback when keyring not yet installed
+    keyring = None  # type: ignore[assignment]
+    PasswordDeleteError = Exception  # type: ignore[assignment,misc]
+
 ROOT_DIR = Path(__file__).resolve().parent
 STUDIO_DIR = ROOT_DIR / ".studio"
 CONFIG_FILE = STUDIO_DIR / "llm_config.json"
 
+KEYRING_SERVICE = "battle-forge-studio"
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 DEFAULT_LLM_PROVIDERS: list[dict[str, Any]] = [
@@ -129,10 +140,72 @@ def _mask_key(key: str) -> str:
     return f"{k[:4]}••••{k[-4:]}"
 
 
+def _project_env_name(provider_id: str) -> str:
+    clean = re.sub(r"[^A-Za-z0-9]+", "_", (provider_id or "").strip()).strip("_").upper() or "CUSTOM"
+    return f"BF_LLM_{clean}_API_KEY"
+
+
+def _keyring_account(provider_id: str) -> str:
+    return f"llm:{(provider_id or '').strip()}"
+
+
+def is_keyring_available() -> bool:
+    if keyring is None:
+        return False
+    try:
+        kr = keyring.get_keyring()
+        return kr is not None and "fail" not in kr.__class__.__name__.lower()
+    except Exception:
+        return False
+
+
+def _keyring_get(provider_id: str) -> str:
+    if not is_keyring_available():
+        return ""
+    try:
+        val = keyring.get_password(KEYRING_SERVICE, _keyring_account(provider_id))
+        return (val or "").strip()
+    except Exception:
+        return ""
+
+
+def _keyring_set(provider_id: str, secret: str) -> None:
+    if not is_keyring_available():
+        env_var = _project_env_name(provider_id)
+        raise HTTPException(
+            status_code=503,
+            detail=f"系統 Keyring 尚未就緒（請重啟 start-studio.bat 安裝 keyring，或改用專案專用環境變數 {env_var}）",
+        )
+    try:
+        keyring.set_password(KEYRING_SERVICE, _keyring_account(provider_id), secret)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"寫入系統 Keyring 失敗：{exc}") from exc
+
+
+def _keyring_delete(provider_id: str) -> None:
+    if not is_keyring_available():
+        return
+    try:
+        keyring.delete_password(KEYRING_SERVICE, _keyring_account(provider_id))
+    except PasswordDeleteError:
+        pass
+    except Exception:
+        pass
+
+
 def _resolve_effective_key(provider: dict[str, Any]) -> tuple[str, str]:
-    saved = str(provider.get("apiKey") or "").strip()
-    if saved:
-        return saved, "saved"
+    pid = str(provider.get("id") or "").strip()
+    # 1. Project-scoped OS Keyring (highest priority, isolated to battle-forge-studio)
+    if pid:
+        kr_val = _keyring_get(pid)
+        if kr_val:
+            return kr_val, f"keyring:{KEYRING_SERVICE}"
+    # 2. Project-scoped environment variable (e.g. BF_LLM_GEMINI_API_KEY)
+    proj_env = _project_env_name(pid)
+    proj_val = (os.environ.get(proj_env) or "").strip()
+    if proj_val:
+        return proj_val, f"env:{proj_env}"
+    # 3. Optional generic fallback env (e.g. GEMINI_API_KEY) if configured
     env_name = str(provider.get("keyEnv") or "").strip()
     if env_name:
         env_val = (os.environ.get(env_name) or "").strip()
@@ -167,17 +240,20 @@ def save_llm_config(cfg: dict[str, Any]) -> None:
 
 def get_public_llm_config() -> dict[str, Any]:
     cfg = load_llm_config()
+    kr_ok = is_keyring_available()
     public_providers = []
     for p in cfg["providers"]:
+        pid = str(p.get("id") or "")
         eff_key, key_source = _resolve_effective_key(p)
         public_providers.append(
             {
-                "id": str(p.get("id") or ""),
-                "name": str(p.get("name") or p.get("id") or ""),
+                "id": pid,
+                "name": str(p.get("name") or pid),
                 "type": str(p.get("type") or "openai"),
                 "baseUrl": str(p.get("baseUrl") or ""),
                 "model": str(p.get("model") or ""),
                 "keyEnv": str(p.get("keyEnv") or ""),
+                "projectEnv": _project_env_name(pid),
                 "temperature": float(p.get("temperature") if p.get("temperature") is not None else 0.4),
                 "hasKey": bool(eff_key),
                 "keySource": key_source,
@@ -186,6 +262,8 @@ def get_public_llm_config() -> dict[str, Any]:
         )
     return {
         "activeId": cfg["activeId"],
+        "keyringAvailable": kr_ok,
+        "keyringService": KEYRING_SERVICE,
         "providers": public_providers,
     }
 
@@ -204,12 +282,11 @@ def upsert_llm_provider(payload: dict[str, Any], set_active: bool = False) -> di
     new_key_input = payload.get("apiKey")
     clear_key = bool(payload.get("clearKey"))
     if clear_key:
-        stored_key = ""
+        _keyring_delete(pid)
     elif isinstance(new_key_input, str) and new_key_input.strip():
-        stored_key = new_key_input.strip()
-    else:
-        stored_key = str(existing.get("apiKey") or "") if existing else ""
+        _keyring_set(pid, new_key_input.strip())
 
+    # Never store plaintext apiKey in .studio/llm_config.json
     record = {
         "id": pid,
         "name": str(payload.get("name") or pid).strip(),
@@ -218,7 +295,6 @@ def upsert_llm_provider(payload: dict[str, Any], set_active: bool = False) -> di
         "model": str(payload.get("model") or "").strip(),
         "keyEnv": str(payload.get("keyEnv") or "").strip(),
         "temperature": float(payload.get("temperature") if payload.get("temperature") is not None else 0.4),
-        "apiKey": stored_key,
     }
     if existing is not None:
         idx = cfg["providers"].index(existing)
@@ -246,6 +322,7 @@ def delete_llm_provider(provider_id: str) -> dict[str, Any]:
     remaining = [p for p in cfg["providers"] if p.get("id") != provider_id]
     if not remaining:
         raise HTTPException(status_code=400, detail="至少須保留一個 LLM 供應商")
+    _keyring_delete(provider_id)
     cfg["providers"] = remaining
     if cfg["activeId"] == provider_id:
         cfg["activeId"] = remaining[0]["id"]

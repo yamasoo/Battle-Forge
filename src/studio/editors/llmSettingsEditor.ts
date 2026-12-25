@@ -9,6 +9,7 @@ export interface PublicLlmProvider {
   baseUrl: string;
   model: string;
   keyEnv: string;
+  projectEnv?: string;
   temperature: number;
   hasKey: boolean;
   keySource: string;
@@ -18,6 +19,8 @@ export interface PublicLlmProvider {
 export interface LlmConfigResponse {
   ok: boolean;
   activeId: string;
+  keyringAvailable?: boolean;
+  keyringService?: string;
   providers: PublicLlmProvider[];
 }
 
@@ -126,6 +129,8 @@ export function renderLlmSettingsTab(
   },
 ): void {
   let activeId = '';
+  let keyringAvailable = true;
+  let keyringService = 'battle-forge-studio';
   let providers: PublicLlmProvider[] = [];
   let selectedId = '';
   let testResult: LlmTestResult | null = null;
@@ -185,11 +190,10 @@ export function renderLlmSettingsTab(
       clearKey: false,
     };
 
+    const projEnv = p.projectEnv || `BF_LLM_${p.id.toUpperCase()}_API_KEY`;
     const keyHint = p.hasKey
-      ? `目前已設定金鑰（來源：${p.keySource}，預覽：${p.keyPreview}）；留空代表維持原金鑰。`
-      : p.keyEnv
-        ? `尚未輸入金鑰（若系統環境變數已設 ${p.keyEnv} 將自動讀取）。`
-        : '本機服務通常免金鑰，可直接測試連線。';
+      ? `🔐 目前已載入金鑰（來源：${p.keySource}，預覽：${p.keyPreview}）；留空代表維持原金鑰。不寫入任何明文 JSON 檔。`
+      : `優先順序：① 系統 Keyring（本專案專用服務 ${keyringService}） → ② 本專案專用環境變數 ${projEnv}${p.keyEnv ? ` → ③ 通用環境變數 ${p.keyEnv}` : ''}。${keyringAvailable ? '' : '（偵測到 .venv 尚未安裝 keyring，請重啟 start-studio.bat 自動補裝或改用專案環境變數）'}`;
 
     const testBox = testResult
       ? h(
@@ -273,18 +277,18 @@ export function renderLlmSettingsTab(
         h(
           'div',
           { className: 'field' },
-          h('label', null, 'API Key（僅存於本機 .studio/llm_config.json，絕不匯出）'),
+          h('label', null, `API Key（加密存於本專案專用系統 Keyring：${keyringService}，絕不寫入明文檔）`),
           h('input', {
             className: 'input',
             type: 'password',
-            placeholder: p.hasKey ? `已設定（${p.keyPreview}），輸入新 Key 以覆蓋…` : '貼上 API Key…',
+            placeholder: p.hasKey ? `已設定（${p.keyPreview}），輸入新 Key 以更新 Keyring…` : `貼上 API Key（或設環境變數 ${projEnv}）…`,
             onInput: (e: Event) => (draft.apiKey = (e.target as HTMLInputElement).value),
           }),
         ),
         h(
           'div',
           { className: 'field' },
-          h('label', null, '環境變數名稱（選填，如 GEMINI_API_KEY）'),
+          h('label', null, `備用環境變數（本專案預設讀取 ${projEnv}）`),
           h('input', { className: 'input', value: draft.keyEnv, onInput: (e: Event) => (draft.keyEnv = (e.target as HTMLInputElement).value.trim()) }),
         ),
         h(
@@ -351,7 +355,7 @@ export function renderLlmSettingsTab(
           },
           testing ? '⏳ 測試連線中…' : '⚡ 儲存並測試連線',
         ),
-        p.hasKey && p.keySource === 'saved'
+        p.hasKey && p.keySource.startsWith('keyring:')
           ? h(
               'button',
               {
@@ -361,12 +365,12 @@ export function renderLlmSettingsTab(
                   if (next) {
                     activeId = next.activeId;
                     providers = next.providers;
-                    opts.onToast(`已清除「${p.name}」已存金鑰`);
+                    opts.onToast(`已從系統 Keyring 清除「${p.name}」金鑰`);
                     paintAll();
                   }
                 },
               },
-              '🧹 清除已存金鑰',
+              '🧹 從 Keyring 移除金鑰',
             )
           : null,
         providers.length > 1
@@ -440,6 +444,8 @@ export function renderLlmSettingsTab(
   void fetchLlmConfig().then((cfg) => {
     if (cfg && cfg.providers.length > 0) {
       activeId = cfg.activeId;
+      keyringAvailable = cfg.keyringAvailable !== false;
+      keyringService = cfg.keyringService || 'battle-forge-studio';
       providers = cfg.providers;
       selectedId = cfg.activeId || cfg.providers[0].id;
     }

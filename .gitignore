@@ -6,4 +6,5 @@ dist/
 __pycache__/
 *.pyc
 .studio/
+skills/t2x-studio-scaffold/
 
