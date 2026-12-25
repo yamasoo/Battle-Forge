@@ -162,19 +162,99 @@ export function drawSpaceEntity(
     ctx.stroke();
   }
 
-  // Sleek starship hull
-  ctx.beginPath();
-  ctx.moveTo(lenPx * 0.55, 0);
-  ctx.lineTo(-lenPx * 0.35, widPx * 0.5);
-  ctx.lineTo(-lenPx * 0.5, widPx * 0.2);
-  ctx.lineTo(-lenPx * 0.5, -widPx * 0.2);
-  ctx.lineTo(-lenPx * 0.35, -widPx * 0.5);
-  ctx.closePath();
-  ctx.fillStyle = ent.faction === 'blue' ? '#38bdf8' : '#f43f5e';
-  ctx.fill();
-  ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
-  ctx.lineWidth = isSelected ? 2 : 1;
-  ctx.stroke();
+  const clsTag = `${ent.unitClass} ${ent.classLabel}`.toLowerCase();
+  const isCarrier = /carrier|航母|空母/.test(clsTag);
+  const isHeavy = /dreadnought|heavy|旗艦|主力|重砲|要塞/.test(clsTag);
+  const isRail = /rail|狙擊|軌道/.test(clsTag);
+  const isFast = /lancer|fast|frigate|突擊|高速|強襲|槍騎/.test(clsTag);
+  const mainFill = ent.faction === 'blue' ? '#38bdf8' : '#f43f5e';
+  const trimFill = ent.faction === 'blue' ? '#bae6fd' : '#fecdd3';
+
+  if (isCarrier) {
+    // Twin-hull space carrier with glowing launch deck
+    ctx.fillStyle = mainFill;
+    ctx.fillRect(-lenPx * 0.45, -widPx * 0.52, lenPx * 0.9, widPx * 0.32);
+    ctx.fillRect(-lenPx * 0.45, widPx * 0.2, lenPx * 0.9, widPx * 0.32);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-lenPx * 0.32, -widPx * 0.2, lenPx * 0.64, widPx * 0.4);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.moveTo(-lenPx * 0.3, 0);
+    ctx.lineTo(lenPx * 0.42, 0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
+    ctx.lineWidth = isSelected ? 2 : 1;
+    ctx.strokeRect(-lenPx * 0.45, -widPx * 0.52, lenPx * 0.9, widPx * 1.04);
+  } else if (isRail) {
+    // Long twin-prong railgun support vessel
+    ctx.beginPath();
+    ctx.moveTo(lenPx * 0.62, -widPx * 0.16);
+    ctx.lineTo(-lenPx * 0.48, -widPx * 0.42);
+    ctx.lineTo(-lenPx * 0.48, widPx * 0.42);
+    ctx.lineTo(lenPx * 0.62, widPx * 0.16);
+    ctx.lineTo(lenPx * 0.15, widPx * 0.08);
+    ctx.lineTo(lenPx * 0.15, -widPx * 0.08);
+    ctx.closePath();
+    ctx.fillStyle = mainFill;
+    ctx.fill();
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(lenPx * 0.15, 0);
+    ctx.lineTo(lenPx * 0.64, 0);
+    ctx.stroke();
+  } else if (isHeavy) {
+    // Heavy flagship / dreadnought / fortress fleet with armored shoulders + core
+    ctx.beginPath();
+    ctx.moveTo(lenPx * 0.58, 0);
+    ctx.lineTo(lenPx * 0.15, widPx * 0.54);
+    ctx.lineTo(-lenPx * 0.44, widPx * 0.46);
+    ctx.lineTo(-lenPx * 0.55, widPx * 0.22);
+    ctx.lineTo(-lenPx * 0.55, -widPx * 0.22);
+    ctx.lineTo(-lenPx * 0.44, -widPx * 0.46);
+    ctx.lineTo(lenPx * 0.15, -widPx * 0.54);
+    ctx.closePath();
+    ctx.fillStyle = mainFill;
+    ctx.fill();
+    ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
+    ctx.lineWidth = isSelected ? 2.2 : 1.2;
+    ctx.stroke();
+    // Flagship command bridge core
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(lenPx * 0.05, 0, Math.max(2, widPx * 0.16), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (isFast) {
+    // Forward-swept razor assault / lancer ship
+    ctx.beginPath();
+    ctx.moveTo(lenPx * 0.64, 0);
+    ctx.lineTo(-lenPx * 0.42, widPx * 0.56);
+    ctx.lineTo(-lenPx * 0.24, 0);
+    ctx.lineTo(-lenPx * 0.42, -widPx * 0.56);
+    ctx.closePath();
+    ctx.fillStyle = mainFill;
+    ctx.fill();
+    ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : trimFill;
+    ctx.lineWidth = isSelected ? 2 : 1.1;
+    ctx.stroke();
+  } else {
+    // Standard cruiser / line starship hull
+    ctx.beginPath();
+    ctx.moveTo(lenPx * 0.55, 0);
+    ctx.lineTo(-lenPx * 0.35, widPx * 0.5);
+    ctx.lineTo(-lenPx * 0.5, widPx * 0.2);
+    ctx.lineTo(-lenPx * 0.5, -widPx * 0.2);
+    ctx.lineTo(-lenPx * 0.35, -widPx * 0.5);
+    ctx.closePath();
+    ctx.fillStyle = mainFill;
+    ctx.fill();
+    ctx.strokeStyle = isSelected ? palette.unitOutlineSelected : palette.unitOutline;
+    ctx.lineWidth = isSelected ? 2 : 1;
+    ctx.stroke();
+  }
 
   ctx.restore();
 }

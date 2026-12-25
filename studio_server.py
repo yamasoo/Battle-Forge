@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -49,6 +49,8 @@ WATCHDOG_SECONDS = 180
 
 ROOT_DIR = Path(__file__).resolve().parent
 DIST_DIR = ROOT_DIR / "dist"
+LOCAL_BGM_DIR = ROOT_DIR / "assets" / "bgm"
+_LOCAL_BGM_EXTS = {".mp3", ".ogg", ".wav", ".flac", ".m4a"}
 
 _ASSET_REF_RE = re.compile(r"""(?:src|href)=["'](\./assets/[^"']+)["']""")
 _SCRIPT_MODULE_RE = re.compile(
@@ -89,6 +91,7 @@ class LocalLlmRequest(BaseModel):
     baseUrl: str | None = None
     model: str | None = None
     prompt: str
+    systemPrompt: str | None = None
     previousErrors: list[str] = []
 
 
@@ -157,26 +160,56 @@ def normalize_as_songs(raw_data: Any, base_url: str) -> list[dict[str, Any]]:
             continue
         song_id = str(item.get("id") or item.get("song_id") or item.get("filename") or f"song_{idx + 1}")
         title = str(item.get("title") or item.get("name") or song_id)
-        tags_raw = item.get("tags") or item.get("genre") or item.get("style") or []
+        tags_raw = item.get("tags") or item.get("genre") or item.get("style") or item.get("style_ids") or []
         tags = (
             [str(t) for t in tags_raw if str(t).strip()]
             if isinstance(tags_raw, list)
             else [t.strip() for t in str(tags_raw).split(",") if t.strip()]
         )
-        audio_path = str(
+        has_final = bool(item.get("has_final"))
+        adopted_cand = str(item.get("adopted_candidate") or "").strip()
+        locked_draft = str(item.get("locked_draft_id") or "").strip()
+        explicit_url = str(
             item.get("audio_url")
             or item.get("url")
             or item.get("stream_url")
             or item.get("file_url")
-            or (f"/api/songs/{urllib.parse.quote(song_id)}/audio" if song_id else "")
-        )
+            or ""
+        ).strip()
+
+        encoded_id = urllib.parse.quote(song_id, safe="")
+        audio_path = ""
+        audio_status = "none"
+        if explicit_url:
+            audio_path = explicit_url
+            audio_status = "final" if has_final else "draft"
+        elif has_final and song_id:
+            audio_path = f"/api/songs/{encoded_id}/final/audio"
+            audio_status = "final"
+        elif adopted_cand and song_id:
+            audio_path = f"/api/songs/{encoded_id}/candidates/{urllib.parse.quote(adopted_cand, safe='')}/audio"
+            audio_status = "final"
+        elif locked_draft and song_id:
+            audio_path = f"/api/songs/{encoded_id}/candidates/{urllib.parse.quote(locked_draft, safe='')}/audio"
+            audio_status = "draft"
+
         duration = item.get("duration") or item.get("duration_sec") or 0
+        display_title = (
+            f"{title}（定稿）"
+            if audio_status == "final"
+            else f"{title}（草稿試聽）"
+            if audio_status == "draft"
+            else f"{title}（尚無音檔）"
+        )
         out.append(
             {
                 "id": song_id,
-                "title": title,
+                "title": display_title,
+                "rawTitle": title,
                 "duration": float(duration) if isinstance(duration, (int, float)) else 0.0,
                 "tags": tags,
+                "hasFinal": has_final,
+                "playable": bool(audio_path),
                 "audioPath": audio_path,
                 "proxyAudioUrl": (
                     f"./api/integrations/as-audio?base={urllib.parse.quote(base_url, safe='')}"
@@ -220,12 +253,168 @@ def _resolve_dist_asset(rel_ref: str) -> Path:
     return path
 
 
+def _detect_audio_mime(content: bytes, url_hint: str = "", upstream_ctype: str | None = None) -> str:
+    """Detect accurate browser-playable audio MIME type (including FLAC via magic bytes)."""
+    cleaned = (upstream_ctype or "").split(";")[0].strip().lower()
+    if cleaned.startswith("audio/") and cleaned not in {"audio/octet-stream", "audio/unknown"}:
+        return cleaned
+    head = content[:16]
+    if head.startswith(b"fLaC"):
+        return "audio/flac"
+    if head.startswith(b"OggS"):
+        return "audio/ogg"
+    if head.startswith(b"RIFF") and head[8:12] == b"WAVE":
+        return "audio/wav"
+    if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        return "audio/mpeg"
+    if len(head) >= 8 and head[4:8] == b"ftyp":
+        return "audio/mp4"
+    lower_hint = url_hint.lower().split("?", 1)[0]
+    if lower_hint.endswith(".flac"):
+        return "audio/flac"
+    if lower_hint.endswith(".wav"):
+        return "audio/wav"
+    if lower_hint.endswith(".ogg") or lower_hint.endswith(".oga"):
+        return "audio/ogg"
+    if lower_hint.endswith(".m4a") or lower_hint.endswith(".mp4"):
+        return "audio/mp4"
+    return "audio/mpeg"
+
+
+def _resolve_as_target_url(base: str, path: str) -> str:
+    clean_base = validate_loopback_url(base)
+    # Auto-upgrade legacy bound Audio Studio path `/api/songs/<id>/audio` -> `/api/songs/<id>/final/audio`
+    normalized_path = re.sub(r"^(/api/songs/[^/]+)/audio$", r"\1/final/audio", path.strip())
+    if normalized_path.startswith("http://") or normalized_path.startswith("https://"):
+        raw_target = validate_loopback_url(normalized_path)
+    else:
+        raw_target = f"{clean_base}/{normalized_path.lstrip('/')}"
+    parsed = urllib.parse.urlsplit(raw_target)
+    safe_path = urllib.parse.quote(parsed.path, safe="/:@!$&'()*+,;=-._~%")
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, safe_path, parsed.query, parsed.fragment))
+
+
+def _inline_local_as_audio_assets(pack: dict[str, Any], max_bytes: int = 30 * 1024 * 1024) -> dict[str, Any]:
+    """For offline HTML/ZIP export, inline local Audio Studio proxy URLs into data: URIs when reachable."""
+    assets = pack.get("assets")
+    if not isinstance(assets, dict) or not assets:
+        return pack
+    needs_copy = any(
+        isinstance(a, dict)
+        and isinstance(a.get("uri"), str)
+        and (
+            a["uri"].startswith("./api/integrations/as-audio?")
+            or a["uri"].startswith("./api/local-bgm/file?")
+        )
+        for a in assets.values()
+    )
+    if not needs_copy:
+        return pack
+
+    cloned = json.loads(json.dumps(pack))
+    cloned_assets = cloned.get("assets") or {}
+    for asset in cloned_assets.values():
+        if not isinstance(asset, dict):
+            continue
+        uri = str(asset.get("uri") or "")
+        if uri.startswith("./api/local-bgm/file?"):
+            parsed = urllib.parse.urlparse(uri)
+            qs = urllib.parse.parse_qs(parsed.query)
+            rel = (qs.get("path") or [""])[0]
+            if not rel:
+                continue
+            try:
+                fp = _resolve_local_bgm_file(rel)
+                raw = fp.read_bytes()
+                if len(raw) > max_bytes:
+                    continue
+                mime = _detect_audio_mime(raw, fp.name, None)
+                b64 = base64.b64encode(raw).decode("ascii")
+                asset["uri"] = f"data:{mime};base64,{b64}"
+                asset["mimeType"] = mime
+                asset["source"] = "inline"
+            except Exception:
+                continue
+            continue
+        if not uri.startswith("./api/integrations/as-audio?"):
+            continue
+        parsed = urllib.parse.urlparse(uri)
+        qs = urllib.parse.parse_qs(parsed.query)
+        base = (qs.get("base") or [""])[0]
+        path = (qs.get("path") or [""])[0]
+        if not base or not path:
+            continue
+        try:
+            target = _resolve_as_target_url(base, path)
+            with urllib.request.urlopen(target, timeout=15.0) as resp:
+                raw = resp.read(max_bytes + 1)
+                if len(raw) > max_bytes:
+                    continue
+                mime = _detect_audio_mime(raw, target, resp.headers.get("Content-Type"))
+                b64 = base64.b64encode(raw).decode("ascii")
+                asset["uri"] = f"data:{mime};base64,{b64}"
+                asset["mimeType"] = mime
+                asset["source"] = "inline"
+        except Exception:
+            continue
+    return cloned
+
+
+def _resolve_local_bgm_file(rel_path: str) -> Path:
+    root = LOCAL_BGM_DIR.resolve()
+    target = (root / rel_path.lstrip("/\\")).resolve()
+    if not str(target).startswith(str(root)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Local BGM file not found")
+    return target
+
+
+def list_local_bgm_tracks() -> list[dict[str, Any]]:
+    if not LOCAL_BGM_DIR.is_dir():
+        return []
+    meta_by_rel: dict[str, dict[str, Any]] = {}
+    manifest_file = LOCAL_BGM_DIR / "manifest.json"
+    if manifest_file.is_file():
+        try:
+            data = json.loads(manifest_file.read_text(encoding="utf-8"))
+            for item in data.get("tracks") or []:
+                if isinstance(item, dict) and item.get("relativePath"):
+                    meta_by_rel[str(item["relativePath"])] = item
+        except Exception:
+            pass
+
+    tracks: list[dict[str, Any]] = []
+    for fp in sorted(LOCAL_BGM_DIR.rglob("*")):
+        if not fp.is_file() or fp.suffix.lower() not in _LOCAL_BGM_EXTS:
+            continue
+        rel = fp.relative_to(LOCAL_BGM_DIR).as_posix()
+        meta = meta_by_rel.get(rel) or {}
+        cat_label = str(meta.get("categoryLabel") or fp.parent.name)
+        title = str(meta.get("title") or fp.stem)
+        author = str(meta.get("author") or "Local Library")
+        tracks.append(
+            {
+                "id": f"local_{re.sub(r'[^a-zA-Z0-9_-]+', '_', rel)}",
+                "title": f"[{cat_label}] {title}",
+                "rawTitle": title,
+                "category": str(meta.get("category") or fp.parent.name),
+                "categoryLabel": cat_label,
+                "author": author,
+                "license": str(meta.get("license") or "CC0 / Local"),
+                "relativePath": rel,
+                "sizeBytes": fp.stat().st_size,
+                "url": f"./api/local-bgm/file?path={urllib.parse.quote(rel, safe='')}",
+            }
+        )
+    return tracks
+
+
 def build_single_file_html(pack: dict[str, Any]) -> str:
     """Inline pure-Runtime dist/index.html + CSS + JS chunks + embedded pack into one double-clickable file:// HTML."""
     index_path = DIST_DIR / "index.html"
     if not index_path.is_file():
         raise HTTPException(status_code=503, detail="dist/index.html not found. Run npm.cmd run build first.")
 
+    export_pack = _inline_local_as_audio_assets(pack)
     html = index_path.read_text(encoding="utf-8")
 
     # 1. Inline stylesheets referenced by index.html
@@ -266,7 +455,7 @@ def build_single_file_html(pack: dict[str, Any]) -> str:
     html = _SCRIPT_MODULE_RE.sub(_extract_entry, html)
 
     # 4. Inject embedded DataPack in <head>, and place inline module script before </body> so #app exists
-    pack_script = f'<script>window.__BF_EMBEDDED_PACK__ = {_safe_json_for_script(pack)};</script>\n'
+    pack_script = f'<script>window.__BF_EMBEDDED_PACK__ = {_safe_json_for_script(export_pack)};</script>\n'
     if "</head>" in html:
         html = html.replace("</head>", f"{pack_script}</head>", 1)
     else:
@@ -490,18 +679,66 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
         songs = normalize_as_songs(data, clean_base)
         return JSONResponse({"ok": True, "online": True, "songs": songs})
 
+    @app.get("/api/local-bgm")
+    def api_local_bgm_list() -> JSONResponse:
+        return JSONResponse({"ok": True, "tracks": list_local_bgm_tracks()})
+
+    @app.get("/api/local-bgm/file")
+    def api_local_bgm_file(request: Request, path: str = Query(...)) -> Response:
+        fp = _resolve_local_bgm_file(path)
+        content = fp.read_bytes()
+        ctype = _detect_audio_mime(content, fp.name, None)
+        range_hdr = request.headers.get("range")
+        out_headers = {"Accept-Ranges": "bytes"}
+        if range_hdr and range_hdr.startswith("bytes="):
+            m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
+            total = len(content)
+            if m and total > 0:
+                start_s, end_s = m.group(1), m.group(2)
+                start = max(0, min(int(start_s) if start_s else 0, total - 1))
+                end = max(start, min(int(end_s) if end_s else total - 1, total - 1))
+                out_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+                return Response(content=content[start : end + 1], status_code=206, media_type=ctype, headers=out_headers)
+        return Response(content=content, status_code=200, media_type=ctype, headers=out_headers)
+
     @app.get("/api/integrations/as-audio")
-    def api_integrations_as_audio(base: str = Query(...), path: str = Query(...)) -> Response:
-        clean_base = validate_loopback_url(base)
-        if path.startswith("http://") or path.startswith("https://"):
-            target = validate_loopback_url(path)
-        else:
-            target = f"{clean_base}/{path.lstrip('/')}"
+    def api_integrations_as_audio(
+        request: Request,
+        base: str = Query(...),
+        path: str = Query(...),
+    ) -> Response:
+        target = _resolve_as_target_url(base, path)
+        range_hdr = request.headers.get("range")
+        req_headers = {"Range": range_hdr} if range_hdr else {}
+        upstream_req = urllib.request.Request(target, headers=req_headers)
         try:
-            with urllib.request.urlopen(target, timeout=5.0) as resp:
+            with urllib.request.urlopen(upstream_req, timeout=20.0) as resp:
                 content = resp.read()
-                ctype = resp.headers.get("Content-Type") or "audio/mpeg"
-                return Response(content=content, media_type=ctype)
+                upstream_status = getattr(resp, "status", 200) or 200
+                ctype = _detect_audio_mime(content, target, resp.headers.get("Content-Type"))
+                out_headers = {"Accept-Ranges": "bytes"}
+                if upstream_status == 206:
+                    cr = resp.headers.get("Content-Range")
+                    if cr:
+                        out_headers["Content-Range"] = cr
+                    return Response(content=content, status_code=206, media_type=ctype, headers=out_headers)
+
+                # If browser requested a byte range (common for large FLAC files) and upstream returned full 200,
+                # slice it locally as 206 Partial Content so HTMLAudioElement seeks & plays smoothly.
+                if range_hdr and range_hdr.startswith("bytes="):
+                    m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
+                    total = len(content)
+                    if m and total > 0:
+                        start_s, end_s = m.group(1), m.group(2)
+                        start = int(start_s) if start_s else 0
+                        end = int(end_s) if end_s else total - 1
+                        start = max(0, min(start, total - 1))
+                        end = max(start, min(end, total - 1))
+                        chunk = content[start : end + 1]
+                        out_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+                        return Response(content=chunk, status_code=206, media_type=ctype, headers=out_headers)
+
+                return Response(content=content, status_code=200, media_type=ctype, headers=out_headers)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Audio Studio stream unavailable: {exc}") from exc
 
@@ -547,9 +784,12 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
                 req.previousErrors[:8]
             )
         try:
+            sys_prompt = (req.systemPrompt or "").strip() or (
+                "You output strictly valid JSON for Battle-Forge DataPack scenarios."
+            )
             content = call_llm_provider(
                 prov,
-                "You output strictly valid JSON for Battle-Forge DataPack scenarios.",
+                sys_prompt,
                 user_msg,
                 json_mode=True,
                 timeout=60.0,
@@ -636,7 +876,14 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"[Battle-Forge Studio] Listening on {studio_url} (loopback only)")
     app = create_app(host=host, port=port)
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    show_access = os.environ.get("BF_ACCESS_LOG", "").strip().lower() in {"1", "true", "yes"}
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level="info" if show_access else "warning",
+        access_log=show_access,
+    )
     return 0
 
 

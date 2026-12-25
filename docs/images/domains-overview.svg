@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320">
+  <defs>
+    <linearGradient id="p1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b2942"/><stop offset="100%" stop-color="#071a2b"/>
+    </linearGradient>
+    <linearGradient id="p2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3a2f22"/><stop offset="100%" stop-color="#241c14"/>
+    </linearGradient>
+    <linearGradient id="p3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1026"/><stop offset="100%" stop-color="#050814"/>
+    </linearGradient>
+    <linearGradient id="p4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b1433"/><stop offset="100%" stop-color="#0a0818"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Card 1: Naval -->
+  <rect x="10" y="10" width="282" height="300" rx="14" fill="url(#p1)" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.5"/>
+  <text x="151" y="44" fill="#7dd3fc" font-family="sans-serif" font-size="16" font-weight="800" text-anchor="middle">⚓ 大艦巨砲海戰</text>
+  <text x="151" y="66" fill="#bae6fd" font-family="sans-serif" font-size="12" text-anchor="middle">1850–1942 六大時代・8 場海戰</text>
+  <g stroke="#38bdf8" stroke-opacity="0.25"><line x1="30" y1="130" x2="270" y2="130"/><line x1="30" y1="185" x2="270" y2="185"/></g>
+  <polygon points="120,152 96,142 74,145 74,159 96,162" fill="#38bdf8" stroke="#fde047" stroke-width="1.5"/>
+  <polygon points="182,152 206,142 228,145 228,159 206,162" fill="#f87171"/>
+  <line x1="122" y1="152" x2="180" y2="152" stroke="#fbbf24" stroke-width="2" stroke-dasharray="8 5"/>
+  <text x="151" y="232" fill="#e0f2fe" font-family="sans-serif" font-size="12" text-anchor="middle">利薩・甲午黃海・對馬・日德蘭</text>
+  <text x="151" y="252" fill="#e0f2fe" font-family="sans-serif" font-size="12" text-anchor="middle">丹麥海峽・中途島航母決戰</text>
+  <text x="151" y="284" fill="#38bdf8" font-family="monospace" font-size="11.5" text-anchor="middle">齒輪 1x / 3x / 6x / 12x</text>
+
+  <!-- Card 2: Land -->
+  <rect x="309" y="10" width="282" height="300" rx="14" fill="url(#p2)" stroke="#d97706" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="450" y="44" fill="#fde68a" font-family="sans-serif" font-size="16" font-weight="800" text-anchor="middle">⚔️ 經典古代至近代陸戰</text>
+  <text x="450" y="66" fill="#fcd34d" font-family="sans-serif" font-size="12" text-anchor="middle">10 大歷史時期・12 場陸戰</text>
+  <rect x="372" y="138" width="44" height="28" rx="3" fill="#38bdf8" stroke="#fef3c7" stroke-width="1.4"/>
+  <polygon points="525,152 488,136 498,152 488,168" fill="#f87171" stroke="#fef3c7" stroke-width="1.4"/>
+  <path d="M420,152 L484,152" stroke="#fbbf24" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="450" y="232" fill="#fef3c7" font-family="sans-serif" font-size="12" text-anchor="middle">長平・虎牢關・阿金庫爾・長篠・寧遠</text>
+  <text x="450" y="252" fill="#fef3c7" font-family="sans-serif" font-size="12" text-anchor="middle">奧斯特利茨・鳥羽伏見・色當・羅克・康布雷</text>
+  <text x="450" y="284" fill="#fbbf24" font-family="monospace" font-size="11.5" text-anchor="middle">齒輪 0.5x / 1x / 2x / 5x</text>
+
+  <!-- Card 3: Space -->
+  <rect x="608" y="10" width="282" height="300" rx="14" fill="url(#p3)" stroke="#818cf8" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="749" y="44" fill="#c7d2fe" font-family="sans-serif" font-size="16" font-weight="800" text-anchor="middle">🚀 星海艦隊宇宙戰</text>
+  <text x="749" y="66" fill="#a5b4fc" font-family="sans-serif" font-size="12" text-anchor="middle">牛頓慣性・能量護盾・4 場戰役</text>
+  <circle cx="670" cy="115" r="2" fill="#ffffff" fill-opacity="0.7"/>
+  <circle cx="820" cy="108" r="2.5" fill="#93c5fd" fill-opacity="0.7"/>
+  <circle cx="755" cy="192" r="2" fill="#c4b5fd" fill-opacity="0.7"/>
+  <polygon points="718,152 686,140 694,152 686,164" fill="#38bdf8" stroke="#e0e7ff"/>
+  <polygon points="782,152 814,140 806,152 814,164" fill="#f43f5e" stroke="#ffe4e6"/>
+  <line x1="720" y1="152" x2="780" y2="152" stroke="#a855f7" stroke-width="2.5"/>
+  <text x="749" y="232" fill="#e0e7ff" font-family="sans-serif" font-size="12" text-anchor="middle">無畏艦・高速戰巡・無人機航母</text>
+  <text x="749" y="252" fill="#e0e7ff" font-family="sans-serif" font-size="12" text-anchor="middle">木衛三軌道要塞・柯伊伯帶突圍</text>
+  <text x="749" y="284" fill="#818cf8" font-family="monospace" font-size="11.5" text-anchor="middle">齒輪 1x / 2x / 5x / 10x</text>
+
+  <!-- Card 4: LoGH -->
+  <rect x="907" y="10" width="283" height="300" rx="14" fill="url(#p4)" stroke="#c084fc" stroke-opacity="0.6" stroke-width="1.5"/>
+  <text x="1048" y="44" fill="#e9d5ff" font-family="sans-serif" font-size="16" font-weight="800" text-anchor="middle">🌌 銀英傳：同盟軍戰役集</text>
+  <text x="1048" y="66" fill="#d8b4fe" font-family="sans-serif" font-size="12" text-anchor="middle">宇宙殼 × 陣列戰・8 章完整破關</text>
+  <g fill="#38bdf8" stroke="#e0f2fe" stroke-width="1">
+    <rect x="955" y="128" width="28" height="16" rx="2"/><rect x="955" y="154" width="28" height="16" rx="2"/>
+  </g>
+  <g fill="#f87171" stroke="#fee2e2" stroke-width="1">
+    <rect x="1114" y="128" width="28" height="16" rx="2"/><rect x="1114" y="154" width="28" height="16" rx="2"/>
+  </g>
+  <line x1="986" y1="136" x2="1110" y2="162" stroke="#38bdf8" stroke-width="1.8" stroke-opacity="0.8"/>
+  <line x1="986" y1="162" x2="1110" y2="136" stroke="#f87171" stroke-width="1.8" stroke-opacity="0.8"/>
+  <text x="1048" y="232" fill="#f3e8ff" font-family="sans-serif" font-size="12" text-anchor="middle">亞斯提・伊謝爾倫・亞姆立札・巴米利恩</text>
+  <text x="1048" y="252" fill="#f3e8ff" font-family="sans-serif" font-size="12" text-anchor="middle">1,000 艘分艦隊・雙層將領・指數衰減</text>
+  <text x="1048" y="284" fill="#c084fc" font-family="monospace" font-size="11.5" text-anchor="middle">齒輪 0.5x / 1x / 2x / 4x</text>
+</svg>

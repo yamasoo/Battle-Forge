@@ -29,7 +29,15 @@ export interface LlmTestResult {
   latencyMs: number;
   model: string;
   reply: string;
+  keySource?: string;
+  keyPreview?: string;
   error: string;
+}
+
+export interface LlmSaveResult {
+  ok: boolean;
+  config?: LlmConfigResponse;
+  error?: string;
 }
 
 export async function fetchLlmConfig(): Promise<LlmConfigResponse | null> {
@@ -53,17 +61,20 @@ export async function saveLlmProviderApi(payload: {
   apiKey?: string;
   clearKey?: boolean;
   setActive?: boolean;
-}): Promise<LlmConfigResponse | null> {
+}): Promise<LlmSaveResult> {
   try {
     const res = await fetch('./api/llm/providers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) return null;
-    return (await res.json()) as LlmConfigResponse;
-  } catch {
-    return null;
+    const data = (await res.json().catch(() => ({}))) as Partial<LlmConfigResponse> & { detail?: string };
+    if (!res.ok) {
+      return { ok: false, error: data.detail || `儲存失敗（HTTP ${res.status}）` };
+    }
+    return { ok: true, config: data as LlmConfigResponse };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -108,6 +119,8 @@ export async function testLlmProviderApi(providerId: string): Promise<LlmTestRes
       latencyMs: Number(data.latencyMs ?? 0),
       model: String(data.model ?? ''),
       reply: String(data.reply ?? ''),
+      keySource: data.keySource ? String(data.keySource) : undefined,
+      keyPreview: data.keyPreview ? String(data.keyPreview) : undefined,
       error: String(data.error ?? (res.ok ? '' : `HTTP ${res.status}`)),
     };
   } catch (err) {
@@ -195,6 +208,10 @@ export function renderLlmSettingsTab(
       ? `🔐 目前已載入金鑰（來源：${p.keySource}，預覽：${p.keyPreview}）；留空代表維持原金鑰。不寫入任何明文 JSON 檔。`
       : `優先順序：① 系統 Keyring（本專案專用服務 ${keyringService}） → ② 本專案專用環境變數 ${projEnv}${p.keyEnv ? ` → ③ 通用環境變數 ${p.keyEnv}` : ''}。${keyringAvailable ? '' : '（偵測到 .venv 尚未安裝 keyring，請重啟 start-studio.bat 自動補裝或改用專案環境變數）'}`;
 
+    const keyMeta =
+      testResult?.keySource && testResult.keySource !== 'none'
+        ? `（金鑰來源：${testResult.keySource}${testResult.keyPreview ? ` · ${testResult.keyPreview}` : ''}）`
+        : '';
     const testBox = testResult
       ? h(
           'div',
@@ -209,8 +226,8 @@ export function renderLlmSettingsTab(
             },
           },
           testResult.ok
-            ? `✅ 連線成功！（${testResult.latencyMs} ms · 模型：${testResult.model || p.model} · 回覆：${testResult.reply}）`
-            : `❌ 連線失敗（${testResult.latencyMs} ms）：${testResult.error}`,
+            ? `✅ 連線成功！（${testResult.latencyMs} ms · 模型：${testResult.model || p.model} · 回覆：${testResult.reply}）${keyMeta}`
+            : `❌ 連線失敗（${testResult.latencyMs} ms）${keyMeta}：${testResult.error}`,
         )
       : null;
 
@@ -315,13 +332,21 @@ export function renderLlmSettingsTab(
           {
             className: 'btn btn-primary btn-sm',
             onClick: async () => {
-              const next = await saveLlmProviderApi(draft);
-              if (!next) {
-                opts.onToast('儲存失敗，請檢查 API URL 格式（雲端須 https://）');
+              const saved = await saveLlmProviderApi(draft);
+              if (!saved.ok || !saved.config) {
+                testResult = {
+                  ok: false,
+                  latencyMs: 0,
+                  model: draft.model,
+                  reply: '',
+                  error: saved.error || '儲存失敗',
+                };
+                opts.onToast(saved.error || '儲存失敗');
+                paintAll();
                 return;
               }
-              activeId = next.activeId;
-              providers = next.providers;
+              activeId = saved.config.activeId;
+              providers = saved.config.providers;
               opts.onJob('儲存 LLM 設定', 'ok', `${draft.name}（${draft.model}）`);
               opts.onToast(`已儲存「${draft.name}」設定`);
               paintAll();
@@ -335,12 +360,22 @@ export function renderLlmSettingsTab(
             className: 'btn btn-sm',
             disabled: testing ? true : undefined,
             onClick: async () => {
-              // Save latest edits first, then run live ping test
+              // Save latest edits first; abort test if saving key fails (e.g. keyring not yet installed)
               const saved = await saveLlmProviderApi(draft);
-              if (saved) {
-                activeId = saved.activeId;
-                providers = saved.providers;
+              if (!saved.ok || !saved.config) {
+                testResult = {
+                  ok: false,
+                  latencyMs: 0,
+                  model: draft.model,
+                  reply: '',
+                  error: saved.error || '儲存失敗，未執行測試',
+                };
+                opts.onToast(saved.error || '儲存失敗');
+                paintAll();
+                return;
               }
+              activeId = saved.config.activeId;
+              providers = saved.config.providers;
               testing = true;
               testResult = null;
               paintForm();
@@ -361,10 +396,10 @@ export function renderLlmSettingsTab(
               {
                 className: 'btn btn-sm',
                 onClick: async () => {
-                  const next = await saveLlmProviderApi({ ...draft, clearKey: true });
-                  if (next) {
-                    activeId = next.activeId;
-                    providers = next.providers;
+                  const saved = await saveLlmProviderApi({ ...draft, clearKey: true });
+                  if (saved.ok && saved.config) {
+                    activeId = saved.config.activeId;
+                    providers = saved.config.providers;
                     opts.onToast(`已從系統 Keyring 清除「${p.name}」金鑰`);
                     paintAll();
                   }
@@ -409,7 +444,7 @@ export function renderLlmSettingsTab(
       style: { width: '100%', marginTop: '8px' },
       onClick: async () => {
         const id = `custom_${Date.now().toString(36).slice(-4)}`;
-        const next = await saveLlmProviderApi({
+        const saved = await saveLlmProviderApi({
           id,
           name: '自訂 OpenAI 相容端點',
           type: 'openai',
@@ -418,9 +453,9 @@ export function renderLlmSettingsTab(
           keyEnv: '',
           temperature: 0.4,
         });
-        if (next) {
-          activeId = next.activeId;
-          providers = next.providers;
+        if (saved.ok && saved.config) {
+          activeId = saved.config.activeId;
+          providers = saved.config.providers;
           selectedId = id;
           testResult = null;
           opts.onToast('已新增自訂 LLM 供應商');

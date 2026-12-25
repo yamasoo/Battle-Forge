@@ -1,6 +1,6 @@
 import { getDataPack } from '../data';
 import { buildLoghAlliancePack } from '../data/loghAlliance';
-import { cloneDataPack, CURRENT_PACK_FORMAT_VERSION, loadPackOverride, parseDataPack, savePackOverride } from '../engine/forgeStore';
+import { cloneDataPack, CURRENT_PACK_FORMAT_VERSION, parseDataPack, savePackOverride } from '../engine/forgeStore';
 import type { DataPack, DomainId } from '../types';
 
 export interface StudioProjectMeta {
@@ -19,23 +19,48 @@ const INDEX_KEY = 'bf.studio.projects.index.v1';
 const PACK_PREFIX = 'bf.studio.projects.pack.v1.';
 const ACTIVE_KEY = 'bf.studio.projects.active.v1';
 
-const BUILTIN_IDS: Record<DomainId, string> = {
+const BUILTIN_IDS = {
   naval: 'builtin_naval',
   land: 'builtin_land',
   space: 'builtin_space',
-};
+  logh_alliance: 'builtin_logh_alliance',
+} as const;
+
+type BuiltInProjectKey = keyof typeof BUILTIN_IDS;
 
 function getStorage(storage?: Storage | null): Storage | null {
   if (storage) return storage;
   return typeof localStorage !== 'undefined' ? localStorage : null;
 }
 
-function makeBuiltInMeta(domain: DomainId): StudioProjectMeta {
-  const effective = loadPackOverride(domain) ?? getDataPack(domain);
+function getDefaultBuiltInPack(key: BuiltInProjectKey): DataPack {
+  if (key === 'logh_alliance') return buildLoghAlliancePack();
+  return cloneDataPack(getDataPack(key));
+}
+
+function loadBuiltInSavedPack(key: BuiltInProjectKey, storage?: Storage | null): DataPack {
+  const store = getStorage(storage);
+  const id = BUILTIN_IDS[key];
+  if (store) {
+    try {
+      const raw = store.getItem(`${PACK_PREFIX}${id}`);
+      if (raw) {
+        const parsed = parseDataPack(JSON.parse(raw));
+        if (parsed.pack) return parsed.pack;
+      }
+    } catch {
+      // ignore corrupted slot
+    }
+  }
+  return getDefaultBuiltInPack(key);
+}
+
+function makeBuiltInMeta(key: BuiltInProjectKey, storage?: Storage | null): StudioProjectMeta {
+  const effective = loadBuiltInSavedPack(key, storage);
   return {
-    id: BUILTIN_IDS[domain],
-    name: effective.rules.title,
-    domain,
+    id: BUILTIN_IDS[key],
+    name: effective.campaigns?.[0]?.title || effective.rules.title,
+    domain: effective.rules.domain,
     skin: effective.presentation?.skin ?? 'default',
     scenarioCount: effective.scenarios.length,
     updatedAt: new Date(0).toISOString(),
@@ -47,15 +72,25 @@ export function isBuiltInProjectId(id: string): DomainId | null {
   if (id === BUILTIN_IDS.naval) return 'naval';
   if (id === BUILTIN_IDS.land) return 'land';
   if (id === BUILTIN_IDS.space) return 'space';
+  if (id === BUILTIN_IDS.logh_alliance) return 'land';
+  return null;
+}
+
+function getBuiltInKey(id: string): BuiltInProjectKey | null {
+  if (id === BUILTIN_IDS.naval) return 'naval';
+  if (id === BUILTIN_IDS.land) return 'land';
+  if (id === BUILTIN_IDS.space) return 'space';
+  if (id === BUILTIN_IDS.logh_alliance) return 'logh_alliance';
   return null;
 }
 
 export function listStudioProjects(storage?: Storage | null): StudioProjectMeta[] {
   const store = getStorage(storage);
   const builtIns: StudioProjectMeta[] = [
-    makeBuiltInMeta('naval'),
-    makeBuiltInMeta('land'),
-    makeBuiltInMeta('space'),
+    makeBuiltInMeta('logh_alliance', store),
+    makeBuiltInMeta('naval', store),
+    makeBuiltInMeta('land', store),
+    makeBuiltInMeta('space', store),
   ];
   if (!store) return builtIns;
   try {
@@ -96,9 +131,9 @@ export function saveActiveProjectId(id: string, storage?: Storage | null): void 
 }
 
 export function loadProjectPack(id: string, storage?: Storage | null): DataPack {
-  const builtInDomain = isBuiltInProjectId(id);
-  if (builtInDomain) {
-    return loadPackOverride(builtInDomain) ?? cloneDataPack(getDataPack(builtInDomain));
+  const builtInKey = getBuiltInKey(id);
+  if (builtInKey) {
+    return loadBuiltInSavedPack(builtInKey, storage);
   }
   const store = getStorage(storage);
   if (store) {
@@ -120,16 +155,16 @@ export function saveProjectPack(
   pack: DataPack,
   storage?: Storage | null,
 ): { ok: boolean; error?: string } {
-  const builtInDomain = isBuiltInProjectId(id);
+  const builtInKey = getBuiltInKey(id);
   // Always mirror active pack into domain override so Runtime preview iframe picks it up immediately.
   const overrideRes = savePackOverride(pack.rules.domain, pack);
-  if (builtInDomain) {
-    return overrideRes;
-  }
   const store = getStorage(storage);
   if (!store) return overrideRes;
   try {
     store.setItem(`${PACK_PREFIX}${id}`, JSON.stringify(pack));
+    if (builtInKey) {
+      return overrideRes;
+    }
     const all = listStudioProjects(store).filter((p) => !p.builtIn);
     const idx = all.findIndex((p) => p.id === id);
     const nextMeta: StudioProjectMeta = {
@@ -214,6 +249,20 @@ export function createStudioProject(
     updatedAt: new Date().toISOString(),
   };
   return { meta, pack };
+}
+
+export function resetBuiltInProject(id: string, storage?: Storage | null): DataPack | null {
+  const key = getBuiltInKey(id);
+  if (!key) return null;
+  const store = getStorage(storage);
+  try {
+    store?.removeItem(`${PACK_PREFIX}${id}`);
+  } catch {
+    // ignore
+  }
+  const fresh = getDefaultBuiltInPack(key);
+  savePackOverride(fresh.rules.domain, fresh);
+  return fresh;
 }
 
 export function deleteStudioProject(id: string, storage?: Storage | null): boolean {

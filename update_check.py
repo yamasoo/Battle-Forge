@@ -1,8 +1,14 @@
-"""GitHub update check module for Battle-Forge Studio (aligned with Novel Studio self_update)."""
+"""GitHub update check module for Battle-Forge Studio (aligned with Novel Studio self_update).
+
+Supports optional `GITHUB_TOKEN` / `GH_TOKEN` for higher API rate limits, and
+automatically falls back to `git ls-remote` (rate-limit-free) when GitHub REST API
+is rate-limited (HTTP 403/429) or unreachable.
+"""
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 import urllib.error
@@ -13,6 +19,7 @@ from typing import Any
 REPO = "yamasoo/Battle-Forge"
 GITHUB_API = f"https://api.github.com/repos/{REPO}"
 GITHUB_URL = f"https://github.com/{REPO}"
+GITHUB_GIT_URL = f"https://github.com/{REPO}.git"
 USER_AGENT = f"Battle-Forge-Studio/0.3.0 (+{GITHUB_URL})"
 CACHE_TTL_SEC = 900  # 15 minutes
 
@@ -20,14 +27,14 @@ ROOT_DIR = Path(__file__).resolve().parent
 _CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
-def _git_cmd(*args: str) -> str:
+def _git_cmd(*args: str, timeout: float = 5.0) -> str:
     try:
         proc = subprocess.run(
             ["git", *args],
             cwd=str(ROOT_DIR),
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=timeout,
             check=False,
         )
         if proc.returncode == 0:
@@ -45,23 +52,65 @@ def _parse_semver(v: str) -> tuple[int, ...]:
     return tuple(nums) if nums else (0,)
 
 
+def _resolve_github_token() -> str:
+    return (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+
+
 def _gh_get_json(url: str, timeout: float = 6.0) -> tuple[bool, Any, str]:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": USER_AGENT,
-        },
-    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": USER_AGENT,
+    }
+    token = _resolve_github_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return True, json.loads(resp.read().decode("utf-8", errors="replace")), ""
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return False, None, "HTTP 404"
+        if exc.code in {403, 429}:
+            return False, None, f"HTTP {exc.code}: GitHub API rate limit"
         return False, None, f"HTTP {exc.code}: {exc.reason}"
     except Exception as exc:
         return False, None, str(exc)
+
+
+def _git_ls_remote_head(branch: str) -> str:
+    """Rate-limit-free fallback using `git ls-remote` to fetch remote branch HEAD short SHA."""
+    out = _git_cmd("ls-remote", GITHUB_GIT_URL, f"refs/heads/{branch}", timeout=8.0)
+    if not out:
+        return ""
+    first_line = out.splitlines()[0].strip()
+    sha = first_line.split()[0] if first_line else ""
+    return sha[:7] if len(sha) >= 7 else ""
+
+
+def _git_ls_remote_latest_tag() -> str:
+    """Rate-limit-free fallback using `git ls-remote --tags` to find the highest semver tag."""
+    out = _git_cmd("ls-remote", "--tags", "--refs", GITHUB_GIT_URL, timeout=8.0)
+    if not out:
+        return ""
+    tags: list[str] = []
+    for line in out.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[1].startswith("refs/tags/"):
+            tag = parts[1][len("refs/tags/") :].strip()
+            if any(ch.isdigit() for ch in tag):
+                tags.append(tag)
+    if not tags:
+        return ""
+    tags.sort(key=_parse_semver, reverse=True)
+    return tags[0].lstrip("vV")
+
+
+def _commit_differs(latest_sha: str, cur_sha: str) -> bool:
+    if not latest_sha or not cur_sha:
+        return False
+    return not latest_sha.startswith(cur_sha) and not cur_sha.startswith(latest_sha)
 
 
 def check_for_updates(current_version: str, channel: str = "stable", force: bool = False) -> dict[str, Any]:
@@ -89,6 +138,7 @@ def check_for_updates(current_version: str, channel: str = "stable", force: bool
         "latest_message": "",
         "has_update": False,
         "git_mode": git_mode,
+        "source": "github_api",
         "release_url": GITHUB_URL,
         "release_notes": "",
         "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -103,10 +153,18 @@ def check_for_updates(current_version: str, channel: str = "stable", force: bool
             result["latest_commit"] = sha
             result["latest_message"] = msg
             result["release_url"] = str(data.get("html_url") or f"{GITHUB_URL}/commits/dev")
-            if sha and cur_commit and not sha.startswith(cur_commit) and not cur_commit.startswith(sha):
-                result["has_update"] = True
+            result["has_update"] = _commit_differs(sha, cur_commit)
         else:
-            result["error"] = f"無法檢查 dev 分支更新：{err}"
+            # Rate-limit-free fallback via git ls-remote
+            sha = _git_ls_remote_head("dev")
+            if sha:
+                result["source"] = "git_ls_remote"
+                result["latest_commit"] = sha
+                result["latest_message"] = "透過 git ls-remote 取得最新 dev 提交（免 API 限流）"
+                result["release_url"] = f"{GITHUB_URL}/commits/dev"
+                result["has_update"] = _commit_differs(sha, cur_commit)
+            else:
+                result["error"] = f"無法檢查 dev 分支更新：{err}"
     else:
         ok, data, err = _gh_get_json(f"{GITHUB_API}/releases/latest")
         if ok and isinstance(data, dict) and data.get("tag_name"):
@@ -117,7 +175,7 @@ def check_for_updates(current_version: str, channel: str = "stable", force: bool
             if _parse_semver(tag) > _parse_semver(current_version):
                 result["has_update"] = True
         else:
-            # Fallback to main branch head commit when no GitHub Release has been published yet
+            # Fallback 1: GitHub API main branch commit
             ok2, data2, err2 = _gh_get_json(f"{GITHUB_API}/commits/main")
             if ok2 and isinstance(data2, dict):
                 sha = str(data2.get("sha") or "")[:7]
@@ -126,10 +184,23 @@ def check_for_updates(current_version: str, channel: str = "stable", force: bool
                 result["latest_commit"] = sha
                 result["latest_message"] = msg
                 result["release_url"] = str(data2.get("html_url") or f"{GITHUB_URL}/commits/main")
-                if sha and cur_commit and not sha.startswith(cur_commit) and not cur_commit.startswith(sha):
-                    result["has_update"] = True
+                result["has_update"] = _commit_differs(sha, cur_commit)
             else:
-                result["error"] = f"無法連線至 GitHub 檢查更新：{err2 or err}"
+                # Fallback 2: Rate-limit-free git ls-remote (tags first, then main HEAD)
+                tag = _git_ls_remote_latest_tag()
+                sha = _git_ls_remote_head("main")
+                if tag or sha:
+                    result["source"] = "git_ls_remote"
+                    result["latest_version"] = tag or current_version
+                    result["latest_commit"] = sha
+                    result["latest_message"] = "透過 git ls-remote 取得最新狀態（免 API 限流）"
+                    result["release_url"] = f"{GITHUB_URL}/releases" if tag else f"{GITHUB_URL}/commits/main"
+                    if tag and _parse_semver(tag) > _parse_semver(current_version):
+                        result["has_update"] = True
+                    elif not tag and _commit_differs(sha, cur_commit):
+                        result["has_update"] = True
+                else:
+                    result["error"] = f"無法連線至 GitHub 檢查更新：{err2 or err}"
 
     _CACHE[ch] = (now, result)
     return result

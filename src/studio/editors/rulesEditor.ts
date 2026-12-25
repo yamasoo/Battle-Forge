@@ -1,3 +1,4 @@
+import { resolveSpeedPresets, resolveTimePaceScale } from '../../engine/simulation';
 import type { DataPack, DomainRules, PresentationSkin } from '../../types';
 import { clearChildren, h } from '../../ui/dom';
 
@@ -43,6 +44,23 @@ export function renderRulesEditor(container: HTMLElement, ctx: RulesEditorContex
 
     const falloffVal = rules.exponentialHitFalloff ?? 0;
     const falloffReadout = h('span', { style: { fontFamily: 'var(--font-mono)', fontSize: '12px', minWidth: '52px' } }, falloffVal.toFixed(2));
+    const currentPace = resolveTimePaceScale(pack);
+    const paceReadout = h('span', { style: { fontFamily: 'var(--font-mono)', fontSize: '12px', minWidth: '52px' } }, `${currentPace.toFixed(2)}×`);
+    const currentGears = resolveSpeedPresets(pack);
+    const paddedGears = [
+      currentGears[0] ?? 1,
+      currentGears[1] ?? 2,
+      currentGears[2] ?? 5,
+      currentGears[3] ?? 10,
+    ];
+
+    const applyTimePreset = (label: string, pace: number, gears: number[]) => {
+      rules.timePaceScale = pace;
+      rules.speedPresets = [...gears];
+      ctx.onCommit(pack, '套用時間齒輪預設', `${label}（基準 ${pace}× / 檔位 ${gears.join('x, ')}x）`);
+      ctx.onToast(`已套用「${label}」時間齒輪：${gears.map((g) => `${g}x`).join(' / ')}`);
+      paint();
+    };
 
     body.append(
       h(
@@ -253,6 +271,80 @@ export function renderRulesEditor(container: HTMLElement, ctx: RulesEditorContex
               },
             }),
             '啟用貼身重疊亂戰（主砲受懲罰、近戰與艦載機高互損）',
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'studio-card', style: { marginTop: '12px' } },
+        h('h3', null, '3. 時間齒輪與戰鬥節奏（每專案可自訂）'),
+        h(
+          'p',
+          { className: 'studio-muted', style: { fontSize: '12.5px', marginBottom: '10px' } },
+          '不同戰場尺度的航速與交戰時間差異極大：海戰建議高倍率（1x–12x）、陸戰中速（0.5x–5x）、銀英陣列微操偏慢（0.5x–4x）。以下設定將直接套用於 Runtime 上方時間齒輪按鈕與鍵盤 1–4 快捷鍵。',
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' } },
+          h('button', { className: 'btn btn-sm', onClick: () => applyTimePreset('大艦巨砲海戰', 0.75, [1, 3, 6, 12]) }, '⚓ 海戰標準（基準 0.75 · 1/3/6/12x）'),
+          h('button', { className: 'btn btn-sm', onClick: () => applyTimePreset('星海艦隊宇宙戰', 0.65, [1, 2, 5, 10]) }, '🚀 宇宙戰標準（基準 0.65 · 1/2/5/10x）'),
+          h('button', { className: 'btn btn-sm', onClick: () => applyTimePreset('古代／近代陸戰', 0.36, [0.5, 1, 2, 5]) }, '⚔️ 陸戰標準（基準 0.36 · 0.5/1/2/5x）'),
+          h('button', { className: 'btn btn-sm', onClick: () => applyTimePreset('銀英傳陣列微操', 0.28, [0.5, 1, 2, 4]) }, '🌌 銀英微操（基準 0.28 · 0.5/1/2/4x）'),
+        ),
+        h(
+          'div',
+          { className: 'studio-grid-2' },
+          h(
+            'div',
+            { className: 'field' },
+            h('label', null, '1x 實時基準流速（timePaceScale，越高整體越快）'),
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+              h('input', {
+                type: 'range',
+                min: '0.15',
+                max: '1.5',
+                step: '0.05',
+                value: String(currentPace),
+                style: { flex: '1' },
+                onInput: (e: Event) => {
+                  const v = Number((e.target as HTMLInputElement).value);
+                  rules.timePaceScale = v;
+                  paceReadout.textContent = `${v.toFixed(2)}×`;
+                },
+                onChange: () => ctx.onCommit(pack, '調整實時基準流速', paceReadout.textContent ?? ''),
+              }),
+              paceReadout,
+            ),
+          ),
+          h(
+            'div',
+            { className: 'field' },
+            h('label', null, '4 段時間齒輪檔位（對應 Runtime 按鈕與快捷鍵 1 / 2 / 3 / 4）'),
+            h(
+              'div',
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' } },
+              ...paddedGears.map((gearVal, idx) =>
+                h('input', {
+                  className: 'input',
+                  type: 'number',
+                  step: '0.5',
+                  min: '0.1',
+                  max: '30',
+                  value: String(gearVal),
+                  title: `第 ${idx + 1} 檔倍率（鍵盤 ${idx + 1}）`,
+                  onChange: (e: Event) => {
+                    const v = Math.max(0.1, Math.min(30, Number((e.target as HTMLInputElement).value) || gearVal));
+                    const next = [...paddedGears];
+                    next[idx] = Math.round(v * 10) / 10;
+                    rules.speedPresets = next;
+                    ctx.onCommit(pack, '調整時間齒輪檔位', next.map((n) => `${n}x`).join(' / '));
+                    paint();
+                  },
+                }),
+              ),
+            ),
           ),
         ),
       ),

@@ -50,8 +50,11 @@ export interface VnLibraryBrief {
 export interface AsSongBrief {
   id: string;
   title: string;
+  rawTitle?: string;
   duration: number;
   tags: string[];
+  hasFinal?: boolean;
+  playable?: boolean;
   audioPath: string;
   proxyAudioUrl: string;
 }
@@ -136,25 +139,46 @@ export async function fetchAsSongs(
 }
 
 /**
- * Pure helper: bind an Audio Studio song to a DataPack BGM slot & register it in `pack.assets`.
+ * Pure helper: bind an Audio Studio song to a DataPack BGM slot (pack default or per-scenario)
+ * and register it in `pack.assets`.
  */
-export function bindAsSongToPack(pack: DataPack, song: AsSongBrief, slot: BgmSlot): AssetRef {
+export function bindAsSongToPack(
+  pack: DataPack,
+  song: AsSongBrief,
+  slot: BgmSlot,
+  targetScenarioId?: string,
+): AssetRef {
   const safeId = `as_bgm_${song.id.replace(/[^a-zA-Z0-9_-]+/g, '_')}`;
   const ref: AssetRef = {
     id: safeId,
     kind: 'bgm',
-    uri: song.audioPath || `/api/songs/${song.id}/audio`,
+    // Prefer same-origin Studio proxy URL so browser Audio() plays without cross-port 404/CORS
+    uri: song.proxyAudioUrl || song.audioPath || `/api/songs/${song.id}/audio`,
     source: 'as',
     label: song.title,
   };
   pack.assets = { ...(pack.assets ?? {}), [safeId]: ref };
-  pack.presentation = {
-    ...(pack.presentation ?? {}),
-    bgm: {
-      ...(pack.presentation?.bgm ?? {}),
-      [slot]: safeId,
-    },
-  };
+  if (targetScenarioId && targetScenarioId !== 'default' && slot !== 'menu') {
+    const prevMap = pack.presentation?.scenarioBgm ?? {};
+    pack.presentation = {
+      ...(pack.presentation ?? {}),
+      scenarioBgm: {
+        ...prevMap,
+        [targetScenarioId]: {
+          ...(prevMap[targetScenarioId] ?? {}),
+          [slot]: safeId,
+        },
+      },
+    };
+  } else {
+    pack.presentation = {
+      ...(pack.presentation ?? {}),
+      bgm: {
+        ...(pack.presentation?.bgm ?? {}),
+        [slot]: safeId,
+      },
+    };
+  }
   return ref;
 }
 

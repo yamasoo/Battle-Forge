@@ -86,6 +86,7 @@ export class TacticalRenderer {
   public trails = new TrailSystem();
   public effects = new EffectLayer();
   private unsubscribe: (() => void) | null = null;
+  private bgImgCache = new Map<string, HTMLImageElement>();
   public options: RenderOptions = {
     showNameplates: true,
     showRangeRings: true,
@@ -133,6 +134,59 @@ export class TacticalRenderer {
       drawSpaceBackground(ctx, canvasW, canvasH, camera.x, camera.y, scale, sim.scenario.terrain);
     }
 
+    // 1a. Custom uploaded/bound background image (per-scenario override first, then pack default)
+    const customBgId =
+      sim.pack.presentation?.backgrounds?.[sim.scenario.id] ??
+      sim.pack.presentation?.backgrounds?.default;
+    const customBgUri = customBgId ? sim.pack.assets?.[customBgId]?.uri : undefined;
+    if (customBgUri && typeof Image !== 'undefined') {
+      let img = this.bgImgCache.get(customBgUri);
+      if (!img) {
+        img = new Image();
+        img.src = customBgUri;
+        this.bgImgCache.set(customBgUri, img);
+      }
+      if (img.complete && img.naturalWidth > 0) {
+        ctx.save();
+        const imgAspect = img.naturalWidth / img.naturalHeight;
+        const viewAspect = canvasW / Math.max(1, canvasH);
+        let dw = canvasW;
+        let dh = canvasH;
+        let dx = 0;
+        let dy = 0;
+        if (imgAspect > viewAspect) {
+          dw = canvasH * imgAspect;
+          dx = (canvasW - dw) / 2;
+        } else {
+          dh = canvasW / imgAspect;
+          dy = (canvasH - dh) / 2;
+        }
+        ctx.globalAlpha = 0.62;
+        ctx.drawImage(img, dx, dy, dw, dh);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = 'rgba(4, 10, 20, 0.28)';
+        ctx.fillRect(0, 0, canvasW, canvasH);
+        ctx.restore();
+      }
+    }
+
+    const activeSkin = sim.pack.presentation?.skin;
+    if (activeSkin === 'parchment') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(218, 195, 148, 0.22)';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      ctx.restore();
+    } else if (activeSkin === 'crt') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(8, 36, 22, 0.2)';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      for (let y = 0; y < canvasH; y += 4) {
+        ctx.fillRect(0, y, canvasW, 1);
+      }
+      ctx.restore();
+    }
+
     // 1b. World boundary, safe margin and deployment zones (under the entities)
     this.drawWorldBounds(ctx, canvasW, canvasH, sim, camera, palette);
 
@@ -151,6 +205,46 @@ export class TacticalRenderer {
       } else {
         drawSpaceTrail(ctx, nodes, ent.faction, camera.x, camera.y, canvasW, canvasH, scale);
       }
+    }
+
+    // 2.8 Deployment-phase overview of all blue preset/historical tactical routes
+    if (sim.phase === 'deployment') {
+      ctx.save();
+      ctx.strokeStyle = palette.waypointDivision;
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 5]);
+      for (const ent of sim.entities) {
+        if (!ent.alive || ent.faction !== 'blue' || ent.orders.waypoints.length === 0) continue;
+        if (selectedId && ent.id === selectedId) continue;
+        const startS = camera.worldToScreen(ent.transform.x, ent.transform.y, canvasW, canvasH);
+        ctx.beginPath();
+        ctx.moveTo(startS.x, startS.y);
+        let prevS = startS;
+        for (const wp of ent.orders.waypoints) {
+          const wpS = camera.worldToScreen(wp.x, wp.y, canvasW, canvasH);
+          ctx.lineTo(wpS.x, wpS.y);
+          prevS = wpS;
+        }
+        ctx.stroke();
+        // Small arrowhead at final waypoint
+        const lastWp = ent.orders.waypoints[ent.orders.waypoints.length - 1];
+        const prevWp =
+          ent.orders.waypoints.length >= 2
+            ? ent.orders.waypoints[ent.orders.waypoints.length - 2]
+            : ent.transform;
+        const ang = Math.atan2(lastWp.y - prevWp.y, lastWp.x - prevWp.x);
+        ctx.setLineDash([]);
+        ctx.fillStyle = palette.waypointDivision;
+        ctx.beginPath();
+        ctx.moveTo(prevS.x + Math.cos(ang) * 7, prevS.y + Math.sin(ang) * 7);
+        ctx.lineTo(prevS.x + Math.cos(ang + 2.5) * 6, prevS.y + Math.sin(ang + 2.5) * 6);
+        ctx.lineTo(prevS.x + Math.cos(ang - 2.5) * 6, prevS.y + Math.sin(ang - 2.5) * 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.setLineDash([5, 5]);
+      }
+      ctx.restore();
     }
 
     // 3. Selected Unit Range Ring, Waypoints, and Target Dashed Line
@@ -258,6 +352,54 @@ export class TacticalRenderer {
         drawLandEntity(ctx, ent, p.x, p.y, scale, isSel);
       } else {
         drawSpaceEntity(ctx, ent, p.x, p.y, scale, isSel);
+      }
+
+      // Directional armor arc (selected unit) & flank/rear hit warning flash
+      if (ent.alive) {
+        const arcR = Math.max(22, Math.max(ent.geometry.currentLength, ent.geometry.currentWidth) * scale * 0.72 + 6);
+        const heading = ent.transform.angle;
+        if (isSel) {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(heading);
+          // Front strong armor arc (±52°)
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, arcR, -0.9, 0.9);
+          ctx.stroke();
+          // Flank/Rear vulnerable dashed arc
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.42)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(0, 0, arcR, 1.0, Math.PI * 2 - 1.0);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+        const recentHit = ent.lastHitArc && sim.time - ent.lastHitArc.time < 1.35 ? ent.lastHitArc : null;
+        if (recentHit && recentHit.arc !== 'front') {
+          const alpha = Math.max(0.15, 1 - (sim.time - recentHit.time) / 1.35);
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(heading);
+          ctx.strokeStyle = recentHit.arc === 'rear' ? `rgba(253, 224, 71, ${alpha})` : `rgba(251, 146, 60, ${alpha})`;
+          ctx.lineWidth = 4;
+          if (recentHit.arc === 'rear') {
+            ctx.beginPath();
+            ctx.arc(0, 0, arcR + 4, Math.PI - 0.85, Math.PI + 0.85);
+            ctx.stroke();
+          } else {
+            ctx.beginPath();
+            ctx.arc(0, 0, arcR + 4, 0.95, Math.PI - 0.95);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(0, 0, arcR + 4, -Math.PI + 0.95, -0.95);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
       }
 
       if (this.options.showNameplates) {

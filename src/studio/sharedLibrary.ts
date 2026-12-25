@@ -1,0 +1,312 @@
+import type {
+  AssetRef,
+  AssetSource,
+  CommanderSpec,
+  DataPack,
+  DomainId,
+  UnitTemplate,
+  WeaponSpec,
+} from '../types';
+import type { BgmSlot } from './integrations';
+
+export interface SharedBackgroundItem {
+  id: string;
+  label: string;
+  uri: string;
+  mimeType?: string;
+  savedAt: string;
+}
+
+export interface SharedBgmItem {
+  id: string;
+  label: string;
+  uri: string;
+  mimeType?: string;
+  source?: AssetSource;
+  savedAt: string;
+}
+
+export interface SharedTemplateItem {
+  id: string;
+  templateId: string;
+  label: string;
+  domain: DomainId;
+  template: UnitTemplate;
+  /** Weapons referenced by this template so Copy-on-Apply never leaves dangling weaponIds. */
+  weapons: Record<string, WeaponSpec>;
+  savedAt: string;
+}
+
+export interface SharedCommanderItem {
+  id: string;
+  label: string;
+  commander: CommanderSpec;
+  savedAt: string;
+}
+
+export interface SharedAssetLibrary {
+  version: number;
+  backgrounds: SharedBackgroundItem[];
+  bgm: SharedBgmItem[];
+  templates: SharedTemplateItem[];
+  commanders: SharedCommanderItem[];
+}
+
+export type SharedCategory = 'backgrounds' | 'bgm' | 'templates' | 'commanders';
+
+const SHARED_LIB_KEY = 'bf.studio.shared_library.v1';
+
+export function emptySharedLibrary(): SharedAssetLibrary {
+  return {
+    version: 1,
+    backgrounds: [],
+    bgm: [],
+    templates: [],
+    commanders: [],
+  };
+}
+
+function deepClone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+function makeSharedId(prefix: string, seed: string): string {
+  const clean = seed.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32) || 'item';
+  return `${prefix}_${clean}_${Date.now().toString(36).slice(-4)}`;
+}
+
+export function loadSharedLibrary(storage?: Pick<Storage, 'getItem'> | null): SharedAssetLibrary {
+  try {
+    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+    const raw = store?.getItem(SHARED_LIB_KEY);
+    if (!raw) return emptySharedLibrary();
+    const parsed = JSON.parse(raw) as Partial<SharedAssetLibrary>;
+    return {
+      version: 1,
+      backgrounds: Array.isArray(parsed.backgrounds) ? parsed.backgrounds : [],
+      bgm: Array.isArray(parsed.bgm) ? parsed.bgm : [],
+      templates: Array.isArray(parsed.templates) ? parsed.templates : [],
+      commanders: Array.isArray(parsed.commanders) ? parsed.commanders : [],
+    };
+  } catch {
+    return emptySharedLibrary();
+  }
+}
+
+export function saveSharedLibrary(
+  lib: SharedAssetLibrary,
+  storage?: Pick<Storage, 'setItem'> | null,
+): { ok: boolean; error?: string } {
+  try {
+    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+    store?.setItem(SHARED_LIB_KEY, JSON.stringify(lib));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function saveBackgroundToShared(
+  input: { label: string; uri: string; mimeType?: string },
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): { lib: SharedAssetLibrary; item: SharedBackgroundItem; ok: boolean; error?: string } {
+  const lib = loadSharedLibrary(storage);
+  const existing = lib.backgrounds.find((b) => b.uri === input.uri);
+  if (existing) {
+    existing.label = input.label || existing.label;
+    existing.savedAt = new Date().toISOString();
+    const res = saveSharedLibrary(lib, storage);
+    return { lib, item: existing, ...res };
+  }
+  const item: SharedBackgroundItem = {
+    id: makeSharedId('sh_bg', input.label),
+    label: input.label || '自訂戰場背景',
+    uri: input.uri,
+    mimeType: input.mimeType,
+    savedAt: new Date().toISOString(),
+  };
+  lib.backgrounds.unshift(item);
+  const res = saveSharedLibrary(lib, storage);
+  return { lib, item, ...res };
+}
+
+export function saveBgmToShared(
+  input: { label: string; uri: string; mimeType?: string; source?: AssetSource },
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): { lib: SharedAssetLibrary; item: SharedBgmItem; ok: boolean; error?: string } {
+  const lib = loadSharedLibrary(storage);
+  const existing = lib.bgm.find((b) => b.uri === input.uri);
+  if (existing) {
+    existing.label = input.label || existing.label;
+    existing.savedAt = new Date().toISOString();
+    const res = saveSharedLibrary(lib, storage);
+    return { lib, item: existing, ...res };
+  }
+  const item: SharedBgmItem = {
+    id: makeSharedId('sh_bgm', input.label),
+    label: input.label || '收藏配樂',
+    uri: input.uri,
+    mimeType: input.mimeType,
+    source: input.source,
+    savedAt: new Date().toISOString(),
+  };
+  lib.bgm.unshift(item);
+  const res = saveSharedLibrary(lib, storage);
+  return { lib, item, ...res };
+}
+
+export function saveTemplateToShared(
+  pack: DataPack,
+  templateId: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): { lib: SharedAssetLibrary; item: SharedTemplateItem | null; ok: boolean; error?: string } {
+  const tpl = pack.templates[templateId];
+  if (!tpl) return { lib: loadSharedLibrary(storage), item: null, ok: false, error: '找不到指定單位模板' };
+  const lib = loadSharedLibrary(storage);
+  const weapons: Record<string, WeaponSpec> = {};
+  for (const w of tpl.weapons) {
+    const spec = pack.weapons[w.weaponId];
+    if (spec) weapons[w.weaponId] = deepClone(spec);
+  }
+  const idx = lib.templates.findIndex((t) => t.templateId === templateId && t.domain === pack.rules.domain);
+  const item: SharedTemplateItem = {
+    id: idx >= 0 ? lib.templates[idx].id : makeSharedId('sh_tpl', templateId),
+    templateId,
+    label: `${tpl.classLabel}（${templateId}）`,
+    domain: pack.rules.domain,
+    template: deepClone(tpl),
+    weapons,
+    savedAt: new Date().toISOString(),
+  };
+  if (idx >= 0) lib.templates[idx] = item;
+  else lib.templates.unshift(item);
+  const res = saveSharedLibrary(lib, storage);
+  return { lib, item, ...res };
+}
+
+export function saveCommanderToShared(
+  commander: CommanderSpec,
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): { lib: SharedAssetLibrary; item: SharedCommanderItem; ok: boolean; error?: string } {
+  const lib = loadSharedLibrary(storage);
+  const idx = lib.commanders.findIndex((c) => c.commander.id === commander.id);
+  const item: SharedCommanderItem = {
+    id: idx >= 0 ? lib.commanders[idx].id : makeSharedId('sh_cmd', commander.id),
+    label: commander.title ? `${commander.name}・${commander.title}` : commander.name,
+    commander: deepClone(commander),
+    savedAt: new Date().toISOString(),
+  };
+  if (idx >= 0) lib.commanders[idx] = item;
+  else lib.commanders.unshift(item);
+  const res = saveSharedLibrary(lib, storage);
+  return { lib, item, ...res };
+}
+
+export function removeSharedItem(
+  category: SharedCategory,
+  id: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): SharedAssetLibrary {
+  const lib = loadSharedLibrary(storage);
+  if (category === 'backgrounds') lib.backgrounds = lib.backgrounds.filter((x) => x.id !== id);
+  else if (category === 'bgm') lib.bgm = lib.bgm.filter((x) => x.id !== id);
+  else if (category === 'templates') lib.templates = lib.templates.filter((x) => x.id !== id);
+  else if (category === 'commanders') lib.commanders = lib.commanders.filter((x) => x.id !== id);
+  saveSharedLibrary(lib, storage);
+  return lib;
+}
+
+/**
+ * Copy-on-Apply: copies a shared background into the target project's `assets` & `presentation.backgrounds`.
+ * Mutating the project later never affects the shared library or other projects.
+ */
+export function applySharedBackgroundToPack(
+  pack: DataPack,
+  item: SharedBackgroundItem,
+  targetKey = 'default',
+): AssetRef {
+  const assetId = `shared_bg_${item.id}`;
+  const ref: AssetRef = {
+    id: assetId,
+    kind: 'background',
+    uri: item.uri,
+    mimeType: item.mimeType,
+    source: item.uri.startsWith('data:') ? 'inline' : 'pack',
+    label: item.label,
+  };
+  pack.assets = { ...(pack.assets ?? {}), [assetId]: ref };
+  pack.presentation = {
+    ...(pack.presentation ?? {}),
+    backgrounds: { ...(pack.presentation?.backgrounds ?? {}), [targetKey]: assetId },
+  };
+  return ref;
+}
+
+/**
+ * Copy-on-Apply: copies a shared BGM track into the target project (pack default or per-scenario slot).
+ */
+export function applySharedBgmToPack(
+  pack: DataPack,
+  item: SharedBgmItem,
+  slot: BgmSlot,
+  targetScenarioId?: string,
+): AssetRef {
+  const assetId = `shared_bgm_${item.id}`;
+  const ref: AssetRef = {
+    id: assetId,
+    kind: 'bgm',
+    uri: item.uri,
+    mimeType: item.mimeType,
+    source: item.source ?? (item.uri.startsWith('data:') ? 'inline' : 'pack'),
+    label: item.label,
+  };
+  pack.assets = { ...(pack.assets ?? {}), [assetId]: ref };
+  if (targetScenarioId && targetScenarioId !== 'default' && slot !== 'menu') {
+    const prev = pack.presentation?.scenarioBgm ?? {};
+    pack.presentation = {
+      ...(pack.presentation ?? {}),
+      scenarioBgm: {
+        ...prev,
+        [targetScenarioId]: { ...(prev[targetScenarioId] ?? {}), [slot]: assetId },
+      },
+    };
+  } else {
+    pack.presentation = {
+      ...(pack.presentation ?? {}),
+      bgm: { ...(pack.presentation?.bgm ?? {}), [slot]: assetId },
+    };
+  }
+  return ref;
+}
+
+/**
+ * Copy-on-Apply: copies a shared unit template + its required weapons into the target project.
+ */
+export function applySharedTemplateToPack(
+  pack: DataPack,
+  item: SharedTemplateItem,
+): { templateId: string; addedWeapons: number } {
+  let addedWeapons = 0;
+  for (const [wid, spec] of Object.entries(item.weapons)) {
+    if (!pack.weapons[wid]) {
+      pack.weapons[wid] = deepClone(spec);
+      addedWeapons++;
+    }
+  }
+  const tplCopy = deepClone(item.template);
+  const formationKeys = Object.keys(pack.formations ?? {});
+  if (formationKeys.length > 0 && !pack.formations[tplCopy.defaultStance]) {
+    tplCopy.defaultStance = formationKeys[0];
+  }
+  pack.templates[item.templateId] = tplCopy;
+  return { templateId: item.templateId, addedWeapons };
+}
+
+/**
+ * Copy-on-Apply: copies a shared commander into the target project's commander roster.
+ */
+export function applySharedCommanderToPack(pack: DataPack, item: SharedCommanderItem): CommanderSpec {
+  const copy = deepClone(item.commander);
+  pack.commanders = { ...(pack.commanders ?? {}), [copy.id]: copy };
+  return copy;
+}

@@ -101,6 +101,37 @@
         "artilleryVulnerability": 1.9,
         "defenseArc": { "front": 1.25, "flank": 1.25, "rear": 1.25 }
       }
+    },
+    "wedge": {
+      "id": "wedge",
+      "name": "鋒矢陣（突擊衝陣）",
+      "shortLabel": "鋒矢",
+      "geometryScale": { "width": 0.62, "length": 1.7 },
+      "transitionDuration": 3.5,
+      "modifiers": {
+        "speed": 1.38,
+        "turnRate": 0.92,
+        "rangedAttack": 0.65,
+        "meleeAttack": 1.42,
+        "chargeImpact": 1.85,
+        "chargeDefense": 0.85,
+        "defenseArc": { "front": 1.3, "flank": 0.45, "rear": 0.28 }
+      }
+    },
+    "crane_wing": {
+      "id": "crane_wing",
+      "name": "鶴翼陣（包夾齊射）",
+      "shortLabel": "鶴翼",
+      "geometryScale": { "width": 1.9, "length": 0.62 },
+      "transitionDuration": 5.0,
+      "modifiers": {
+        "speed": 0.68,
+        "turnRate": 0.5,
+        "rangedAttack": 1.65,
+        "meleeAttack": 0.85,
+        "chargeDefense": 0.55,
+        "defenseArc": { "front": 0.9, "flank": 0.42, "rear": 0.24 }
+      }
     }
   },
   "weapons": {

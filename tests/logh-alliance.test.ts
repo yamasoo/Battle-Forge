@@ -11,8 +11,8 @@ describe('LoGH Free Planets Alliance Campaign Pack', () => {
     const { pack, errors } = parseDataPack(raw);
     expect(errors).toEqual([]);
     expect(pack).not.toBeNull();
-    expect(pack!.scenarios.length).toBe(5);
-    expect(pack!.campaigns?.[0].chapters.length).toBe(5);
+    expect(pack!.scenarios.length).toBe(8);
+    expect(pack!.campaigns?.[0].chapters.length).toBe(8);
 
     for (const tpl of Object.values(pack!.templates)) {
       expect(tpl.stats.maxTroopCount).toBe(1000);

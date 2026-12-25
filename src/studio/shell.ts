@@ -9,6 +9,8 @@ export interface NavItemSpec {
 
 export interface NavGroupSpec {
   title: string;
+  scope?: 'project' | 'global';
+  accent?: 'primary' | 'craft' | 'publish' | 'global';
   items: NavItemSpec[];
 }
 
@@ -105,18 +107,49 @@ export function mountStudioShell(opts: {
   const navLinkMap = new Map<string, HTMLAnchorElement>();
   const navList = h('nav', { className: 'nav', 'aria-label': '工坊導覽' });
 
-  for (const group of opts.navGroups) {
-    navList.appendChild(h('div', { className: 'nav-group' }, group.title));
+  const renderGroupInto = (target: HTMLElement, group: NavGroupSpec) => {
+    const accent = group.accent ?? (group.scope === 'global' ? 'global' : 'primary');
+    target.appendChild(
+      h(
+        'div',
+        { className: 'nav-group', 'data-accent': accent },
+        h('span', { className: 'nav-dot', 'aria-hidden': 'true' }),
+        h('span', null, group.title),
+      ),
+    );
     for (const item of group.items) {
       const link = h(
         'a',
-        { className: 'nav-item', href: item.href },
+        { className: 'nav-item', href: item.href, 'data-accent': accent },
         h('span', null, item.label),
         item.badge ? h('span', { className: 'chip' }, item.badge) : null,
       ) as HTMLAnchorElement;
       navLinkMap.set(item.id, link);
-      navList.appendChild(link);
+      target.appendChild(link);
     }
+  };
+
+  const projectGroups = opts.navGroups.filter((g) => g.scope !== 'global');
+  const globalGroups = opts.navGroups.filter((g) => g.scope === 'global');
+
+  if (projectGroups.length > 0) {
+    const projBox = h(
+      'div',
+      { className: 'nav-scope-box is-project' },
+      h('div', { className: 'nav-scope-label' }, '📁 目前專案專屬'),
+    );
+    for (const g of projectGroups) renderGroupInto(projBox, g);
+    navList.appendChild(projBox);
+  }
+
+  if (globalGroups.length > 0) {
+    const globalBox = h(
+      'div',
+      { className: 'nav-scope-box is-global' },
+      h('div', { className: 'nav-scope-label' }, '🌐 全區共用・跨專案不變'),
+    );
+    for (const g of globalGroups) renderGroupInto(globalBox, g);
+    navList.appendChild(globalBox);
   }
 
   const navAside = h(

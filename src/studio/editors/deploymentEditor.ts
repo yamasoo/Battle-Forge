@@ -46,17 +46,95 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
 
   const statusLine = h('div', { style: { fontSize: '12px', marginTop: '6px' } });
   const toolbarEl = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' } });
+  const zoomReadout = h('span', { style: { fontFamily: 'var(--font-mono)', fontSize: '12px', minWidth: '42px', textAlign: 'center', color: 'var(--fg-muted)' } }, '1.0×');
   const inspectorEl = h('div', { className: 'studio-card' });
 
-  const worldToCanvas = (wx: number, wy: number) => ({
-    cx: (wx / Math.max(1, pack.rules.worldWidth)) * canvas.width,
-    cy: (wy / Math.max(1, pack.rules.worldHeight)) * canvas.height,
-  });
+  // Interactive viewport camera (pan + zoom centered in world coordinates)
+  let camZoom = 1;
+  let camPanX = pack.rules.worldWidth / 2;
+  let camPanY = pack.rules.worldHeight / 2;
 
-  const canvasToWorld = (cx: number, cy: number) => ({
-    wx: Math.round((cx / canvas.width) * pack.rules.worldWidth),
-    wy: Math.round((cy / canvas.height) * pack.rules.worldHeight),
-  });
+  const getPxPerMeter = (): number => {
+    const worldW = Math.max(1, pack.rules.worldWidth);
+    const worldH = Math.max(1, pack.rules.worldHeight);
+    const baseScale = Math.min((canvas.width - 28) / worldW, (canvas.height - 28) / worldH);
+    return baseScale * camZoom;
+  };
+
+  const worldToCanvas = (wx: number, wy: number) => {
+    const ppm = getPxPerMeter();
+    return {
+      cx: (wx - camPanX) * ppm + canvas.width / 2,
+      cy: (wy - camPanY) * ppm + canvas.height / 2,
+    };
+  };
+
+  const canvasToWorld = (cx: number, cy: number) => {
+    const ppm = getPxPerMeter();
+    return {
+      wx: Math.round((cx - canvas.width / 2) / ppm + camPanX),
+      wy: Math.round((cy - canvas.height / 2) / ppm + camPanY),
+    };
+  };
+
+  const clampZoom = (z: number) => Math.max(0.5, Math.min(18, z));
+
+  const fitFullWorld = () => {
+    camZoom = 1;
+    camPanX = pack.rules.worldWidth / 2;
+    camPanY = pack.rules.worldHeight / 2;
+    zoomReadout.textContent = `${camZoom.toFixed(1)}×`;
+    drawCanvas();
+  };
+
+  const fitToUnits = () => {
+    const sc = getScenario();
+    if (!sc || sc.units.length === 0) {
+      fitFullWorld();
+      return;
+    }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const u of sc.units) {
+      minX = Math.min(minX, u.x);
+      maxX = Math.max(maxX, u.x);
+      minY = Math.min(minY, u.y);
+      maxY = Math.max(maxY, u.y);
+    }
+    for (const obj of sc.objectives ?? []) {
+      if (obj.x !== undefined && obj.y !== undefined) {
+        const r = obj.radius ?? 320;
+        minX = Math.min(minX, obj.x - r);
+        maxX = Math.max(maxX, obj.x + r);
+        minY = Math.min(minY, obj.y - r);
+        maxY = Math.max(maxY, obj.y + r);
+      }
+    }
+    const unitLen = avgUnitLen();
+    const spanX = Math.max(unitLen * 8, (maxX - minX) * 1.38 + unitLen * 4);
+    const spanY = Math.max(unitLen * 6, (maxY - minY) * 1.38 + unitLen * 4);
+    const worldW = Math.max(1, pack.rules.worldWidth);
+    const worldH = Math.max(1, pack.rules.worldHeight);
+    const baseScale = Math.min((canvas.width - 28) / worldW, (canvas.height - 28) / worldH);
+    const targetPpm = Math.min((canvas.width - 48) / spanX, (canvas.height - 48) / spanY);
+    camZoom = clampZoom(targetPpm / Math.max(1e-6, baseScale));
+    camPanX = (minX + maxX) / 2;
+    camPanY = (minY + maxY) / 2;
+    zoomReadout.textContent = `${camZoom.toFixed(1)}×`;
+    drawCanvas();
+  };
+
+  const zoomAt = (factor: number, anchorCx = canvas.width / 2, anchorCy = canvas.height / 2) => {
+    const before = canvasToWorld(anchorCx, anchorCy);
+    camZoom = clampZoom(camZoom * factor);
+    const ppm = getPxPerMeter();
+    camPanX = before.wx - (anchorCx - canvas.width / 2) / ppm;
+    camPanY = before.wy - (anchorCy - canvas.height / 2) / ppm;
+    zoomReadout.textContent = `${camZoom.toFixed(1)}×`;
+    drawCanvas();
+  };
 
   const drawCanvas = () => {
     const g = canvas.getContext('2d');
@@ -67,6 +145,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
     const H = canvas.height;
     const worldW = pack.rules.worldWidth;
     const worldH = pack.rules.worldHeight;
+    const ppm = getPxPerMeter();
     const unitLen = avgUnitLen();
     const minSpacing = unitLen * 2.5;
 
@@ -74,40 +153,64 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
     g.fillStyle = pack.presentation?.skin === 'space-opera' || pack.rules.domain === 'space' ? '#050b18' : '#0a1826';
     g.fillRect(0, 0, W, H);
 
-    // Grid (8x6)
+    // World boundary rectangle
+    const topLeft = worldToCanvas(0, 0);
+    const botRight = worldToCanvas(worldW, worldH);
+    g.fillStyle = 'rgba(255, 255, 255, 0.015)';
+    g.fillRect(topLeft.cx, topLeft.cy, botRight.cx - topLeft.cx, botRight.cy - topLeft.cy);
+    g.strokeStyle = 'rgba(148, 184, 218, 0.35)';
+    g.lineWidth = 1.5;
+    g.strokeRect(topLeft.cx, topLeft.cy, botRight.cx - topLeft.cx, botRight.cy - topLeft.cy);
+
+    // Dynamic world-space grid
+    const rawStep = 90 / Math.max(1e-6, ppm);
+    const pow10 = Math.pow(10, Math.floor(Math.log10(Math.max(1, rawStep))));
+    const norm = rawStep / pow10;
+    const gridStep = (norm < 2 ? 1 : norm < 5 ? 2 : 5) * pow10;
+
+    const visMin = canvasToWorld(0, 0);
+    const visMax = canvasToWorld(W, H);
+    const startX = Math.max(0, Math.floor(visMin.wx / gridStep) * gridStep);
+    const endX = Math.min(worldW, Math.ceil(visMax.wx / gridStep) * gridStep);
+    const startY = Math.max(0, Math.floor(visMin.wy / gridStep) * gridStep);
+    const endY = Math.min(worldH, Math.ceil(visMax.wy / gridStep) * gridStep);
+
     g.strokeStyle = 'rgba(148, 184, 218, 0.12)';
     g.lineWidth = 1;
-    for (let i = 1; i < 8; i++) {
-      const x = (W / 8) * i;
+    for (let x = startX; x <= endX; x += gridStep) {
+      const p0 = worldToCanvas(x, Math.max(0, visMin.wy));
+      const p1 = worldToCanvas(x, Math.min(worldH, visMax.wy));
       g.beginPath();
-      g.moveTo(x, 0);
-      g.lineTo(x, H);
+      g.moveTo(p0.cx, p0.cy);
+      g.lineTo(p1.cx, p1.cy);
       g.stroke();
     }
-    for (let j = 1; j < 6; j++) {
-      const y = (H / 6) * j;
+    for (let y = startY; y <= endY; y += gridStep) {
+      const p0 = worldToCanvas(Math.max(0, visMin.wx), y);
+      const p1 = worldToCanvas(Math.min(worldW, visMax.wx), y);
       g.beginPath();
-      g.moveTo(0, y);
-      g.lineTo(W, y);
+      g.moveTo(p0.cx, p0.cy);
+      g.lineTo(p1.cx, p1.cy);
       g.stroke();
     }
 
-    // Center crosshair
+    // World center crosshair
+    const mid = worldToCanvas(worldW / 2, worldH / 2);
     g.strokeStyle = 'rgba(56, 189, 248, 0.25)';
     g.setLineDash([4, 4]);
     g.beginPath();
-    g.moveTo(W / 2, 0);
-    g.lineTo(W / 2, H);
-    g.moveTo(0, H / 2);
-    g.lineTo(W, H / 2);
+    g.moveTo(mid.cx, topLeft.cy);
+    g.lineTo(mid.cx, botRight.cy);
+    g.moveTo(topLeft.cx, mid.cy);
+    g.lineTo(botRight.cx, mid.cy);
     g.stroke();
     g.setLineDash([]);
 
     // Terrain
     for (const t of sc.terrain ?? []) {
       const { cx, cy } = worldToCanvas(t.x, t.y);
-      const rx = (t.rx / worldW) * W;
-      const ry = (t.ry / worldH) * H;
+      const rx = t.rx * ppm;
+      const ry = t.ry * ppm;
       g.fillStyle = t.kind === 'hill' || t.kind === 'reef' ? 'rgba(148, 163, 184, 0.26)' : 'rgba(56, 189, 248, 0.12)';
       g.strokeStyle = 'rgba(148, 184, 218, 0.35)';
       g.beginPath();
@@ -120,7 +223,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
     (sc.objectives ?? []).forEach((obj, idx) => {
       if (obj.x === undefined || obj.y === undefined) return;
       const { cx, cy } = worldToCanvas(obj.x, obj.y);
-      const r = Math.max(14, ((obj.radius ?? 320) / worldW) * W);
+      const r = Math.max(14, (obj.radius ?? 320) * ppm);
       const isSel = selection?.kind === 'objective' && selection.index === idx;
       g.save();
       g.fillStyle = isSel ? 'rgba(250, 204, 21, 0.24)' : 'rgba(56, 189, 248, 0.14)';
@@ -163,18 +266,52 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
       }
     }
 
+    // Preset / historical tactical routes (initialWaypoints)
+    for (const u of sc.units) {
+      const wps = u.initialWaypoints;
+      if (!wps || wps.length === 0) continue;
+      const start = worldToCanvas(u.x, u.y);
+      g.save();
+      g.strokeStyle = u.faction === 'blue' ? 'rgba(56, 189, 248, 0.72)' : 'rgba(248, 113, 113, 0.65)';
+      g.fillStyle = u.faction === 'blue' ? 'rgba(56, 189, 248, 0.85)' : 'rgba(248, 113, 113, 0.78)';
+      g.lineWidth = 1.6;
+      g.setLineDash([5, 4]);
+      g.beginPath();
+      g.moveTo(start.cx, start.cy);
+      let prev = start;
+      for (const wp of wps) {
+        const pt = worldToCanvas(wp.x, wp.y);
+        g.lineTo(pt.cx, pt.cy);
+        prev = pt;
+      }
+      g.stroke();
+      g.setLineDash([]);
+      const lastWp = wps[wps.length - 1];
+      const prevWp = wps.length >= 2 ? wps[wps.length - 2] : { x: u.x, y: u.y };
+      const ang = Math.atan2(lastWp.y - prevWp.y, lastWp.x - prevWp.x);
+      g.beginPath();
+      g.moveTo(prev.cx + Math.cos(ang) * 7, prev.cy + Math.sin(ang) * 7);
+      g.lineTo(prev.cx + Math.cos(ang + 2.5) * 6, prev.cy + Math.sin(ang + 2.5) * 6);
+      g.lineTo(prev.cx + Math.cos(ang - 2.5) * 6, prev.cy + Math.sin(ang - 2.5) * 6);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+
     // Units
     sc.units.forEach((u, idx) => {
       const { cx, cy } = worldToCanvas(u.x, u.y);
       const isSel = selection?.kind === 'unit' && selection.index === idx;
-      const boxW = Math.max(12, (unitLen / worldW) * W);
-      const boxH = Math.max(12, (unitLen / worldH) * H);
+      const tpl = pack.templates[u.templateId];
+      const uLen = tpl ? Math.max(tpl.geometry.baseLength, tpl.geometry.baseWidth) : unitLen;
+      const boxW = Math.max(14, Math.min(64, uLen * ppm));
+      const boxH = Math.max(14, Math.min(64, uLen * ppm * 0.82));
       const rad = ((u.angleDeg ?? 0) * Math.PI) / 180;
 
       g.save();
       g.translate(cx, cy);
       g.rotate(rad);
-      g.fillStyle = u.faction === 'blue' ? 'rgba(56, 189, 248, 0.78)' : 'rgba(248, 113, 113, 0.78)';
+      g.fillStyle = u.faction === 'blue' ? 'rgba(56, 189, 248, 0.8)' : 'rgba(248, 113, 113, 0.8)';
       g.strokeStyle = isSel ? '#facc15' : '#e2e8f0';
       g.lineWidth = isSel ? 2.5 : 1.2;
       g.fillRect(-boxW / 2, -boxH / 2, boxW, boxH);
@@ -182,7 +319,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
       // Heading arrow
       g.fillStyle = '#facc15';
       g.beginPath();
-      g.moveTo(boxW / 2 + 5, 0);
+      g.moveTo(boxW / 2 + 6, 0);
       g.lineTo(boxW / 2 - 2, -4);
       g.lineTo(boxW / 2 - 2, 4);
       g.closePath();
@@ -190,21 +327,35 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
       g.restore();
 
       g.fillStyle = isSel ? '#facc15' : '#e2e8f0';
-      g.font = isSel ? 'bold 10.5px sans-serif' : '10px sans-serif';
+      g.font = isSel ? 'bold 11px sans-serif' : '10.5px sans-serif';
       g.textAlign = 'center';
-      g.fillText(u.name.slice(0, 12), cx, cy + boxH / 2 + 12);
+      g.fillText(u.name.slice(0, 14), cx, cy + boxH / 2 + 13);
     });
+
+    // HUD scale hint (bottom-left of canvas)
+    g.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    g.fillRect(8, H - 24, 240, 18);
+    g.fillStyle = '#cbd5e1';
+    g.font = '10.5px monospace';
+    g.textAlign = 'left';
+    g.fillText(`縮放 ${camZoom.toFixed(1)}× ｜ 格距 ${Math.round(gridStep)} ｜ 滾輪縮放・拖拉空白平移`, 14, H - 11);
 
     statusLine.textContent =
       crampedPairs === 0
-        ? `✅ 佈陣健康：世界 ${worldW}×${worldH}（中心 ${Math.round(worldW / 2)}, ${Math.round(worldH / 2)}），同陣營分隊間距皆 ≥ ${Math.round(minSpacing)}。直接拖拉方塊或目標圈即可微調位置。`
-        : `⚠️ 偵測到 ${crampedPairs} 組同陣營分隊過近（< ${Math.round(minSpacing)}，紅虛線標示），請拖開或點擊「自動展開間距」。`;
+        ? `✅ 佈陣健康：世界 ${worldW}×${worldH}，同陣營分隊間距皆 ≥ ${Math.round(minSpacing)}。滾輪縮放、拖拉空白平移、拖拉方塊或目標圈微調位置。`
+        : `⚠️ 偵測到 ${crampedPairs} 組同陣營分隊過近（< ${Math.round(minSpacing)}，紅虛線標示），請放大拖開或點擊「自動展開間距」。`;
     statusLine.style.color = crampedPairs === 0 ? 'var(--ok)' : 'var(--warn)';
   };
 
-  // Dragging interaction on canvas
+  // Dragging & panning & wheel zoom interaction on canvas
   let dragging: Selection = null;
-  const getCanvasPos = (ev: MouseEvent) => {
+  let panning = false;
+  let panStartCx = 0;
+  let panStartCy = 0;
+  let panOriginX = 0;
+  let panOriginY = 0;
+
+  const getCanvasPos = (ev: MouseEvent | WheelEvent) => {
     const rect = canvas.getBoundingClientRect();
     return {
       cx: ((ev.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
@@ -212,15 +363,41 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
     };
   };
 
+  canvas.addEventListener(
+    'wheel',
+    (ev) => {
+      ev.preventDefault();
+      const { cx, cy } = getCanvasPos(ev);
+      const factor = ev.deltaY < 0 ? 1.2 : 1 / 1.2;
+      zoomAt(factor, cx, cy);
+    },
+    { passive: false },
+  );
+
+  canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
   canvas.addEventListener('mousedown', (ev) => {
     const sc = getScenario();
     if (!sc) return;
     const { cx, cy } = getCanvasPos(ev);
 
+    // Middle or right mouse button always pans
+    if (ev.button === 1 || ev.button === 2) {
+      panning = true;
+      panStartCx = cx;
+      panStartCy = cy;
+      panOriginX = camPanX;
+      panOriginY = camPanY;
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    const ppm = getPxPerMeter();
     // Check units first
     for (let i = sc.units.length - 1; i >= 0; i--) {
       const p = worldToCanvas(sc.units[i].x, sc.units[i].y);
-      if (Math.hypot(cx - p.cx, cy - p.cy) <= 16) {
+      const hitR = Math.max(16, Math.min(34, avgUnitLen() * ppm * 0.55));
+      if (Math.hypot(cx - p.cx, cy - p.cy) <= hitR) {
         selection = { kind: 'unit', index: i };
         dragging = selection;
         canvas.style.cursor = 'grabbing';
@@ -235,7 +412,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
       const obj = objs[i];
       if (obj.x === undefined || obj.y === undefined) continue;
       const p = worldToCanvas(obj.x, obj.y);
-      const r = Math.max(14, ((obj.radius ?? 320) / pack.rules.worldWidth) * canvas.width);
+      const r = Math.max(14, (obj.radius ?? 320) * ppm);
       if (Math.hypot(cx - p.cx, cy - p.cy) <= r + 4) {
         selection = { kind: 'objective', index: i };
         dragging = selection;
@@ -245,13 +422,28 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
         return;
       }
     }
+
+    // Clicked empty space -> pan canvas
+    panning = true;
+    panStartCx = cx;
+    panStartCy = cy;
+    panOriginX = camPanX;
+    panOriginY = camPanY;
+    canvas.style.cursor = 'grabbing';
   });
 
   canvas.addEventListener('mousemove', (ev) => {
+    const { cx, cy } = getCanvasPos(ev);
+    if (panning) {
+      const ppm = getPxPerMeter();
+      camPanX = panOriginX - (cx - panStartCx) / ppm;
+      camPanY = panOriginY - (cy - panStartCy) / ppm;
+      drawCanvas();
+      return;
+    }
     if (!dragging) return;
     const sc = getScenario();
     if (!sc) return;
-    const { cx, cy } = getCanvasPos(ev);
     const { wx, wy } = canvasToWorld(cx, cy);
     const pad = Math.round(avgUnitLen());
     const clampedX = Math.max(pad, Math.min(pack.rules.worldWidth - pad, wx));
@@ -273,6 +465,11 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
   });
 
   const finishDrag = () => {
+    if (panning) {
+      panning = false;
+      canvas.style.cursor = 'grab';
+      return;
+    }
     if (!dragging) return;
     dragging = null;
     canvas.style.cursor = 'grab';
@@ -296,6 +493,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
         onChange: (e: Event) => {
           scenarioId = (e.target as HTMLSelectElement).value;
           selection = { kind: 'unit', index: 0 };
+          fitToUnits();
           paintAll();
         },
       },
@@ -367,6 +565,15 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
       ),
       h('button', { className: 'btn btn-sm', onClick: () => addUnit('blue') }, '＋ 我軍分隊'),
       h('button', { className: 'btn btn-sm', onClick: () => addUnit('red') }, '＋ 敵軍分隊'),
+      h(
+        'div',
+        { style: { display: 'inline-flex', gap: '4px', alignItems: 'center', padding: '2px 6px', borderRadius: '8px', border: '1px solid var(--line)', background: 'var(--bg-elev)' } },
+        h('button', { className: 'btn btn-sm', title: '縮小視野', onClick: () => zoomAt(1 / 1.35) }, '－'),
+        zoomReadout,
+        h('button', { className: 'btn btn-sm', title: '放大看細部', onClick: () => zoomAt(1.35) }, '＋'),
+        h('button', { className: 'btn btn-sm', title: '自動聚焦所有部隊與目標區', onClick: () => fitToUnits() }, '🎯 聚焦部隊'),
+        h('button', { className: 'btn btn-sm', title: '顯示整個世界地圖', onClick: () => fitFullWorld() }, '🗺 全圖'),
+      ),
       h(
         'button',
         {
@@ -775,6 +982,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
     paintInspector();
   };
 
+  fitToUnits();
   paintAll();
 
   container.append(

@@ -1,7 +1,6 @@
 import './studio.css';
 import { getDataPack } from '../data';
-import { buildDemoCampaignPack } from '../data/demoCampaign';
-import { buildLoghAlliancePack } from '../data/loghAlliance';
+import { ERA_CATALOG, importEraIntoPack } from '../data/eraCatalog';
 import { isChapterUnlocked, loadCampaignProgress } from '../app/campaignProgress';
 import {
   AI_WRITER_MAX_REPAIR_ROUNDS,
@@ -21,6 +20,7 @@ import {
   listStudioProjects,
   loadActiveProjectId,
   loadProjectPack,
+  resetBuiltInProject,
   saveActiveProjectId,
   saveProjectPack,
   type NewProjectPreset,
@@ -28,8 +28,11 @@ import {
 import { renderCommandersEditor } from './editors/commandersEditor';
 import { renderCampaignsEditor } from './editors/campaignsEditor';
 import { renderDeploymentEditor } from './editors/deploymentEditor';
+import { renderMediaEditor } from './editors/mediaEditor';
 import { renderRulesEditor } from './editors/rulesEditor';
+import { renderScenariosEditor } from './editors/scenariosEditor';
 import { renderSetupWizard } from './editors/setupWizard';
+import { renderSharedLibraryEditor } from './editors/sharedLibraryEditor';
 import { fetchLlmConfig, renderLlmSettingsTab, setActiveLlmApi } from './editors/llmSettingsEditor';
 import { createThemePickerButton } from './themes';
 import { createUpdateBadgeButton, renderUpdateSettingsTab } from './updateCheck';
@@ -174,6 +177,26 @@ function bootstrapStudio(): void {
           '🗑',
         ),
       );
+    } else {
+      projectActionsRow.appendChild(
+        h(
+          'button',
+          {
+            className: 'btn btn-sm',
+            title: '重置此內建專案為最新預設（載入最新史實戰役與將領技能）',
+            onClick: () => {
+              const fresh = resetBuiltInProject(activeProjectId);
+              if (!fresh) return;
+              pack = fresh;
+              syncFromPack();
+              refreshProjectPicker();
+              studioToast(`已重置內建專案：${pack.rules.title}（${pack.scenarios.length} 戰）`);
+              renderCurrentRoute();
+            },
+          },
+          '↺',
+        ),
+      );
     }
   };
 
@@ -249,30 +272,45 @@ function bootstrapStudio(): void {
 
   const navGroups: NavGroupSpec[] = [
     {
-      title: '專案工作台',
+      title: '戰役編排',
+      scope: 'project',
+      accent: 'primary',
       items: [
         { id: 'overview', label: '專案總覽', href: '#/overview' },
         { id: 'wizard', label: '開戰引導精靈', href: '#/wizard', badge: 'STEP 1' },
-        { id: 'campaigns', label: '戰役章節串聯', href: '#/campaigns' },
-        { id: 'deploy', label: '視覺化佈陣', href: '#/deploy', badge: 'MAP' },
         { id: 'scenarios', label: '戰役與劇本', href: '#/scenarios' },
+        { id: 'deploy', label: '視覺化佈陣', href: '#/deploy', badge: 'MAP' },
+        { id: 'campaigns', label: '戰役章節串聯', href: '#/campaigns' },
         { id: 'preview', label: '內嵌 Runtime 試玩', href: '#/preview', badge: 'Live' },
       ],
     },
     {
-      title: '鍛造與資料包',
+      title: '兵種與視聽',
+      scope: 'project',
+      accent: 'craft',
       items: [
         { id: 'commanders', label: '雙層將領', href: '#/commanders' },
         { id: 'units', label: '單位設計（DIY）', href: '#/units' },
         { id: 'weapons', label: '武器圖鑑', href: '#/weapons' },
+        { id: 'media', label: '美術與音樂', href: '#/media', badge: 'AV' },
         { id: 'rules', label: '外殼與物理規則', href: '#/rules' },
         { id: 'writer', label: 'AI 編劇工坊', href: '#/writer', badge: 'AI' },
+      ],
+    },
+    {
+      title: '檢查與發布',
+      scope: 'project',
+      accent: 'publish',
+      items: [
         { id: 'export', label: '驗證與打包匯出', href: '#/export' },
       ],
     },
     {
-      title: '系統與跨站整合',
+      title: '跨專案資源與系統',
+      scope: 'global',
+      accent: 'global',
       items: [
+        { id: 'shared', label: '全區共用素材庫', href: '#/shared', badge: 'LIB' },
         { id: 'catalog', label: '跨站資料庫（NS／VN／AS）', href: '#/catalog', badge: 'TX' },
         { id: 'settings', label: '服務連線與設定', href: '#/settings' },
       ],
@@ -495,48 +533,12 @@ function bootstrapStudio(): void {
           h(
             'div',
             { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-            h('a', { className: 'btn btn-primary btn-sm', href: '#/units' }, '設計單位 DIY'),
-            h('a', { className: 'btn btn-sm', href: '#/weapons' }, '管理武器圖鑑'),
-            h('a', { className: 'btn btn-sm', href: '#/writer' }, 'AI 編劇工坊'),
-            h('a', { className: 'btn btn-sm', href: '#/preview' }, '內嵌試玩'),
-            h(
-              'button',
-              {
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  pack = buildLoghAlliancePack();
-                  currentDomain = pack.rules.domain;
-                  domainSelect.value = currentDomain;
-                  previewScenarioId = pack.scenarios[0]?.id ?? '';
-                  editingUnitId = Object.keys(pack.templates)[0] ?? '';
-                  editingWeaponId = Object.keys(pack.weapons)[0] ?? '';
-                  persistPack();
-                  jobs.record('載入銀英傳同盟戰役集', 'ok', '已載入《銀河英雄傳說：自由行星同盟軍戰役集》（5 章完整版，含雙層將領與指數命中）');
-                  studioToast('已載入《銀河英雄傳說：自由行星同盟軍戰役集》！可立即試玩或匯出單檔離線 HTML');
-                  renderCurrentRoute();
-                },
-              },
-              '★ 載入銀英傳：同盟軍戰役集（5 章）',
-            ),
-            h(
-              'button',
-              {
-                className: 'btn btn-sm',
-                onClick: () => {
-                  pack = buildDemoCampaignPack();
-                  currentDomain = pack.rules.domain;
-                  domainSelect.value = currentDomain;
-                  previewScenarioId = pack.scenarios[0]?.id ?? '';
-                  editingUnitId = Object.keys(pack.templates)[0] ?? '';
-                  editingWeaponId = Object.keys(pack.weapons)[0] ?? '';
-                  persistPack();
-                  jobs.record('載入示範戰役包', 'ok', '已載入「星海同盟遠征軍」3 章連續戰役 Demo（含 TermPack 名詞包）');
-                  studioToast('已載入 3 章連續戰役 Demo！可前往內嵌試玩或匯出單檔 HTML');
-                  renderCurrentRoute();
-                },
-              },
-              '★ 載入 3 章連續戰役 Demo',
-            ),
+            h('a', { className: 'btn btn-primary btn-sm', href: '#/wizard' }, '🧭 開戰引導精靈'),
+            h('a', { className: 'btn btn-sm', href: '#/scenarios' }, '⚔ 單場戰役微調'),
+            h('a', { className: 'btn btn-sm', href: '#/deploy' }, '🗺 視覺化佈陣'),
+            h('a', { className: 'btn btn-sm', href: '#/units' }, '設計單位 DIY'),
+            h('a', { className: 'btn btn-sm', href: '#/media' }, '🎨 美術與音樂'),
+            h('a', { className: 'btn btn-sm', href: '#/preview' }, '▶ 內嵌試玩'),
           ),
         ),
         h(
@@ -549,58 +551,6 @@ function bootstrapStudio(): void {
           h('a', { className: 'btn btn-sm', href: '#/settings' }, '調整服務設定'),
         ),
       ),
-    );
-  }
-
-  function renderScenarios(): void {
-    const grid = h('div', { className: 'grid-2' });
-    for (const sc of pack.scenarios) {
-      const blues = sc.units.filter((u) => u.faction === 'blue').length;
-      const reds = sc.units.filter((u) => u.faction === 'red').length;
-      grid.appendChild(
-        h(
-          'div',
-          { className: 'card' },
-          h(
-            'div',
-            { className: 'job-head' },
-            h('strong', null, sc.name),
-            h('span', { className: 'chip chip-accent' }, sc.era ?? pack.rules.domain),
-          ),
-          h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `我方 ${blues} 單位 vs 敵方 ${reds} 單位 · 地形 ${sc.terrain.length} 區`),
-          h('div', { style: { fontSize: '13px' } }, sc.description),
-          h(
-            'div',
-            { style: { display: 'flex', gap: '8px', marginTop: 'auto' } },
-            h(
-              'button',
-              {
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  previewScenarioId = sc.id;
-                  window.location.hash = '#/preview';
-                },
-              },
-              '▶ 在工坊內嵌試玩',
-            ),
-            h(
-              'a',
-              {
-                className: 'btn btn-sm',
-                href: buildRuntimePreviewUrl(pack.rules.domain, sc.id),
-                target: '_blank',
-                rel: 'noopener',
-              },
-              '新分頁全螢幕遊玩',
-            ),
-          ),
-        ),
-      );
-    }
-
-    shell.viewEl.append(
-      h('div', { className: 'page-head' }, h('h1', { className: 'page-title' }, '戰役與劇本清單')),
-      grid,
     );
   }
 
@@ -746,8 +696,62 @@ function bootstrapStudio(): void {
       ),
     );
 
+    const matchingEras = ERA_CATALOG.filter((e) => e.domain === pack.rules.domain);
+    const otherEras = ERA_CATALOG.filter((e) => e.domain !== pack.rules.domain);
+    const orderedEras = [...matchingEras, ...otherEras];
+    let selectedEraId = orderedEras[0]?.id ?? '';
+    const eraSummaryEl = h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)', marginTop: '6px' } }, orderedEras[0]?.summary ?? '');
+
+    const eraImportCard = h(
+      'div',
+      { className: 'studio-card', style: { marginBottom: '12px' } },
+      h('strong', null, '📚 歷史時期與宇宙艦種模板庫（海戰 6 時期・陸戰 10 時期・宇宙／銀英擴充）'),
+      h(
+        'div',
+        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '8px' } },
+        h(
+          'select',
+          {
+            className: 'select',
+            style: { flex: '1', minWidth: '280px' },
+            onChange: (e: Event) => {
+              selectedEraId = (e.target as HTMLSelectElement).value;
+              const found = ERA_CATALOG.find((x) => x.id === selectedEraId);
+              eraSummaryEl.textContent = found?.summary ?? '';
+            },
+          },
+          ...orderedEras.map((e) =>
+            h(
+              'option',
+              { value: e.id, selected: e.id === selectedEraId ? true : undefined },
+              `${e.domain === pack.rules.domain ? '★ ' : '[跨領域] '}${e.title}（${Object.keys(e.templates).length} 單位）`,
+            ),
+          ),
+        ),
+        h(
+          'button',
+          {
+            className: 'btn btn-primary btn-sm',
+            onClick: () => {
+              const res = importEraIntoPack(pack, selectedEraId);
+              if (!res) return;
+              const firstAdded = Object.keys(ERA_CATALOG.find((e) => e.id === selectedEraId)?.templates ?? {})[0];
+              if (firstAdded) editingUnitId = firstAdded;
+              persistPack();
+              jobs.record('匯入歷史時期單位庫', 'ok', `${res.title}（+${res.addedTemplates} 單位 / +${res.addedWeapons} 武器）`);
+              studioToast(`已匯入「${res.title}」全套單位與武器！`);
+              renderCurrentRoute();
+            },
+          },
+          '⬇ 一鍵匯入該時期全套單位與武器',
+        ),
+      ),
+      eraSummaryEl,
+    );
+
     shell.viewEl.append(
       h('div', { className: 'page-head' }, h('h1', { className: 'page-title' }, '單位設計與建造（DIY）')),
+      eraImportCard,
       h('div', { className: 'split-editor' }, listCard, formCard),
     );
   }
@@ -868,34 +872,112 @@ function bootstrapStudio(): void {
   }
 
   function renderPreview(): void {
-    const scenId = previewScenarioId || pack.scenarios[0]?.id || '';
-    const src = buildRuntimePreviewUrl(pack.rules.domain, scenId);
+    const validIds = new Set(pack.scenarios.map((s) => s.id));
+    let scenId = validIds.has(previewScenarioId) ? previewScenarioId : (pack.scenarios[0]?.id || '');
+    previewScenarioId = scenId;
+    // Ensure Runtime iframe always reads the currently active project's latest pack from localStorage
+    persistPack();
+
+    let currentSeed = 2026;
+    const makeUrl = (id: string, seed: number) => buildRuntimePreviewUrl(pack.rules.domain, id, seed);
+    const src = makeUrl(scenId, currentSeed);
     const iframe = h('iframe', {
       className: 'preview-frame',
       src,
       title: 'Battle-Forge Runtime 內嵌試玩',
     }) as HTMLIFrameElement;
 
+    const openNewTabLink = h(
+      'a',
+      { className: 'btn btn-primary btn-sm', href: src, target: '_blank', rel: 'noopener' },
+      '新分頁全螢幕開啟',
+    ) as HTMLAnchorElement;
+
+    const scenarioSelect = h(
+      'select',
+      {
+        className: 'select',
+        style: { flex: '1', minWidth: '240px', maxWidth: '520px' },
+        onChange: (e: Event) => {
+          const nextId = (e.target as HTMLSelectElement).value;
+          switchPreviewScenario(nextId);
+        },
+      },
+      ...pack.scenarios.map((s, idx) =>
+        h(
+          'option',
+          { value: s.id, selected: s.id === scenId ? true : undefined },
+          `${idx + 1}. ${s.name}${s.era ? `（${s.era}）` : ''}`,
+        ),
+      ),
+    ) as HTMLSelectElement;
+
+    const switchPreviewScenario = (nextId: string, newSeed?: number) => {
+      if (!nextId) return;
+      scenId = nextId;
+      previewScenarioId = nextId;
+      currentSeed = newSeed ?? 2026;
+      scenarioSelect.value = nextId;
+      persistPack();
+      const nextUrl = makeUrl(nextId, currentSeed);
+      iframe.src = nextUrl;
+      openNewTabLink.href = nextUrl;
+      const sc = pack.scenarios.find((s) => s.id === nextId);
+      if (sc) studioToast(`已切換內嵌試玩：${sc.name}`);
+    };
+
+    const stepScenario = (delta: number) => {
+      if (pack.scenarios.length <= 1) return;
+      const curIdx = Math.max(0, pack.scenarios.findIndex((s) => s.id === scenId));
+      const nextIdx = (curIdx + delta + pack.scenarios.length) % pack.scenarios.length;
+      switchPreviewScenario(pack.scenarios[nextIdx].id);
+    };
+
     shell.viewEl.append(
       h(
         'div',
         { className: 'page-head' },
-        h('div', null, h('h1', { className: 'page-title' }, '內嵌 Runtime 試玩預覽'), h('p', { className: 'page-sub' }, '讀取最新本機資料包，與正式發布包共用同一份 Runtime build。')),
         h(
           'div',
-          { style: { display: 'flex', gap: '8px' } },
+          null,
+          h('h1', { className: 'page-title' }, '內嵌 Runtime 試玩預覽'),
+          h('p', { className: 'page-sub' }, `共 ${pack.scenarios.length} 場戰役可自由切換試玩，與正式發布包共用同一份 Runtime build。`),
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
           h(
             'button',
             {
               className: 'btn btn-sm',
               onClick: () => {
-                iframe.src = buildRuntimePreviewUrl(pack.rules.domain, scenId, Math.floor(Date.now() % 100000));
+                switchPreviewScenario(scenId, Math.floor(Date.now() % 100000));
               },
             },
             '↻ 重載試玩（新 Seed）',
           ),
-          h('a', { className: 'btn btn-primary btn-sm', href: src, target: '_blank', rel: 'noopener' }, '新分頁全螢幕開啟'),
+          openNewTabLink,
         ),
+      ),
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            gap: '8px',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            marginBottom: '10px',
+            padding: '8px 10px',
+            borderRadius: '8px',
+            background: 'var(--bg-sunken)',
+            border: '1px solid var(--line)',
+          },
+        },
+        h('strong', { style: { fontSize: '12.5px' } }, '🎯 試玩戰役：'),
+        h('button', { className: 'btn btn-sm', onClick: () => stepScenario(-1) }, '◀ 上一場'),
+        scenarioSelect,
+        h('button', { className: 'btn btn-sm', onClick: () => stepScenario(1) }, '下一場 ▶'),
       ),
       iframe,
     );
@@ -1919,16 +2001,27 @@ function bootstrapStudio(): void {
     commanders: '雙層將領編輯器',
     units: '單位設計（DIY）',
     weapons: '武器圖鑑',
+    media: '美術與音樂',
     rules: '外殼與物理規則',
     writer: 'AI 編劇工坊',
+    shared: '全區共用素材庫',
     catalog: '跨站資料庫',
     preview: '內嵌試玩',
     export: '驗證與打包',
     settings: '系統設定',
   };
 
+  const GLOBAL_ROUTES: Set<StudioRouteId> = new Set(['shared', 'catalog', 'settings']);
+
   const syncCrumbs = (route: StudioRouteId) => {
     const projectLabel = pack.rules.title || 'Battle-Forge';
+    if (GLOBAL_ROUTES.has(route)) {
+      shell.setCrumbs([
+        { label: '🌐 全區共用' },
+        { label: ROUTE_TITLES[route] },
+      ]);
+      return;
+    }
     if (route === 'overview') {
       shell.setCrumbs([{ label: projectLabel }]);
     } else {
@@ -1955,6 +2048,7 @@ function bootstrapStudio(): void {
           syncFromPack();
           syncCrumbs(route);
         },
+        onStartJob: (title, detail) => jobs.start(title, detail),
         onToast: studioToast,
       });
     else if (route === 'campaigns')
@@ -1968,12 +2062,30 @@ function bootstrapStudio(): void {
       });
     else if (route === 'commanders')
       renderCommandersEditor(shell.viewEl, { pack, onCommit: commitEditorPack, onToast: studioToast });
+    else if (route === 'media')
+      renderMediaEditor(shell.viewEl, { pack, endpoints, onCommit: commitEditorPack, onToast: studioToast });
     else if (route === 'rules')
       renderRulesEditor(shell.viewEl, { pack, onCommit: commitEditorPack, onToast: studioToast });
-    else if (route === 'scenarios') renderScenarios();
+    else if (route === 'scenarios')
+      renderScenariosEditor(shell.viewEl, {
+        pack,
+        initialScenarioId: previewScenarioId,
+        onCommit: commitEditorPack,
+        onOpenDeploy: (scId) => {
+          previewScenarioId = scId;
+          window.location.hash = '#/deploy';
+        },
+        onPreviewScenario: (scId) => {
+          previewScenarioId = scId;
+          window.location.hash = '#/preview';
+        },
+        onToast: studioToast,
+      });
     else if (route === 'units') renderUnits();
     else if (route === 'weapons') renderWeapons();
     else if (route === 'writer') renderWriter();
+    else if (route === 'shared')
+      renderSharedLibraryEditor(shell.viewEl, { pack, onCommit: commitEditorPack, onToast: studioToast });
     else if (route === 'catalog') renderCatalog();
     else if (route === 'preview') renderPreview();
     else if (route === 'export') renderExport();

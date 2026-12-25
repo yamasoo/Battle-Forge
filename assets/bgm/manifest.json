@@ -1,0 +1,180 @@
+{
+  "tracks": [
+    {
+      "category": "land_medieval",
+      "categoryLabel": "陸戰・中世紀史詩",
+      "title": "medieval-battle",
+      "author": "SuperGamersGames",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/medieval-battle",
+      "fileUrl": "https://opengameart.org/sites/default/files/battle_8.mp3",
+      "relativePath": "land_medieval/medieval-battle - battle_8.mp3",
+      "sizeBytes": 3158907
+    },
+    {
+      "category": "land_medieval",
+      "categoryLabel": "陸戰・中世紀史詩",
+      "title": "war-theme",
+      "author": "OpenGameArt CC0 Contributor",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/war-theme",
+      "fileUrl": "https://opengameart.org/sites/default/files/war%20theme_0.ogg",
+      "relativePath": "land_medieval/war-theme - war theme_0.ogg",
+      "sizeBytes": 5030680
+    },
+    {
+      "category": "land_medieval",
+      "categoryLabel": "陸戰・中世紀史詩",
+      "title": "orcs-victorious",
+      "author": "Hitctrl",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/orcs-victorious",
+      "fileUrl": "https://opengameart.org/sites/default/files/orcs_victorious_2024.ogg",
+      "relativePath": "land_medieval/orcs-victorious - orcs_victorious_2024.ogg",
+      "sizeBytes": 2785181
+    },
+    {
+      "category": "land_medieval",
+      "categoryLabel": "陸戰・中世紀史詩",
+      "title": "medieval-victory-theme",
+      "author": "OpenGameArt CC0 Contributor",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/medieval-victory-theme",
+      "fileUrl": "https://opengameart.org/sites/default/files/victory_0.mp3",
+      "relativePath": "land_medieval/medieval-victory-theme - victory_0.mp3",
+      "sizeBytes": 519985
+    },
+    {
+      "category": "naval_march",
+      "categoryLabel": "海戰・管弦行軍",
+      "title": "battle-theme-0",
+      "author": "vermilion_wizard",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/battle-theme-0",
+      "fileUrl": "https://opengameart.org/sites/default/files/Battle.mp3",
+      "relativePath": "naval_march/battle-theme-0 - Battle.mp3",
+      "sizeBytes": 4646747
+    },
+    {
+      "category": "naval_march",
+      "categoryLabel": "海戰・管弦行軍",
+      "title": "random-encounter-4",
+      "author": "OpenGameArt CC0 Contributor",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/random-encounter-4",
+      "fileUrl": "https://opengameart.org/sites/default/files/randdom1_0.ogg",
+      "relativePath": "naval_march/random-encounter-4 - randdom1_0.ogg",
+      "sizeBytes": 2425047
+    },
+    {
+      "category": "naval_march",
+      "categoryLabel": "海戰・管弦行軍",
+      "title": "sigil",
+      "author": "OpenGameArt CC0 Contributor",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/sigil",
+      "fileUrl": "https://opengameart.org/sites/default/files/Sigil_3.ogg",
+      "relativePath": "naval_march/sigil - Sigil_3.ogg",
+      "sizeBytes": 5031868
+    },
+    {
+      "category": "naval_march",
+      "categoryLabel": "海戰・管弦行軍",
+      "title": "doom-in-the-morning",
+      "author": "TAD",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/doom-in-the-morning",
+      "fileUrl": "https://opengameart.org/sites/default/files/MorningAttack.mp3",
+      "relativePath": "naval_march/doom-in-the-morning - MorningAttack.mp3",
+      "sizeBytes": 2737215
+    },
+    {
+      "category": "space_scifi",
+      "categoryLabel": "宇宙・科幻艦隊戰",
+      "title": "fast-fight-battle-music",
+      "author": "Bonsaiheldin",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/fast-fight-battle-music",
+      "fileUrl": "https://opengameart.org/sites/default/files/fight.ogg",
+      "relativePath": "space_scifi/fast-fight-battle-music - fight.ogg",
+      "sizeBytes": 502111
+    },
+    {
+      "category": "space_scifi",
+      "categoryLabel": "宇宙・科幻艦隊戰",
+      "title": "dark-intro",
+      "author": "qubodup",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/dark-intro",
+      "fileUrl": "https://opengameart.org/sites/default/files/Dark%20Intro_0.ogg",
+      "relativePath": "space_scifi/dark-intro - Dark Intro_0.ogg",
+      "sizeBytes": 1629729
+    },
+    {
+      "category": "space_scifi",
+      "categoryLabel": "宇宙・科幻艦隊戰",
+      "title": "poupis-incredible-adventures-full-album",
+      "author": "trykon",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/poupis-incredible-adventures-full-album",
+      "fileUrl": "https://opengameart.org/sites/default/files/Komiku%20-%20Poupi%27s%20incredible%20adventures%20%21%20-%2011%20WIN_1.mp3",
+      "relativePath": "space_scifi/poupis-incredible-adventures-full-album - Komiku - Poupi's incredible adventures ! - 11 WI.mp3",
+      "sizeBytes": 180588
+    },
+    {
+      "category": "space_scifi",
+      "categoryLabel": "宇宙・科幻艦隊戰",
+      "title": "8-bit-perilous-dungeon",
+      "author": "delverdown",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/8-bit-perilous-dungeon",
+      "fileUrl": "https://opengameart.org/sites/default/files/8-bit_perilous_dungeon_0.mp3",
+      "relativePath": "space_scifi/8-bit-perilous-dungeon - 8-bit_perilous_dungeon_0.mp3",
+      "sizeBytes": 4501476
+    },
+    {
+      "category": "strategy_deploy",
+      "categoryLabel": "戰略部署・勝敗氛圍",
+      "title": "feel-good-island",
+      "author": "kurt",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/feel-good-island",
+      "fileUrl": "https://opengameart.org/sites/default/files/island_0.ogg",
+      "relativePath": "strategy_deploy/feel-good-island - island_0.ogg",
+      "sizeBytes": 1648129
+    },
+    {
+      "category": "strategy_deploy",
+      "categoryLabel": "戰略部署・勝敗氛圍",
+      "title": "covert-operations",
+      "author": "Gobusto",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/covert-operations",
+      "fileUrl": "https://opengameart.org/sites/default/files/covert_operations.mp3",
+      "relativePath": "strategy_deploy/covert-operations - covert_operations.mp3",
+      "sizeBytes": 2400883
+    },
+    {
+      "category": "strategy_deploy",
+      "categoryLabel": "戰略部署・勝敗氛圍",
+      "title": "nature-comes",
+      "author": "Arthur",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/nature-comes",
+      "fileUrl": "https://opengameart.org/sites/default/files/nature_comes_sharp.ogg",
+      "relativePath": "strategy_deploy/nature-comes - nature_comes_sharp.ogg",
+      "sizeBytes": 685810
+    },
+    {
+      "category": "strategy_deploy",
+      "categoryLabel": "戰略部署・勝敗氛圍",
+      "title": "techno-geek",
+      "author": "Karmabub",
+      "license": "CC0 1.0 (Public Domain)",
+      "pageUrl": "https://opengameart.org/content/techno-geek",
+      "fileUrl": "https://opengameart.org/sites/default/files/technogeek.mp3",
+      "relativePath": "strategy_deploy/techno-geek - technogeek.mp3",
+      "sizeBytes": 1349089
+    }
+  ]
+}

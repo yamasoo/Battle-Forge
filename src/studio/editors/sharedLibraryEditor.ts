@@ -1,0 +1,546 @@
+import type { DataPack } from '../../types';
+import { ART_BACKGROUNDS } from '../../data/artCatalog';
+import { clearChildren, h } from '../../ui/dom';
+import { BGM_SLOT_LABELS, type BgmSlot } from '../integrations';
+import {
+  applySharedBackgroundToPack,
+  applySharedBgmToPack,
+  applySharedCommanderToPack,
+  applySharedTemplateToPack,
+  loadSharedLibrary,
+  removeSharedItem,
+  saveBackgroundToShared,
+  saveBgmToShared,
+  saveCommanderToShared,
+  saveTemplateToShared,
+  type SharedCategory,
+} from '../sharedLibrary';
+
+export interface SharedLibraryEditorContext {
+  pack: DataPack;
+  onCommit: (nextPack: DataPack, jobTitle: string, detail: string) => void;
+  onToast: (msg: string) => void;
+}
+
+const BGM_SLOTS: BgmSlot[] = ['battle', 'deploy', 'climax', 'menu', 'victory', 'defeat'];
+
+function readFileAsDataUri(file: File, maxBytes: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (file.size > maxBytes) {
+      reject(new Error(`檔案過大（${(file.size / 1024 / 1024).toFixed(1)} MB），請小於 ${Math.round(maxBytes / 1024 / 1024)} MB`));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('讀取檔案失敗'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function renderSharedLibraryEditor(container: HTMLElement, ctx: SharedLibraryEditorContext): void {
+  const { pack } = ctx;
+  let activeTab: SharedCategory = 'backgrounds';
+  let targetScenarioKey = 'default';
+  let targetBgmSlot: BgmSlot = 'battle';
+  let previewAudio: HTMLAudioElement | null = null;
+  let playingId: string | null = null;
+
+  const stopPreview = () => {
+    if (previewAudio) {
+      try {
+        previewAudio.pause();
+      } catch {
+        // ignore
+      }
+      previewAudio = null;
+    }
+    playingId = null;
+  };
+
+  const body = h('div');
+
+  const paint = () => {
+    clearChildren(body);
+    const lib = loadSharedLibrary();
+
+    const tabs: Array<{ id: SharedCategory; label: string; count: number }> = [
+      { id: 'backgrounds', label: '🎨 戰場背景圖', count: lib.backgrounds.length },
+      { id: 'bgm', label: '🎵 BGM 音樂收藏', count: lib.bgm.length },
+      { id: 'templates', label: '⚓ 單位與武器範本', count: lib.templates.length },
+      { id: 'commanders', label: '🎖️ 將領名錄範本', count: lib.commanders.length },
+    ];
+
+    const tabBar = h(
+      'div',
+      { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' } },
+      ...tabs.map((t) =>
+        h(
+          'button',
+          {
+            className: `btn btn-sm${activeTab === t.id ? ' btn-primary' : ''}`,
+            onClick: () => {
+              stopPreview();
+              activeTab = t.id;
+              paint();
+            },
+          },
+          `${t.label}（${t.count}）`,
+        ),
+      ),
+    );
+
+    const scenarioPicker = h(
+      'select',
+      {
+        className: 'select',
+        style: { maxWidth: '300px' },
+        onChange: (e: Event) => {
+          targetScenarioKey = (e.target as HTMLSelectElement).value;
+        },
+      },
+      h('option', { value: 'default', selected: targetScenarioKey === 'default' ? true : undefined }, '🌐 套用為目前專案預設'),
+      ...pack.scenarios.map((sc) =>
+        h('option', { value: sc.id, selected: targetScenarioKey === sc.id ? true : undefined }, `🎯 單場專屬：${sc.name}`),
+      ),
+    );
+
+    const slotPicker = h(
+      'select',
+      {
+        className: 'select',
+        style: { maxWidth: '170px' },
+        onChange: (e: Event) => {
+          targetBgmSlot = (e.target as HTMLSelectElement).value as BgmSlot;
+        },
+      },
+      ...BGM_SLOTS.map((s) =>
+        h('option', { value: s, selected: targetBgmSlot === s ? true : undefined }, `${BGM_SLOT_LABELS[s]}（${s}）`),
+      ),
+    );
+
+    const card = h('div', { className: 'studio-card' });
+
+    if (activeTab === 'backgrounds') {
+      const bgUpload = h('input', {
+        type: 'file',
+        accept: 'image/png,image/jpeg,image/webp',
+        style: { display: 'none' },
+        onChange: async () => {
+          const f = bgUpload.files?.[0];
+          bgUpload.value = '';
+          if (!f) return;
+          try {
+            const uri = await readFileAsDataUri(f, 4 * 1024 * 1024);
+            const res = saveBackgroundToShared({ label: f.name, uri, mimeType: f.type || 'image/png' });
+            ctx.onToast(res.ok ? `已將「${f.name}」加入全區共用背景庫` : `儲存失敗：${res.error}`);
+            paint();
+          } catch (err) {
+            ctx.onToast(err instanceof Error ? err.message : String(err));
+          }
+        },
+      }) as HTMLInputElement;
+
+      card.append(
+        h(
+          'div',
+          { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' } },
+          h('h3', { style: { margin: '0' } }, '全區共用背景圖（跨專案一鍵套用・複製隔離）'),
+          h(
+            'div',
+            { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+            scenarioPicker,
+            h('button', { className: 'btn btn-primary btn-sm', onClick: () => bgUpload.click() }, '📁 上傳圖片至全區庫'),
+            bgUpload,
+          ),
+        ),
+        lib.backgrounds.length === 0
+          ? h(
+              'div',
+              { className: 'studio-muted', style: { fontSize: '12.5px', padding: '12px 0' } },
+              '目前尚未收藏自訂背景圖。你可以點右上方「上傳圖片至全區庫」，或在各專案「美術與音樂」點「⭐ 存至全區共用」。下方亦可直接套用 8 張內建全區通用戰場美術圖：',
+            )
+          : h(
+              'div',
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '10px', marginBottom: '14px' } },
+              ...lib.backgrounds.map((item) =>
+                h(
+                  'div',
+                  { className: 'theme-card', style: { cursor: 'default' } },
+                  h('img', {
+                    src: item.uri,
+                    alt: item.label,
+                    style: { width: '100%', height: '84px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--line)' },
+                  }),
+                  h('div', { className: 'theme-card-name', style: { fontSize: '12.5px' } }, item.label),
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+                    h(
+                      'button',
+                      {
+                        className: 'btn btn-primary btn-sm',
+                        onClick: () => {
+                          applySharedBackgroundToPack(pack, item, targetScenarioKey);
+                          ctx.onCommit(pack, '從全區庫套用背景圖', item.label);
+                          ctx.onToast(`已將「${item.label}」複製套用至目前專案`);
+                        },
+                      },
+                      '套用到目前專案',
+                    ),
+                    h(
+                      'button',
+                      {
+                        className: 'btn btn-sm',
+                        onClick: () => {
+                          removeSharedItem('backgrounds', item.id);
+                          ctx.onToast(`已從全區庫移除：${item.label}`);
+                          paint();
+                        },
+                      },
+                      '刪除',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        h('div', { style: { fontSize: '12px', fontWeight: '700', marginBottom: '6px' } }, '內建全區通用戰場美術圖（8 張離線向量）'),
+        h(
+          'div',
+          { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: '8px' } },
+          ...ART_BACKGROUNDS.map((art) =>
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'theme-card',
+                onClick: () => {
+                  applySharedBackgroundToPack(pack, { id: art.id, label: art.title, uri: art.uri, mimeType: 'image/svg+xml', savedAt: '' }, targetScenarioKey);
+                  ctx.onCommit(pack, '套用內建全區背景圖', art.title);
+                  ctx.onToast(`已將「${art.title}」套用至目前專案`);
+                },
+              },
+              h('img', {
+                src: art.uri,
+                alt: art.title,
+                style: { width: '100%', height: '62px', objectFit: 'cover', borderRadius: '6px' },
+              }),
+              h('div', { className: 'theme-card-name', style: { fontSize: '12px' } }, art.title),
+              h('div', { className: 'theme-card-sub' }, art.description),
+            ),
+          ),
+        ),
+      );
+    } else if (activeTab === 'bgm') {
+      const bgmUpload = h('input', {
+        type: 'file',
+        accept: 'audio/flac,audio/mpeg,audio/ogg,audio/wav,audio/mp4,.flac,.mp3,.ogg,.wav,.m4a',
+        style: { display: 'none' },
+        onChange: async () => {
+          const f = bgmUpload.files?.[0];
+          bgmUpload.value = '';
+          if (!f) return;
+          try {
+            const uri = await readFileAsDataUri(f, 20 * 1024 * 1024);
+            const res = saveBgmToShared({ label: f.name, uri, mimeType: f.type || 'audio/mpeg', source: 'inline' });
+            ctx.onToast(res.ok ? `已將「${f.name}」加入全區音樂收藏` : `儲存失敗：${res.error}`);
+            paint();
+          } catch (err) {
+            ctx.onToast(err instanceof Error ? err.message : String(err));
+          }
+        },
+      }) as HTMLInputElement;
+
+      card.append(
+        h(
+          'div',
+          { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' } },
+          h('h3', { style: { margin: '0' } }, '全區 BGM 音樂收藏（FLAC／MP3／OGG／WAV／AS 曲目）'),
+          h(
+            'div',
+            { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+            scenarioPicker,
+            slotPicker,
+            h('button', { className: 'btn btn-primary btn-sm', onClick: () => bgmUpload.click() }, '📁 上傳音檔至全區庫'),
+            bgmUpload,
+          ),
+        ),
+        lib.bgm.length === 0
+          ? h(
+              'div',
+              { className: 'studio-muted', style: { fontSize: '12.5px', padding: '12px 0' } },
+              '目前尚未收藏任何全區 BGM。可點右上角「上傳音檔至全區庫」，或在任一專案的「美術與音樂」頁面點「⭐ 存至全區共用」。',
+            )
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+              ...lib.bgm.map((item) => {
+                const isPlaying = playingId === item.id;
+                return h(
+                  'div',
+                  {
+                    style: {
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--line)',
+                      background: isPlaying ? 'var(--accent-soft)' : 'var(--bg-sunken)',
+                    },
+                  },
+                  h(
+                    'div',
+                    { style: { flex: '1', minWidth: '180px' } },
+                    h('div', { style: { fontWeight: '700', fontSize: '13px' } }, `🎵 ${item.label}`),
+                    h('div', { className: 'studio-muted', style: { fontSize: '11.5px' } }, item.source === 'as' ? '來源：Audio Studio' : '來源：本機內嵌音檔'),
+                  ),
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+                    h(
+                      'button',
+                      {
+                        className: `btn btn-sm${isPlaying ? ' btn-primary' : ''}`,
+                        onClick: () => {
+                          if (isPlaying) {
+                            stopPreview();
+                          } else {
+                            stopPreview();
+                            previewAudio = new Audio(item.uri);
+                            previewAudio.volume = 0.65;
+                            playingId = item.id;
+                            void previewAudio.play().catch(() => ctx.onToast('瀏覽器無法直接播放此音檔'));
+                          }
+                          paint();
+                        },
+                      },
+                      isPlaying ? '⏹ 停止' : '▶ 試聽',
+                    ),
+                    h(
+                      'button',
+                      {
+                        className: 'btn btn-primary btn-sm',
+                        onClick: () => {
+                          applySharedBgmToPack(pack, item, targetBgmSlot, targetScenarioKey === 'default' ? undefined : targetScenarioKey);
+                          ctx.onCommit(pack, '從全區庫套用 BGM', `${item.label} → ${BGM_SLOT_LABELS[targetBgmSlot]}`);
+                          ctx.onToast(`已將「${item.label}」複製套用至目前專案`);
+                        },
+                      },
+                      '套用到目前專案',
+                    ),
+                    h(
+                      'button',
+                      {
+                        className: 'btn btn-sm',
+                        onClick: () => {
+                          stopPreview();
+                          removeSharedItem('bgm', item.id);
+                          ctx.onToast(`已從全區庫移除：${item.label}`);
+                          paint();
+                        },
+                      },
+                      '刪除',
+                    ),
+                  ),
+                );
+              }),
+            ),
+      );
+    } else if (activeTab === 'templates') {
+      const tplIds = Object.keys(pack.templates);
+      let pickTplId = tplIds[0] ?? '';
+      card.append(
+        h('h3', { style: { marginTop: '0' } }, '全區單位與武器範本庫（跨專案複用自訂兵種／艦艇）'),
+        h(
+          'div',
+          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '12px', padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-sunken)', border: '1px solid var(--line)' } },
+          h('strong', { style: { fontSize: '12.5px' } }, '⭐ 從目前專案收藏單位：'),
+          h(
+            'select',
+            {
+              className: 'select',
+              style: { flex: '1', minWidth: '220px', maxWidth: '380px' },
+              onChange: (e: Event) => (pickTplId = (e.target as HTMLSelectElement).value),
+            },
+            ...tplIds.map((id) => h('option', { value: id }, `${pack.templates[id].classLabel}（${id}）`)),
+          ),
+          h(
+            'button',
+            {
+              className: 'btn btn-primary btn-sm',
+              onClick: () => {
+                if (!pickTplId) return;
+                const res = saveTemplateToShared(pack, pickTplId);
+                ctx.onToast(res.ok ? `已將「${pack.templates[pickTplId].classLabel}」與其武器存至全區範本庫` : `儲存失敗：${res.error}`);
+                paint();
+              },
+            },
+            '＋ 收藏此單位（含武器）',
+          ),
+        ),
+        lib.templates.length === 0
+          ? h('div', { className: 'studio-muted', style: { fontSize: '12.5px', padding: '10px 0' } }, '尚未收藏任何自訂單位範本。點上方按鈕可把目前專案調好的艦艇／兵種存到全區共用庫。')
+          : h(
+              'div',
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '8px' } },
+              ...lib.templates.map((item) =>
+                h(
+                  'div',
+                  { className: 'theme-card', style: { cursor: 'default' } },
+                  h('div', { className: 'theme-card-name' }, item.label),
+                  h(
+                    'div',
+                    { className: 'theme-card-sub' },
+                    `領域：${item.domain} · HP ${item.template.stats.maxIntegrity} · 隨附武器 ${Object.keys(item.weapons).length} 種`,
+                  ),
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+                    h(
+                      'button',
+                      {
+                        className: 'btn btn-primary btn-sm',
+                        onClick: () => {
+                          const r = applySharedTemplateToPack(pack, item);
+                          ctx.onCommit(pack, '從全區庫匯入單位範本', `${item.label}（+${r.addedWeapons} 武器）`);
+                          ctx.onToast(`已匯入「${item.template.classLabel}」至目前專案（補齊 ${r.addedWeapons} 種武器）`);
+                        },
+                      },
+                      '複製到目前專案',
+                    ),
+                    h(
+                      'button',
+                      {
+                        className: 'btn btn-sm',
+                        onClick: () => {
+                          removeSharedItem('templates', item.id);
+                          paint();
+                        },
+                      },
+                      '刪除',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      );
+    } else {
+      const cmdList = Object.values(pack.commanders ?? {});
+      let pickCmdId = cmdList[0]?.id ?? '';
+      card.append(
+        h('h3', { style: { marginTop: '0' } }, '全區將領名錄範本（跨專案複用名將與主動戰術技能）'),
+        h(
+          'div',
+          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '12px', padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-sunken)', border: '1px solid var(--line)' } },
+          h('strong', { style: { fontSize: '12.5px' } }, '⭐ 從目前專案收藏將領：'),
+          cmdList.length > 0
+            ? h(
+                'select',
+                {
+                  className: 'select',
+                  style: { flex: '1', minWidth: '220px', maxWidth: '360px' },
+                  onChange: (e: Event) => (pickCmdId = (e.target as HTMLSelectElement).value),
+                },
+                ...cmdList.map((c) => h('option', { value: c.id }, `${c.name}${c.title ? `（${c.title}）` : ''}`)),
+              )
+            : h('span', { className: 'studio-muted', style: { fontSize: '12px' } }, '目前專案尚無將領'),
+          cmdList.length > 0
+            ? h(
+                'button',
+                {
+                  className: 'btn btn-primary btn-sm',
+                  onClick: () => {
+                    const c = pack.commanders?.[pickCmdId];
+                    if (!c) return;
+                    const res = saveCommanderToShared(c);
+                    ctx.onToast(res.ok ? `已將將領「${c.name}」存至全區共用名錄` : `儲存失敗：${res.error}`);
+                    paint();
+                  },
+                },
+                '＋ 收藏此將領',
+              )
+            : null,
+          cmdList.length > 0
+            ? h(
+                'button',
+                {
+                  className: 'btn btn-sm',
+                  onClick: () => {
+                    for (const c of cmdList) saveCommanderToShared(c);
+                    ctx.onToast(`已將目前專案全部 ${cmdList.length} 位將領收藏至全區名錄`);
+                    paint();
+                  },
+                },
+                `全部收藏（${cmdList.length} 位）`,
+              )
+            : null,
+        ),
+        lib.commanders.length === 0
+          ? h('div', { className: 'studio-muted', style: { fontSize: '12.5px', padding: '10px 0' } }, '尚未收藏任何將領範本。例如可把銀英同盟篇的兩軍名將一鍵全部收藏，切到帝國篇直接套用！')
+          : h(
+              'div',
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '8px' } },
+              ...lib.commanders.map((item) =>
+                h(
+                  'div',
+                  { className: 'theme-card', style: { cursor: 'default' } },
+                  h('div', { className: 'theme-card-name' }, item.label),
+                  h(
+                    'div',
+                    { className: 'theme-card-sub' },
+                    `${item.commander.tier === 'fleet' ? '艦隊司令' : '分隊將領'} · 統帥 ${item.commander.leadership} / 指揮 ${item.commander.command} / 技能 ${item.commander.skills?.length ?? 0}`,
+                  ),
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+                    h(
+                      'button',
+                      {
+                        className: 'btn btn-primary btn-sm',
+                        onClick: () => {
+                          applySharedCommanderToPack(pack, item);
+                          ctx.onCommit(pack, '從全區庫匯入將領', item.label);
+                          ctx.onToast(`已將「${item.commander.name}」複製加入目前專案`);
+                        },
+                      },
+                      '複製到目前專案',
+                    ),
+                    h(
+                      'button',
+                      {
+                        className: 'btn btn-sm',
+                        onClick: () => {
+                          removeSharedItem('commanders', item.id);
+                          paint();
+                        },
+                      },
+                      '刪除',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      );
+    }
+
+    body.append(tabBar, card);
+  };
+
+  paint();
+
+  container.append(
+    h(
+      'div',
+      { className: 'studio-hero' },
+      h('h1', null, '🌐 全區共用素材庫（跨專案複用・複製隔離）'),
+      h(
+        'p',
+        null,
+        '此處存放跨專案共用的背景圖、BGM 音樂收藏、單位與武器範本與將領名錄。套用到專案時皆會「複製一份進該專案」，修改單一專案絕不會影響其他專案，且離線匯出依然完整自包含。',
+      ),
+    ),
+    body,
+  );
+}
