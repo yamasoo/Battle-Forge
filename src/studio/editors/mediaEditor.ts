@@ -11,8 +11,15 @@ import {
 } from '../integrations';
 import { saveBackgroundToShared, saveBgmToShared } from '../sharedLibrary';
 import {
+  AI_PROMPT_ERA_OPTIONS,
+  AI_PROMPT_STYLE_OPTIONS,
+  buildAiArtPrompt,
   computeProjectAssetChecklist,
   generateProjectAssetsSpecMarkdown,
+  inferAiPromptPresetFromPack,
+  type AiPromptEraKey,
+  type AiPromptKind,
+  type AiPromptStyleKey,
 } from '../assetSpecGenerator';
 import type { StudioServiceEndpoints } from '../services';
 
@@ -83,6 +90,11 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   let bgmTargetKey = 'default';
   let asSongs: AsSongBrief[] = [];
   let localTracks: LocalBgmTrack[] = [];
+  const inferredPrompt = inferAiPromptPresetFromPack(pack);
+  let promptEra: AiPromptEraKey = inferredPrompt.era;
+  let promptStyle: AiPromptStyleKey = inferredPrompt.style;
+  let promptKind: AiPromptKind = 'portrait_3x3';
+  let promptFocus = pack.strategic?.factions[0]?.name ?? '';
   let asStatusText = '尚未載入（若本機有開 Audio Studio，可點右側按鈕載入曲庫）';
 
   const body = h('div');
@@ -940,7 +952,142 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       ),
     );
 
-    // ── Section 5: Standalone Game Frontpage Packaging (Intro Splash / Title / Ending) ──
+    // ── Section 5: AI Art Prompt Generator (Nano Banana / MOSS / ComfyUI) ──
+    const currentPromptText = buildAiArtPrompt({
+      era: promptEra,
+      style: promptStyle,
+      kind: promptKind,
+      focusLabel: promptFocus,
+    });
+    const promptTextarea = h('textarea', {
+      className: 'textarea',
+      rows: '4',
+      readonly: true,
+      style: { width: '100%', fontFamily: 'monospace', fontSize: '12px', marginTop: '8px' },
+      value: currentPromptText,
+    }) as HTMLTextAreaElement;
+
+    const promptCard = h(
+      'div',
+      { className: 'studio-card', style: { marginTop: '12px' } },
+      h('h3', null, '5. ✨ AI 生圖 Prompt 產生器（Nano Banana ／ MS MOSS Turbo ／ ComfyUI 專用）'),
+      h(
+        'div',
+        {
+          style: {
+            fontSize: '12px',
+            lineHeight: '1.6',
+            padding: '8px 10px',
+            borderRadius: '6px',
+            border: '1px solid var(--line)',
+            background: 'var(--bg-sunken)',
+            marginBottom: '10px',
+          },
+        },
+        h('strong', null, '📖 使用說明（頭像批量偷吃步）：'),
+        h('div', null, '1. 系統已依本專案題材自動帶入時代與畫風，也可手動切換「3×3（切 9 張）」或「4×4（切 16 張）」網格模式，按「📋 一鍵複製 Prompt」。'),
+        h('div', null, '2. 貼到 Nano Banana、MS（MOSS-Image 4-step Turbo）或 ComfyUI，出圖比例請選 1:1 正方形（戰場背景圖選 16:9）。'),
+        h('div', null, '3. 存檔後點下方「✂ 前往全區頭像庫切圖匯入」，選同一格數即可自動去格線切出 9～16 張風格統一頭像，並一鍵輪替配對給本專案缺頭像的將領！'),
+      ),
+      h(
+        'div',
+        { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px' } },
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '時代與題材背景'),
+          h(
+            'select',
+            {
+              className: 'select',
+              onChange: (e: Event) => {
+                promptEra = (e.target as HTMLSelectElement).value as AiPromptEraKey;
+                paint();
+              },
+            },
+            ...AI_PROMPT_ERA_OPTIONS.map((o) =>
+              h('option', { value: o.key, selected: o.key === promptEra ? true : undefined }, o.label),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '出圖用途與格數'),
+          h(
+            'select',
+            {
+              className: 'select',
+              onChange: (e: Event) => {
+                promptKind = (e.target as HTMLSelectElement).value as AiPromptKind;
+                paint();
+              },
+            },
+            h('option', { value: 'portrait_3x3', selected: promptKind === 'portrait_3x3' ? true : undefined }, '將領頭像網格 3×3（1:1，切 9 張）'),
+            h('option', { value: 'portrait_4x4', selected: promptKind === 'portrait_4x4' ? true : undefined }, '將領頭像網格 4×4（1:1，切 16 張）'),
+            h('option', { value: 'portrait_single', selected: promptKind === 'portrait_single' ? true : undefined }, '單一核心名將精繪（1:1，單張）'),
+            h('option', { value: 'background_16x9', selected: promptKind === 'background_16x9' ? true : undefined }, '戰場／標題橫幅背景（16:9）'),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '美術畫風'),
+          h(
+            'select',
+            {
+              className: 'select',
+              onChange: (e: Event) => {
+                promptStyle = (e.target as HTMLSelectElement).value as AiPromptStyleKey;
+                paint();
+              },
+            },
+            ...AI_PROMPT_STYLE_OPTIONS.map((s) =>
+              h('option', { value: s.key, selected: s.key === promptStyle ? true : undefined }, s.label),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '指定勢力／角色補充（選填）'),
+          h('input', {
+            className: 'input',
+            placeholder: '例如：南明弘光朝廷、大清八旗、史可法',
+            value: promptFocus,
+            onChange: (e: Event) => {
+              promptFocus = (e.target as HTMLInputElement).value;
+              paint();
+            },
+          }),
+        ),
+      ),
+      promptTextarea,
+      h(
+        'div',
+        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' } },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            onClick: async () => {
+              try {
+                await navigator.clipboard.writeText(currentPromptText);
+                ctx.onToast('📋 已複製生圖 Prompt 到剪貼簿！可直接貼到 Nano Banana / MS / ComfyUI');
+              } catch {
+                promptTextarea.select();
+                ctx.onToast('已全選 Prompt 文字，請按 Ctrl+C 複製');
+              }
+            },
+          },
+          '📋 一鍵複製 Prompt',
+        ),
+        h('a', { className: 'btn btn-sm', href: '#/shared' }, '✂ 前往全區頭像庫切圖匯入'),
+      ),
+    );
+
+    // ── Section 6: Standalone Game Frontpage Packaging (Intro Splash / Title / Ending) ──
     const fp = pack.presentation?.frontpage ?? {};
     const updateFrontpage = (patch: Partial<NonNullable<NonNullable<DataPack['presentation']>['frontpage']>>, detail: string) => {
       pack.presentation = {
@@ -956,7 +1103,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
     const frontpageCard = h(
       'div',
       { className: 'studio-card', style: { marginTop: '12px' } },
-      h('h3', null, '5. 獨立遊戲門面包裝（Intro Splash・標題頁・結局評語）'),
+      h('h3', null, '6. 獨立遊戲門面包裝（Intro Splash・標題頁・結局評語）'),
       h(
         'p',
         { className: 'studio-muted', style: { fontSize: '12px', marginTop: '0', marginBottom: '10px' } },
@@ -1034,7 +1181,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       ),
     );
 
-    body.append(artCard, bgmCard, sfxCard, specCard, frontpageCard);
+    body.append(artCard, bgmCard, sfxCard, specCard, promptCard, frontpageCard);
   };
 
   paint();
