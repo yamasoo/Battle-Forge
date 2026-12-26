@@ -183,6 +183,28 @@ export function renderLogh3Tactical(
     ctx.fillText(`${prefix}${site.name} (${site.defence}/${site.maxDefence})`, sp.x, sp.y + r + 14);
   }
 
+  // 4b. Friendly retreat exit beacons (when adjacent friendly/neutral regions exist)
+  const myExits = engine.retreatExits[viewerFaction] ?? [];
+  for (const ex of myExits) {
+    const sp = worldToScreen(ex.x, ex.y, camera, viewW, viewH);
+    const r = Math.max(22, 56 * camera.zoom);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(96, 211, 148, 0.78)';
+    ctx.fillStyle = 'rgba(96, 211, 148, 0.1)';
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#a8f9c8';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`← 撤離出口（${ex.regionName}）`, sp.x, sp.y + r + 14);
+    ctx.restore();
+  }
+
   // 5. Fleets & squadrons (respecting 0..3 progressive intel)
   for (const fleet of engine.fleets) {
     if (!fleet.alive) continue;
@@ -190,7 +212,7 @@ export function renderLogh3Tactical(
     const intel: IntelLevel = isFriendly || revealEnemies ? 3 : engine.getIntelLevel(viewerFaction, fleet.id);
     if (intel === 0) continue;
 
-    drawFleet(ctx, fleet, isFriendly, intel, fleet.id === selectedFleetId, camera, viewW, viewH, palette, opts.assets);
+    drawFleet(ctx, engine, fleet, isFriendly, intel, fleet.id === selectedFleetId, camera, viewW, viewH, palette, opts.assets);
   }
 
   // 5b. Active combat / defense / fortress-gun animations + cut-in banner
@@ -204,6 +226,7 @@ export function renderLogh3Tactical(
 
 function drawFleet(
   ctx: CanvasRenderingContext2D,
+  engine: Logh3BattleEngine,
   fleet: Logh3TacticalFleet,
   isFriendly: boolean,
   intel: IntelLevel,
@@ -217,7 +240,51 @@ function drawFleet(
   const anchor = worldToScreen(fleet.x, fleet.y, camera, viewW, viewH);
   const color = isFriendly ? palette.friendlyColor : palette.enemyColor;
 
-  // Order vector for friendly fleets (move/attack/occupy or rotation heading arrow)
+  // Classic LOGH3 asymmetric elliptical firing envelope for the selected friendly fleet
+  if (selected && isFriendly && typeof ctx.ellipse === 'function') {
+    const hasCarrier = fleet.squadrons.some((s) => s.alive && s.shipKind === 3);
+    const baseRangeWorld = hasCarrier ? 480 : 340;
+    const rFront = baseRangeWorld * 1.15 * camera.zoom;
+    const rRear = baseRangeWorld * 0.62 * camera.zoom;
+    const rSide = baseRangeWorld * 0.78 * camera.zoom;
+    const rx = (rFront + rRear) / 2;
+    const ry = rSide;
+    const offsetX = (rFront - rRear) / 2;
+
+    ctx.save();
+    ctx.translate(anchor.x, anchor.y);
+    ctx.rotate(fleet.headingRad);
+
+    // Outer effective firing ellipse
+    ctx.fillStyle = 'rgba(245, 215, 142, 0.065)';
+    ctx.strokeStyle = 'rgba(245, 215, 142, 0.58)';
+    ctx.setLineDash([7, 5]);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(offsetX, 0, Math.max(12, rx), Math.max(10, ry), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner high-intensity broadside/bow ellipse
+    ctx.strokeStyle = 'rgba(255, 140, 96, 0.42)';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(offsetX * 0.65, 0, Math.max(8, rx * 0.62), Math.max(7, ry * 0.62), 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Forward firing axis indicator
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(245, 215, 142, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(rFront, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Order vector for friendly fleets (A* waypoint route for move/attack/occupy/retreat, or rotation arrow)
   if (isFriendly && fleet.order.kind === 'rotate' && fleet.order.targetHeadingRad !== undefined) {
     const len = Math.max(36, 90 * camera.zoom);
     const tx = anchor.x + Math.cos(fleet.order.targetHeadingRad) * len;
@@ -236,15 +303,33 @@ function drawFleet(
     ctx.fillText('↻回轉目標', tx, ty - 6);
     ctx.restore();
   } else if (isFriendly && fleet.order.targetX !== undefined && fleet.order.targetY !== undefined) {
-    const tp = worldToScreen(fleet.order.targetX, fleet.order.targetY, camera, viewW, viewH);
+    const waypoints = engine.map.findPath(fleet.x, fleet.y, fleet.order.targetX, fleet.order.targetY);
     ctx.save();
-    ctx.strokeStyle = fleet.order.kind === 'attack' ? palette.enemyColor : palette.mapRoute;
+    ctx.strokeStyle =
+      fleet.order.kind === 'attack'
+        ? palette.enemyColor
+        : fleet.order.kind === 'retreat'
+          ? '#60d394'
+          : palette.mapRoute;
     ctx.setLineDash([6, 4]);
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = selected ? 2.2 : 1.5;
     ctx.beginPath();
     ctx.moveTo(anchor.x, anchor.y);
-    ctx.lineTo(tp.x, tp.y);
+    for (const wp of waypoints) {
+      const sp = worldToScreen(wp.x, wp.y, camera, viewW, viewH);
+      ctx.lineTo(sp.x, sp.y);
+    }
     ctx.stroke();
+    if (selected && waypoints.length > 1) {
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ffd166';
+      for (let i = 0; i < waypoints.length - 1; i += 1) {
+        const sp = worldToScreen(waypoints[i].x, waypoints[i].y, camera, viewW, viewH);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
   }
 

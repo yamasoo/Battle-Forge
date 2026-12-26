@@ -31,7 +31,7 @@ export interface Logh3Squadron {
   alive: boolean;
 }
 
-export type Logh3FleetOrderKind = 'hold' | 'move' | 'rotate' | 'attack' | 'defend' | 'scout' | 'occupy';
+export type Logh3FleetOrderKind = 'hold' | 'move' | 'rotate' | 'attack' | 'defend' | 'scout' | 'occupy' | 'retreat';
 
 export interface Logh3FleetOrder {
   kind: Logh3FleetOrderKind;
@@ -41,6 +41,8 @@ export interface Logh3FleetOrder {
   targetHeadingRad?: number;
   targetFleetId?: string;
   targetSiteId?: number;
+  /** Target strategic region id when kind === 'retreat'. */
+  retreatToRegionId?: number;
 }
 
 /** Clean-room fallback set of all 8 LOGH3 formation templates (indices 0..7). */
@@ -73,6 +75,10 @@ export interface Logh3TacticalFleet {
   squadrons: Logh3Squadron[];
   order: Logh3FleetOrder;
   alive: boolean;
+  /** True when the fleet successfully escaped via a friendly retreat exit. */
+  retreated?: boolean;
+  /** Strategic region the fleet retreated into. */
+  retreatToRegionId?: number;
 }
 
 export interface BuildFleetOptions {

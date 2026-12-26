@@ -7,7 +7,7 @@ import type { Logh3FormationTemplate, Logh3OwnerId, Logh3Pack, Logh3ShipKindSpec
 import { CLEAN_SHIP_KINDS, CLEAN_SLOT_TABLE } from '../tactical/demoBattle';
 import { buildTacticalFleet, totalFleetShips } from '../tactical/fleetOrg';
 import { Logh3TacticalMap } from '../tactical/map';
-import { Logh3BattleEngine } from '../tactical/phaseEngine';
+import { Logh3BattleEngine, type Logh3RetreatExit } from '../tactical/phaseEngine';
 import { applyPostBattleAdmiralHonors } from './honors';
 import type { Logh3CampaignState, Logh3StrategicFleet } from './state';
 
@@ -152,6 +152,33 @@ export function createTacticalBattleFromEncounter(
     });
   });
 
+  // Compute valid retreat exits per faction from adjacent friendly/neutral regions
+  const buildRetreatExits = (faction: 0 | 1): Logh3RetreatExit[] => {
+    const adj = state.graph.adjacency[encounter.regionId] ?? [];
+    const exits: Logh3RetreatExit[] = [];
+    for (const adjId of adj) {
+      const adjReg = state.regions[adjId];
+      if (!adjReg) continue;
+      if (adjReg.owner !== faction && adjReg.owner !== 2) continue;
+      const hasExplicit =
+        state.graph.entryPoints?.[encounter.regionId]?.some((ep) => ep.fromNodeId === adjId) ?? false;
+      const raw = hasExplicit
+        ? map.entryFor(state.graph, adjId)
+        : {
+            x: faction === 0 ? 140 : map.worldW - 140,
+            y: Math.round(map.worldH * (0.25 + (exits.length % 3) * 0.25)),
+          };
+      const safe = map.findNearestPassable(raw.x, raw.y, [], 64);
+      exits.push({
+        targetRegionId: adjId,
+        regionName: adjReg.name,
+        x: safe.x,
+        y: safe.y,
+      });
+    }
+    return exits;
+  };
+
   return new Logh3BattleEngine({
     map,
     slotTable,
@@ -159,6 +186,10 @@ export function createTacticalBattleFromEncounter(
     mobilityTable: pack?.mobilityTable,
     fleets: tacticalFleets,
     sites: regionSites,
+    retreatExits: {
+      0: buildRetreatExits(0),
+      1: buildRetreatExits(1),
+    },
     seed,
     maxTurns: 30,
   });
@@ -177,10 +208,11 @@ export function commitTacticalBattleToCampaign(
   const survivingByKind: Record<string, number[]> = {};
 
   for (const tf of engine.fleets) {
-    const total = tf.alive ? totalFleetShips(tf) : 0;
+    const survived = tf.alive || Boolean(tf.retreated);
+    const total = survived ? totalFleetShips(tf) : 0;
     survivingShipsByFleetId[tf.id] = total;
     const byKind = [0, 0, 0, 0, 0, 0, 0];
-    if (tf.alive) {
+    if (survived) {
       for (const sq of tf.squadrons) {
         if (sq.alive && sq.shipKind >= 0 && sq.shipKind < 7) {
           byKind[sq.shipKind] += sq.ships;
@@ -199,6 +231,26 @@ export function commitTacticalBattleToCampaign(
   };
 
   applyBattleHandoffToCampaign(state.graph.nodes, state.fleets, result);
+
+  // Move successfully retreated fleets into their chosen adjacent friendly/neutral region
+  for (const tf of engine.fleets) {
+    if (!tf.retreated || tf.retreatToRegionId === undefined) continue;
+    const sf = state.fleets.find((f) => f.id === tf.id);
+    if (sf && totalFleetShips(tf) > 0) {
+      sf.alive = true;
+      sf.previousRegionId = regionId;
+      sf.regionId = tf.retreatToRegionId;
+      sf.destinationRegionId = null;
+      const destName = state.regions[tf.retreatToRegionId]?.name ?? `星域 ${tf.retreatToRegionId}`;
+      state.events.push({
+        year: state.year,
+        month: state.month,
+        kind: 'battle',
+        regionId: tf.retreatToRegionId,
+        detail: `${sf.name} 戰場撤離成功，退守 ${destName}。`,
+      });
+    }
+  }
 
   // Write back captured planets / fortresses and remaining defence
   for (const site of engine.sites) {
@@ -250,4 +302,103 @@ export function commitTacticalBattleToCampaign(
   });
 
   return result;
+}
+
+/**
+ * Resolve entering an enemy/neutral region with no defending enemy fleets:
+ * - Enemy fortress present -> requires tactical siege battle (fortress cannon fires!).
+ * - Enemy planets present -> auto-resolve planetary landing assault using admiral `occupy` stat.
+ * - Empty corridor / no enemy sites -> immediate occupation.
+ */
+export function resolveUncontestedRegionEntry(
+  state: Logh3CampaignState,
+  regionId: number,
+  captor: 0 | 1,
+): { needsBattle: boolean; capturedRegion: boolean } {
+  const region = state.regions[regionId];
+  if (!region) return { needsBattle: false, capturedRegion: false };
+
+  const enemySites = state.planets.filter(
+    (p) => p.regionId === regionId && p.owner !== captor,
+  );
+
+  // 1. Enemy fortress requires real tactical battle
+  if (enemySites.some((s) => s.isFortress && s.owner !== 2)) {
+    return { needsBattle: true, capturedRegion: false };
+  }
+
+  // 2. Enemy planets with ground defence -> auto-calculate landing assault via admiral occupy stat
+  const enemyPlanets = enemySites.filter((s) => !s.isFortress && s.owner !== 2 && s.defence > 0);
+  if (enemyPlanets.length > 0) {
+    const attackers = state.fleets.filter(
+      (f) => f.alive && f.faction === captor && f.regionId === regionId,
+    );
+    let bestOccupy = 40;
+    let totalShips = 0;
+    for (const fl of attackers) {
+      totalShips += fl.shipsByKind.reduce((a, b) => a + b, 0);
+      const adm = state.admirals.find((a) => a.id === fl.admiralId);
+      if (adm && adm.stats.occupation > bestOccupy) bestOccupy = adm.stats.occupation;
+    }
+
+    const assaultPower = Math.max(90, Math.round(bestOccupy * 3.5 + totalShips * 0.015));
+    let remainingBudget = assaultPower;
+    let capturedCount = 0;
+
+    for (const pl of enemyPlanets) {
+      if (remainingBudget <= 0) break;
+      if (remainingBudget >= pl.defence) {
+        remainingBudget -= pl.defence;
+        pl.owner = captor;
+        pl.defence = Math.max(20, Math.round(pl.maxDefence * 0.25));
+        capturedCount += 1;
+      } else {
+        pl.defence = Math.max(1, pl.defence - remainingBudget);
+        remainingBudget = 0;
+      }
+    }
+
+    // Light landing attrition scaled down by admiral occupy stat (1.5%..5%)
+    const lossRate = Math.max(0.015, 0.055 - (bestOccupy / 100) * 0.035);
+    let totalLost = 0;
+    for (const fl of attackers) {
+      for (let k = 0; k < fl.shipsByKind.length; k += 1) {
+        const lost = Math.trunc(fl.shipsByKind[k] * lossRate);
+        fl.shipsByKind[k] = Math.max(0, fl.shipsByKind[k] - lost);
+        totalLost += lost;
+      }
+    }
+
+    const stillEnemy = state.planets.some(
+      (p) => p.regionId === regionId && p.owner !== captor && p.owner !== 2,
+    );
+    if (!stillEnemy) {
+      region.owner = captor;
+      if (state.graph.nodes[regionId]) state.graph.nodes[regionId].owner = captor;
+      state.events.push({
+        year: state.year,
+        month: state.month,
+        kind: 'battle',
+        regionId,
+        detail: `${region.name}星域陸戰攻堅成功（占領力 ${bestOccupy}，攻克 ${capturedCount} 星，戰損 ${totalLost.toLocaleString()} 艘），全星域易主！`,
+      });
+      return { needsBattle: false, capturedRegion: true };
+    }
+
+    state.events.push({
+      year: state.year,
+      month: state.month,
+      kind: 'battle',
+      regionId,
+      detail: `${region.name}星域陸戰圍攻中（占領力 ${bestOccupy}，已克 ${capturedCount} 星、戰損 ${totalLost.toLocaleString()} 艘），剩餘行星下月續攻。`,
+    });
+    return { needsBattle: false, capturedRegion: false };
+  }
+
+  // 3. No enemy fleet, fortress, or fortified planet -> immediate capture
+  if (region.owner !== captor) {
+    region.owner = captor;
+    if (state.graph.nodes[regionId]) state.graph.nodes[regionId].owner = captor;
+  }
+  return { needsBattle: false, capturedRegion: true };
 }

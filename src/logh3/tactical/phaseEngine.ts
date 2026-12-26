@@ -63,6 +63,7 @@ export interface Logh3BattleEvent {
     | 'fortress_gun'
     | 'site_captured'
     | 'flagship_transfer'
+    | 'fleet_retreated'
     | 'fleet_annihilated'
     | 'battle_ended';
   fleetId?: string;
@@ -80,6 +81,13 @@ export interface Logh3BattleEvent {
   defending?: boolean;
 }
 
+export interface Logh3RetreatExit {
+  targetRegionId: number;
+  regionName: string;
+  x: number;
+  y: number;
+}
+
 export interface Logh3BattleConfig {
   map: Logh3TacticalMap;
   slotTable: FormationSlotTable;
@@ -88,6 +96,8 @@ export interface Logh3BattleConfig {
   fleets: Logh3TacticalFleet[];
   /** Planets and fortresses present on this tactical map. */
   sites?: Logh3BattleSite[];
+  /** Valid friendly/neutral retreat exit points per faction. */
+  retreatExits?: Record<Logh3FactionId, Logh3RetreatExit[]>;
   seed?: number;
   /** Base spotting sensor radius in world pixels (default: 720). */
   baseSensorRange?: number;
@@ -149,6 +159,7 @@ export class Logh3BattleEngine {
   readonly mobilityTable?: readonly number[];
   readonly fleets: Logh3TacticalFleet[];
   readonly sites: Logh3BattleSite[];
+  readonly retreatExits: Record<Logh3FactionId, Logh3RetreatExit[]>;
   readonly maxTurns: number;
 
   private readonly rng: () => number;
@@ -173,6 +184,10 @@ export class Logh3BattleEngine {
     this.mobilityTable = cfg.mobilityTable;
     this.fleets = cfg.fleets;
     this.sites = cfg.sites ? cfg.sites.map((s) => ({ ...s })) : [];
+    this.retreatExits = {
+      0: cfg.retreatExits?.[0] ? [...cfg.retreatExits[0]] : [],
+      1: cfg.retreatExits?.[1] ? [...cfg.retreatExits[1]] : [],
+    };
     this.maxTurns = Math.max(1, cfg.maxTurns ?? 30);
     this.rng = createMulberry32(cfg.seed ?? 138796);
     this.baseSensorRange = cfg.baseSensorRange ?? 720;
@@ -371,6 +386,22 @@ export class Logh3BattleEngine {
     }
   }
 
+  /** Return the nearest valid retreat exit for `fleet`, or null if surrounded with no escape route. */
+  getBestRetreatExit(fleet: Logh3TacticalFleet): Logh3RetreatExit | null {
+    const exits = this.retreatExits[fleet.faction] ?? [];
+    if (exits.length === 0) return null;
+    let best = exits[0];
+    let bestD = Math.hypot(best.x - fleet.x, best.y - fleet.y);
+    for (let i = 1; i < exits.length; i += 1) {
+      const d = Math.hypot(exits[i].x - fleet.x, exits[i].y - fleet.y);
+      if (d < bestD) {
+        bestD = d;
+        best = exits[i];
+      }
+    }
+    return best;
+  }
+
   private runMovementPhase(): void {
     for (const fleet of this.fleets) {
       if (!fleet.alive) continue;
@@ -414,13 +445,24 @@ export class Logh3BattleEngine {
           tx = site.x;
           ty = site.y;
         }
+      } else if (fleet.order.kind === 'retreat') {
+        const exit =
+          (fleet.order.retreatToRegionId !== undefined
+            ? (this.retreatExits[fleet.faction] ?? []).find(
+                (e) => e.targetRegionId === fleet.order.retreatToRegionId,
+              )
+            : undefined) ?? this.getBestRetreatExit(fleet);
+        if (!exit) continue;
+        tx = exit.x;
+        ty = exit.y;
+        fleet.order.targetX = exit.x;
+        fleet.order.targetY = exit.y;
+        fleet.order.retreatToRegionId = exit.targetRegionId;
       }
       if (tx === undefined || ty === undefined) continue;
 
-      const dx = tx - fleet.x;
-      const dy = ty - fleet.y;
-      const distance = Math.hypot(dx, dy);
-      if (distance < 4) continue;
+      const directDist = Math.hypot(tx - fleet.x, ty - fleet.y);
+      if (directDist < 4 && fleet.order.kind !== 'retreat') continue;
 
       // Movement allowance scales with fleet mobility and admiral movement stat
       const moveAllowance =
@@ -428,33 +470,48 @@ export class Logh3BattleEngine {
         this.heroMoveMultiplier;
 
       // Stop at stand-off range when attacking
-      const desiredStep =
+      const desiredTotalStep =
         fleet.order.kind === 'attack'
-          ? Math.max(0, distance - this.baseCombatRange * 0.65)
-          : distance;
-      const stepDist = Math.min(moveAllowance, desiredStep);
+          ? Math.max(0, directDist - this.baseCombatRange * 0.65)
+          : directDist;
+      let remaining = Math.min(moveAllowance, desiredTotalStep);
 
-      // Smoothly turn heading toward target based on admiral turning stat
-      const desiredHeading = Math.atan2(dy, dx);
-      const maxTurn = (0.35 + (fleet.effectiveStats.turning / 150) * 0.9);
+      // Use A* pathfinding to automatically steer around impassable obstacles
+      const waypoints = this.map.findPath(fleet.x, fleet.y, tx, ty);
+      const firstWp = waypoints[0] ?? { x: tx, y: ty };
+      const desiredHeading = Math.atan2(firstWp.y - fleet.y, firstWp.x - fleet.x);
+      const maxTurn = 0.35 + (fleet.effectiveStats.turning / 150) * 0.9;
       const turnDelta = normalizeAngleDiff(desiredHeading, fleet.headingRad);
       fleet.headingRad += Math.max(-maxTurn, Math.min(maxTurn, turnDelta));
 
-      if (stepDist > 0) {
-        // Step in 16px increments to stop before blocked terrain
-        const ux = dx / distance;
-        const uy = dy / distance;
-        const subSteps = Math.max(1, Math.ceil(stepDist / 16));
+      if (remaining > 0) {
         let curX = fleet.x;
         let curY = fleet.y;
-        for (let s = 1; s <= subSteps; s += 1) {
-          const cand = this.map.clampWorld(
-            fleet.x + ux * (stepDist * (s / subSteps)),
-            fleet.y + uy * (stepDist * (s / subSteps)),
-          );
-          if (!this.map.isPassable(cand.x, cand.y)) break;
-          curX = cand.x;
-          curY = cand.y;
+        for (const wp of waypoints) {
+          if (remaining <= 0.5) break;
+          const segDx = wp.x - curX;
+          const segDy = wp.y - curY;
+          const segDist = Math.hypot(segDx, segDy);
+          if (segDist < 1) continue;
+          const segStep = Math.min(remaining, segDist);
+          const ux = segDx / segDist;
+          const uy = segDy / segDist;
+          const subSteps = Math.max(1, Math.ceil(segStep / 16));
+          let blocked = false;
+          for (let s = 1; s <= subSteps; s += 1) {
+            const cand = this.map.clampWorld(
+              curX + ux * (segStep * (s / subSteps)),
+              curY + uy * (segStep * (s / subSteps)),
+            );
+            if (!this.map.isPassable(cand.x, cand.y)) {
+              blocked = true;
+              break;
+            }
+            curX = cand.x;
+            curY = cand.y;
+          }
+          remaining -= segStep;
+          if (blocked) break;
         }
         fleet.x = curX;
         fleet.y = curY;
@@ -467,6 +524,31 @@ export class Logh3BattleEngine {
           fleetId: fleet.id,
           detail: `${fleet.name} moved to (${Math.round(fleet.x)}, ${Math.round(fleet.y)})`,
         });
+      }
+
+      // Check successful withdrawal once fleet reaches its designated retreat exit
+      if (fleet.order.kind === 'retreat' && fleet.order.retreatToRegionId !== undefined) {
+        const distToExit = Math.hypot(tx - fleet.x, ty - fleet.y);
+        if (distToExit <= 160) {
+          const exitInfo = (this.retreatExits[fleet.faction] ?? []).find(
+            (e) => e.targetRegionId === fleet.order.retreatToRegionId,
+          );
+          fleet.retreated = true;
+          fleet.retreatToRegionId = fleet.order.retreatToRegionId;
+          fleet.alive = false;
+          this.events.push({
+            turn: this.turn,
+            phase: 'movement',
+            kind: 'fleet_retreated',
+            fleetId: fleet.id,
+            fromX: fleet.x,
+            fromY: fleet.y,
+            toX: fleet.x,
+            toY: fleet.y,
+            attackerName: fleet.admiral.name,
+            detail: `${fleet.name} 成功撤離戰場，退往 ${exitInfo?.regionName ?? '相鄰星域'}！`,
+          });
+        }
       }
     }
   }

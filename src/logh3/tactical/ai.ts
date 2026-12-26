@@ -24,7 +24,30 @@ export function runLogh3TacticalAI(
     y: engine.map.worldH / 2,
   };
 
+  const friendlyTotal = friendlies.reduce((acc, f) => acc + totalFleetShips(f), 0);
+  const enemyTotal = enemies.reduce((acc, f) => acc + totalFleetShips(f), 0);
+  const badlyOutnumbered = enemyTotal >= Math.max(1, friendlyTotal) * 2.8;
+
   for (const fleet of friendlies) {
+    const curShips = totalFleetShips(fleet);
+    const maxShips = Math.max(
+      1,
+      fleet.squadrons.reduce((acc, s) => acc + s.maxShips, 0),
+    );
+    const hpRatio = curShips / maxShips;
+
+    // Check tactical withdrawal when severely damaged or overwhelmingly outnumbered
+    const retreatExit = engine.getBestRetreatExit(fleet);
+    if (retreatExit && (hpRatio < 0.25 || (badlyOutnumbered && hpRatio < 0.65))) {
+      engine.setFleetOrder(fleet.id, {
+        kind: 'retreat',
+        targetX: retreatExit.x,
+        targetY: retreatExit.y,
+        retreatToRegionId: retreatExit.targetRegionId,
+      });
+      continue;
+    }
+
     const spottedEnemies = enemies.filter((e) => engine.getIntelLevel(faction, e.id) >= 1);
 
     if (spottedEnemies.length === 0) {

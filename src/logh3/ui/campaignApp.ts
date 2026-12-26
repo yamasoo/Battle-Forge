@@ -23,6 +23,7 @@ import {
 import {
   commitTacticalBattleToCampaign,
   createTacticalBattleFromEncounter,
+  resolveUncontestedRegionEntry,
 } from '../campaign/handoff';
 import { LOGH3_REGION_COORDS, LOGH3_SPECIAL_REGIONS } from '../campaign/layout';
 import { runMonthlyRollover } from '../campaign/monthly';
@@ -776,9 +777,9 @@ export function mountLogh3CampaignView(
       for (const enc of encounters) {
         if (enc.factions.length === 1) {
           const captor = enc.factions[0] as Logh3FactionId;
-          if (state.regions[enc.regionId]) {
-            state.regions[enc.regionId].owner = captor;
-            if (state.graph.nodes[enc.regionId]) state.graph.nodes[enc.regionId].owner = captor;
+          const res = resolveUncontestedRegionEntry(state, enc.regionId, captor);
+          if (res.needsBattle && !pendingEncounters.some((p) => p.regionId === enc.regionId)) {
+            pendingEncounters.push(enc);
           }
         }
       }

@@ -234,4 +234,165 @@ export class Logh3TacticalMap {
 
     return clamped;
   }
+
+  /**
+   * 8-directional A* pathfinding on a 2x2 coarse grid (64x51) with line-of-sight
+   * string pulling so fleets smoothly steer around impassable nebula obstacles.
+   * Returns a list of world-space waypoints ending near `(toX, toY)`.
+   */
+  findPath(fromX: number, fromY: number, toX: number, toY: number): { x: number; y: number }[] {
+    const start = this.clampWorld(fromX, fromY);
+    const goal = this.isPassable(toX, toY)
+      ? this.clampWorld(toX, toY)
+      : this.findNearestPassable(toX, toY, [], 0);
+
+    if (this.hasLineOfSight(start.x, start.y, goal.x, goal.y, 16)) {
+      return [goal];
+    }
+
+    const scale = 2;
+    const gCols = Math.ceil(this.cols / scale);
+    const gRows = Math.ceil(this.rows / scale);
+    const total = gCols * gRows;
+
+    const cellPassable = (gc: number, gr: number): boolean => {
+      if (gc < 0 || gc >= gCols || gr < 0 || gr >= gRows) return false;
+      const baseC = gc * scale;
+      const baseR = gr * scale;
+      // Passable if at least 3 of 4 sub-tiles (or center) are passable
+      let open = 0;
+      for (let dr = 0; dr < scale; dr += 1) {
+        for (let dc = 0; dc < scale; dc += 1) {
+          if (!this.isTileBlocked(baseC + dc, baseR + dr)) open += 1;
+        }
+      }
+      return open >= 3;
+    };
+
+    const toCell = (wx: number, wy: number): [number, number] => [
+      Math.max(0, Math.min(gCols - 1, Math.floor(wx / (this.tileW * scale)))),
+      Math.max(0, Math.min(gRows - 1, Math.floor(wy / (this.tileH * scale)))),
+    ];
+
+    const [sc, sr] = toCell(start.x, start.y);
+    const [tc, tr] = toCell(goal.x, goal.y);
+    const startIdx = sr * gCols + sc;
+    const goalIdx = tr * gCols + tc;
+    if (startIdx === goalIdx) return [goal];
+
+    const gScore = new Float32Array(total).fill(Infinity);
+    const fScore = new Float32Array(total).fill(Infinity);
+    const cameFrom = new Int32Array(total).fill(-1);
+    const closed = new Uint8Array(total);
+    const inOpen = new Uint8Array(total);
+    const openList: number[] = [startIdx];
+
+    gScore[startIdx] = 0;
+    fScore[startIdx] = Math.hypot(tc - sc, tr - sr);
+    inOpen[startIdx] = 1;
+
+    const dirs: readonly [number, number, number][] = [
+      [1, 0, 1],
+      [-1, 0, 1],
+      [0, 1, 1],
+      [0, -1, 1],
+      [1, 1, 1.414],
+      [1, -1, 1.414],
+      [-1, 1, 1.414],
+      [-1, -1, 1.414],
+    ];
+
+    let found = false;
+    let iterations = 0;
+    const maxIterations = 2400;
+
+    while (openList.length > 0 && iterations < maxIterations) {
+      iterations += 1;
+      // Pop lowest fScore
+      let bestPos = 0;
+      let bestF = fScore[openList[0]];
+      for (let i = 1; i < openList.length; i += 1) {
+        const f = fScore[openList[i]];
+        if (f < bestF) {
+          bestF = f;
+          bestPos = i;
+        }
+      }
+      const cur = openList[bestPos];
+      openList[bestPos] = openList[openList.length - 1];
+      openList.pop();
+      inOpen[cur] = 0;
+
+      if (cur === goalIdx) {
+        found = true;
+        break;
+      }
+      closed[cur] = 1;
+
+      const cc = cur % gCols;
+      const cr = Math.floor(cur / gCols);
+
+      for (const [dc, dr, cost] of dirs) {
+        const nc = cc + dc;
+        const nr = cr + dr;
+        if (nc < 0 || nc >= gCols || nr < 0 || nr >= gRows) continue;
+        const nIdx = nr * gCols + nc;
+        if (closed[nIdx]) continue;
+        if (nIdx !== goalIdx && !cellPassable(nc, nr)) continue;
+
+        const tentative = gScore[cur] + cost;
+        if (tentative < gScore[nIdx]) {
+          cameFrom[nIdx] = cur;
+          gScore[nIdx] = tentative;
+          fScore[nIdx] = tentative + Math.hypot(tc - nc, tr - nr);
+          if (!inOpen[nIdx]) {
+            openList.push(nIdx);
+            inOpen[nIdx] = 1;
+          }
+        }
+      }
+    }
+
+    if (!found) {
+      return [goal];
+    }
+
+    // Reconstruct coarse path
+    const rawPts: { x: number; y: number }[] = [];
+    let cur = goalIdx;
+    while (cur !== -1 && cur !== startIdx) {
+      const cc = cur % gCols;
+      const cr = Math.floor(cur / gCols);
+      rawPts.push({
+        x: Math.round((cc + 0.5) * this.tileW * scale),
+        y: Math.round((cr + 0.5) * this.tileH * scale),
+      });
+      cur = cameFrom[cur];
+    }
+    rawPts.reverse();
+    if (rawPts.length > 0) {
+      rawPts[rawPts.length - 1] = goal;
+    } else {
+      return [goal];
+    }
+
+    // String-pull smoothing: keep only essential turn waypoints with clear LOS
+    const smoothed: { x: number; y: number }[] = [];
+    let anchor = start;
+    let idx = 0;
+    while (idx < rawPts.length) {
+      let furthest = idx;
+      for (let j = rawPts.length - 1; j > idx; j -= 1) {
+        if (this.hasLineOfSight(anchor.x, anchor.y, rawPts[j].x, rawPts[j].y, 16)) {
+          furthest = j;
+          break;
+        }
+      }
+      const nextPt = rawPts[furthest];
+      smoothed.push(nextPt);
+      anchor = nextPt;
+      idx = furthest + 1;
+    }
+    return smoothed;
+  }
 }

@@ -51,6 +51,7 @@ const ORDER_LABELS: Record<Logh3FleetOrderKind, string> = {
   defend: '防禦',
   scout: '索敵',
   occupy: '占領',
+  retreat: '撤退',
   hold: '待命',
 };
 
@@ -396,13 +397,32 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
     // Order buttons
     orderRow.replaceChildren();
-    for (const kind of ['move', 'rotate', 'attack', 'occupy', 'defend', 'scout', 'hold'] as Logh3FleetOrderKind[]) {
+    for (const kind of ['move', 'rotate', 'attack', 'occupy', 'defend', 'scout', 'retreat', 'hold'] as Logh3FleetOrderKind[]) {
       const b = h('button', { type: 'button' }, ORDER_LABELS[kind]) as HTMLButtonElement;
       styleButton(b, activeOrderMode === kind);
       b.addEventListener('click', () => {
         activeOrderMode = kind;
         if (selectedFleetId && (kind === 'defend' || kind === 'hold')) {
           engine.setFleetOrder(selectedFleetId, { kind });
+        } else if (selectedFleetId && kind === 'retreat') {
+          const fl = engine.fleets.find((f) => f.id === selectedFleetId && f.alive);
+          const exit = fl ? engine.getBestRetreatExit(fl) : null;
+          if (fl && exit) {
+            engine.setFleetOrder(fl.id, {
+              kind: 'retreat',
+              targetX: exit.x,
+              targetY: exit.y,
+              retreatToRegionId: exit.targetRegionId,
+            });
+          } else if (fl) {
+            engine.events.push({
+              turn: engine.turn,
+              phase: engine.currentPhase,
+              kind: 'moved',
+              fleetId: fl.id,
+              detail: `⚠ ${fl.name} 四周航道遭敵封鎖，無合法撤退出口！`,
+            });
+          }
         }
         refreshHud();
         draw();
