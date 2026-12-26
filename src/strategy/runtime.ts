@@ -7,6 +7,7 @@ import {
   type StrategicEncounter,
   type StrategicFleetUnit,
 } from './campaign';
+import { resolveUncontestedStrategicCapture } from './capture';
 import { findShortestNodePath } from './graph';
 import { selectDoctrineTarget } from './doctrine';
 import {
@@ -167,21 +168,30 @@ export function stepGenericStrategicMonth(
 
   for (const enc of encounters) {
     if (enc.factions.length === 1) {
-      // Uncontested entry into neutral/enemy region -> capture immediately
+      // Uncontested entry: 3-tier capture resolution (bloodless / fortified auto-assault / fortress siege)
       const conqueror = enc.factions[0];
       const reg = state.regions[enc.regionId];
       if (reg && reg.owner !== conqueror) {
-        reg.owner = conqueror;
-        if (state.pack.graph.nodes[enc.regionId]) {
+        const fName = state.pack.factions.find((f) => f.id === conqueror)?.name ?? `勢力${conqueror}`;
+        const regionSites = state.pack.sites.filter((s) => s.regionId === enc.regionId);
+        const res = resolveUncontestedStrategicCapture({
+          region: reg,
+          neutralOwnerId: state.pack.neutralOwnerId,
+          conquerorFaction: conqueror,
+          conquerorName: fName,
+          incomingFleets: enc.fleets.filter((f) => f.alive && f.faction === conqueror),
+          regionSites,
+          factionCommanders: state.pack.commanders,
+        });
+        if (res.captured && state.pack.graph.nodes[enc.regionId]) {
           state.pack.graph.nodes[enc.regionId].owner = conqueror;
         }
-        const fName = state.pack.factions.find((f) => f.id === conqueror)?.name ?? `勢力${conqueror}`;
         state.events.push({
           year: state.year,
           month: state.month,
-          kind: 'capture',
+          kind: res.captured ? 'capture' : 'battle',
           regionId: enc.regionId,
-          detail: `${fName} 無血進駐 ${reg.name}`,
+          detail: res.detail,
         });
       }
     } else if (enc.factions.length >= 2) {

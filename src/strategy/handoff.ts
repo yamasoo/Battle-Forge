@@ -9,6 +9,7 @@ import type {
 import type { BattleSimulation } from '../engine/simulation';
 import type { BattleHandoffResult, StrategicEncounter } from './campaign';
 import type { RegionTacticalMapSpec, TacticalMode } from './pack';
+import { findSafeRealtimeSpawn } from './spawnSafety';
 
 /**
  * Unified Dual-Mode Strategic ↔ Tactical Battle Handoff.
@@ -75,7 +76,9 @@ export function buildRealtimeScenarioFromEncounter(
   const worldW = opts.worldWidth ?? 4000;
   const worldH = opts.worldHeight ?? 2600;
   const maxUnitsPerFleet = Math.max(1, Math.trunc(opts.maxUnitsPerFleet ?? 4));
+  const terrainPatches = opts.terrain ?? opts.regionMap?.terrainPatches ?? [];
   const units: ScenarioUnitSpawn[] = [];
+  const occupiedPoints: { x: number; y: number }[] = [];
   const fleetInitialShips: Record<string, number[]> = {};
 
   const blueFleets = encounter.fleets.filter((f) => f.alive && f.faction === blueFactionId);
@@ -103,6 +106,16 @@ export function buildRealtimeScenarioFromEncounter(
         const templateId = opts.templateIdsByKind?.[entry.kind] ?? opts.defaultTemplateId;
         const offsetY = (uIdx - (chosen.length - 1) / 2) * 180;
         const offsetX = (side === 'blue' ? -1 : 1) * (uIdx % 2) * 140;
+        const safePt = findSafeRealtimeSpawn(
+          baseX + offsetX,
+          centerY + offsetY,
+          worldW,
+          worldH,
+          terrainPatches,
+          occupiedPoints,
+          { margin: 120, clearanceRadius: 70, minSeparation: 110 },
+        );
+        occupiedPoints.push(safePt);
         units.push({
           id: `${fleet.id}_u${uIdx}`,
           name: chosen.length === 1 ? fleet.name : `${fleet.name} #${uIdx + 1}`,
@@ -110,8 +123,8 @@ export function buildRealtimeScenarioFromEncounter(
           templateId,
           divisionId: fleet.id,
           divisionName: fleet.name,
-          x: Math.max(120, Math.min(worldW - 120, baseX + offsetX)),
-          y: Math.max(120, Math.min(worldH - 120, centerY + offsetY)),
+          x: safePt.x,
+          y: safePt.y,
           angleDeg,
           tag: fleet.id,
         });
@@ -127,7 +140,7 @@ export function buildRealtimeScenarioFromEncounter(
     name: `${opts.regionName} 會戰`,
     description: `由大戰略遭遇戰交接產生的即時會戰（${opts.regionName}）。`,
     domain: opts.domain,
-    terrain: opts.terrain ?? opts.regionMap?.terrainPatches ?? [],
+    terrain: terrainPatches,
     units,
     timeLimitSec: opts.timeLimitSec,
   };

@@ -76,6 +76,18 @@ function bootstrap(): void {
 
   const urlParams = new URLSearchParams(window.location.search);
   const embeddedInitial = getEmbeddedInitialPack();
+  const isStandaloneLogh3 = Boolean(
+    (window as unknown as { __LOGH3_STANDALONE__?: boolean }).__LOGH3_STANDALONE__ ||
+      urlParams.get('standalone') === '1',
+  );
+  const isReleaseProfile = Boolean(
+    isStandaloneLogh3 ||
+      (window as unknown as { __BF_RELEASE_MODE__?: boolean }).__BF_RELEASE_MODE__ ||
+      urlParams.get('release') === '1' ||
+      embeddedInitial,
+  );
+  const runtimeProfile = isReleaseProfile ? 'player_release' : 'studio_preview';
+
   if (urlParams.get('mode') === 'three-kingdoms' || urlParams.get('mode') === 'strategy' || embeddedInitial?.strategic) {
     let previewStrategic = embeddedInitial?.strategic;
     if (!previewStrategic && urlParams.get('from') === 'studio') {
@@ -86,21 +98,21 @@ function bootstrap(): void {
         // fallback to default Three Kingdoms pack
       }
     }
-    mountGenericStrategicCampaignView(appRoot, { pack: previewStrategic });
+    mountGenericStrategicCampaignView(appRoot, {
+      pack: previewStrategic,
+      runtimeProfile,
+    });
     return;
   }
   if (urlParams.get('mode') === 'logh3-battle') {
     mountLogh3TacticalView(appRoot, { pack: embeddedInitial?.logh3 });
     return;
   }
-  const isStandaloneLogh3 = Boolean(
-    (window as unknown as { __LOGH3_STANDALONE__?: boolean }).__LOGH3_STANDALONE__ ||
-      urlParams.get('standalone') === '1',
-  );
   if (urlParams.get('mode') === 'logh3' || embeddedInitial?.logh3 || isStandaloneLogh3) {
     mountLogh3CampaignView(appRoot, {
       pack: embeddedInitial?.logh3,
       standalone: isStandaloneLogh3,
+      runtimeProfile,
     });
     return;
   }

@@ -2,6 +2,7 @@ import { BgmPlayer } from '../../audio/bgm';
 import { getFactionPalette, type FactionPaletteId } from '../../render/factionPalette';
 import { pickStrategicNodeAt, renderStrategicMap } from '../../render/strategicMapRenderer';
 import { stepStrategicFleetMovements, type StrategicEncounter } from '../../strategy/campaign';
+import type { RuntimeProfile } from '../../types';
 import { h } from '../../ui/dom';
 import { Logh3AssetLoader } from '../assets/loader';
 import { applyCustomLogh3BgmOverrides, createLogh3BgmPack } from '../audio/logh3Bgm';
@@ -52,6 +53,8 @@ export interface MountLogh3CampaignOptions {
   skipTitle?: boolean;
   /** Hide the "Back to Battle-Forge" button (used in standalone LOGH3 Remake builds). */
   standalone?: boolean;
+  /** Distinguish Studio preview from player release builds. */
+  runtimeProfile?: RuntimeProfile;
 }
 
 type SideTabId = 'region' | 'domestic' | 'admirals';
@@ -179,7 +182,9 @@ export function mountLogh3CampaignView(
     const btnSave = h('button', { type: 'button' }, '存進度');
     const btnLoad = h('button', { type: 'button' }, '取進度');
     const btnBack = h('button', { type: 'button' }, '返回 BF');
-    if (options.standalone) btnBack.style.display = 'none';
+    if (options.standalone || options.runtimeProfile === 'player_release') {
+      btnBack.style.display = 'none';
+    }
 
     const actionGroup = h('div', { style: 'display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;' });
     // Hide sandbox/debug buttons (演練會戰 / 切換陣營) during historical campaigns

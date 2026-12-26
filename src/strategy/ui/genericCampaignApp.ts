@@ -3,6 +3,7 @@ import { SfxEngine } from '../../audio/sfx';
 import { getDataPack } from '../../data';
 import { THREE_KINGDOMS_STRATEGIC_PACK } from '../../data/threeKingdomsStrategic';
 import { cloneDataPack } from '../../engine/forgeStore';
+import type { RuntimeProfile } from '../../types';
 import { clearChildren, h } from '../../ui/dom';
 import type { StrategicEncounter } from '../campaign';
 import { computeMonthlyTax } from '../economy';
@@ -29,6 +30,8 @@ import { mountRealtimeBattleOverlay } from './realtimeBattleOverlay';
 export interface MountGenericCampaignOptions {
   pack?: StrategicCampaignPack;
   scenarioIndex?: number;
+  /** Distinguish Studio preview (debug/editor links visible) from player release builds. */
+  runtimeProfile?: RuntimeProfile;
 }
 
 /**
@@ -46,6 +49,7 @@ export function mountGenericStrategicCampaignView(
   options: MountGenericCampaignOptions = {},
 ): () => void {
   const sourcePack = options.pack ?? THREE_KINGDOMS_STRATEGIC_PACK;
+  const isReleaseMode = options.runtimeProfile === 'player_release';
   let scenarioIdx = options.scenarioIndex ?? 0;
   let state: GenericStrategicState = createGenericStrategicState(sourcePack, scenarioIdx);
   let playerFaction = 0;
@@ -54,6 +58,7 @@ export function mountGenericStrategicCampaignView(
   let selectedFleetId: string | null =
     state.fleets.find((f) => f.alive && f.faction === playerFaction)?.id ?? null;
   let marchOrderMode = false;
+  let armyRosterCollapsed = false;
   let toastText = '點選地圖城池可查看內政與駐軍；選中我軍後點「出兵」即可指派行軍目標。';
   let activeBattleCleanup: (() => void) | null = null;
 
@@ -109,6 +114,7 @@ export function mountGenericStrategicCampaignView(
       background: '#261e17',
       borderBottom: '2px solid #8a6d3b',
       flexWrap: 'wrap',
+      flexShrink: '0',
     },
   });
 
@@ -121,6 +127,7 @@ export function mountGenericStrategicCampaignView(
         borderBottom: '1px solid rgba(212, 175, 106, 0.35)',
         fontSize: '12px',
         color: '#f3d79b',
+        flexShrink: '0',
       },
     },
     toastText,
@@ -173,7 +180,9 @@ export function mountGenericStrategicCampaignView(
 
   const sidePanel = h('aside', {
     style: {
-      width: '390px',
+      width: 'clamp(280px, 28vw, 390px)',
+      flex: '0 0 auto',
+      boxSizing: 'border-box',
       padding: '12px',
       background: '#211a14',
       borderLeft: '2px solid #8a6d3b',
@@ -393,15 +402,18 @@ export function mountGenericStrategicCampaignView(
   const renderUi = () => {
     clearChildren(topBar);
 
+    const factionLocked = isReleaseMode && state.turn > 1;
     topBar.append(
       h('strong', null, state.pack.title),
       h('span', { style: { fontSize: '13px', color: '#e6c88a' } }, `${state.year}年${state.month}月（第 ${state.turn} 回合）`),
       h(
         'select',
         {
-          style: btnStyle,
+          style: { ...btnStyle, opacity: factionLocked ? '0.65' : '1' },
+          disabled: factionLocked ? true : undefined,
           'aria-label': '切換操控勢力',
           onChange: (e: Event) => {
+            if (factionLocked) return;
             ensureAudioStarted();
             sfx.playUiClick();
             playerFaction = Number((e.target as HTMLSelectElement).value);
@@ -481,16 +493,20 @@ export function mountGenericStrategicCampaignView(
         },
         audioMuted ? '🔇 音樂：靜音' : '🔊 音樂：開',
       ),
-      h(
-        'a',
-        { href: './studio.html#/strategic', style: { ...btnStyle, textDecoration: 'none' } },
-        '⚙ 回大戰略工坊',
-      ),
-      h(
-        'a',
-        { href: './index.html', style: { ...btnStyle, textDecoration: 'none' } },
-        '返回主畫面',
-      ),
+      ...(!isReleaseMode
+        ? [
+            h(
+              'a',
+              { href: './studio.html#/strategic', style: { ...btnStyle, textDecoration: 'none' } },
+              '⚙ 回大戰略工坊',
+            ),
+            h(
+              'a',
+              { href: './index.html', style: { ...btnStyle, textDecoration: 'none' } },
+              '返回主畫面',
+            ),
+          ]
+        : []),
     );
 
     // Map top hint bar
@@ -604,6 +620,101 @@ export function mountGenericStrategicCampaignView(
           ),
         );
       }
+    }
+
+    // 2.5 Collapsible Friendly Army Quick-Jump Roster (zoom-safe flex: 0 0 auto)
+    const myAliveArmies = state.fleets.filter((f) => f.alive && f.faction === playerFaction);
+    if (myAliveArmies.length > 0) {
+      const rosterBox = h(
+        'div',
+        {
+          style: {
+            flex: '0 0 auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '5px',
+            padding: '8px',
+            borderRadius: '6px',
+            border: '1px solid rgba(212, 175, 106, 0.38)',
+            background: 'rgba(255, 255, 255, 0.03)',
+          },
+        },
+        h(
+          'div',
+          {
+            style: {
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              fontSize: '12px',
+              fontWeight: '700',
+              color: '#f3d79b',
+            },
+          },
+          h('span', null, `我軍軍團快選（${myAliveArmies.length}）`),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { ...btnStyle, padding: '2px 7px', fontSize: '11px' },
+              onClick: () => {
+                armyRosterCollapsed = !armyRosterCollapsed;
+                renderUi();
+              },
+            },
+            armyRosterCollapsed ? '展開' : '收合',
+          ),
+        ),
+      );
+      if (!armyRosterCollapsed) {
+        const listEl = h('div', {
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '4px',
+            maxHeight: 'clamp(100px, 20vh, 175px)',
+            overflowY: 'auto',
+          },
+        });
+        for (const fl of myAliveArmies) {
+          const isSel = fl.id === selectedFleetId;
+          const totalTroops = fl.shipsByKind.reduce((a, b) => a + b, 0);
+          const locName = state.regions[fl.regionId]?.name ?? `#${fl.regionId}`;
+          const destName =
+            fl.destinationRegionId !== null && fl.destinationRegionId !== fl.regionId
+              ? ` → ${state.regions[fl.destinationRegionId]?.name ?? `#${fl.destinationRegionId}`}`
+              : '（駐守）';
+          listEl.append(
+            h(
+              'button',
+              {
+                type: 'button',
+                style: {
+                  flex: '0 0 auto',
+                  width: '100%',
+                  textAlign: 'left',
+                  padding: '5px 7px',
+                  borderRadius: '4px',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  color: '#f5ead6',
+                  border: `1px solid ${isSel ? '#fde047' : 'rgba(212,175,106,0.28)'}`,
+                  background: isSel ? 'rgba(180, 120, 40, 0.32)' : 'rgba(20, 16, 12, 0.7)',
+                },
+                onClick: () => {
+                  selectedFleetId = fl.id;
+                  selectedRegionId = fl.regionId;
+                  marchOrderMode = false;
+                  renderUi();
+                },
+              },
+              `${fl.name} ｜ ${totalTroops.toLocaleString()} ｜ ${locName}${destName}`,
+            ),
+          );
+        }
+        rosterBox.append(listEl);
+      }
+      sidePanel.append(rosterBox);
     }
 
     // 3. Selected City Panel (Stats + Domestic Affairs + Garrison)

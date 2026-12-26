@@ -4,6 +4,9 @@ import type { FlagshipTransferConfig } from '../tactical/flagshipTransfer';
 
 export type { TacticalMode };
 
+/** Distinguishes Studio preview (debug tools visible) from player release builds. */
+export type RuntimeProfile = 'studio_preview' | 'player_release';
+
 export type DomainId = 'naval' | 'land' | 'space';
 
 export type FactionId = 'blue' | 'red';

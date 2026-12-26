@@ -10,6 +10,10 @@ import {
   type BgmSlot,
 } from '../integrations';
 import { saveBackgroundToShared, saveBgmToShared } from '../sharedLibrary';
+import {
+  computeProjectAssetChecklist,
+  generateProjectAssetsSpecMarkdown,
+} from '../assetSpecGenerator';
 import type { StudioServiceEndpoints } from '../services';
 
 export interface MediaEditorContext {
@@ -840,7 +844,103 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       ),
     );
 
-    body.append(artCard, bgmCard, sfxCard);
+    // ── Section 4: Project Asset Spec & Missing Asset Scanner (GIN3 feedback) ──
+    const checklist = computeProjectAssetChecklist(pack);
+    const specCard = h(
+      'div',
+      { className: 'studio-card', style: { marginTop: '12px' } },
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap',
+            marginBottom: '8px',
+          },
+        },
+        h('h3', { style: { margin: '0' } }, '4. 專案資產規格清單與缺檔掃描（ASSETS_SPEC）'),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+          h(
+            'span',
+            { className: 'studio-muted', style: { fontSize: '12px', fontWeight: '700' } },
+            `已就緒 ${checklist.ready} / ${checklist.total}（待補 ${checklist.missing} 項）`,
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn primary',
+              onClick: () => {
+                const md = generateProjectAssetsSpecMarkdown(pack);
+                const slug = (pack.strategic?.id || pack.rules.domain || 'project').replace(/[^a-zA-Z0-9_-]/g, '_');
+                const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `ASSETS_SPEC_${slug}.md`;
+                a.click();
+                URL.revokeObjectURL(url);
+                ctx.onToast(`已匯出 ASSETS_SPEC_${slug}.md（共 ${checklist.total} 項規格）`);
+              },
+            },
+            '📄 下載 ASSETS_SPEC.md',
+          ),
+        ),
+      ),
+      h(
+        'p',
+        { className: 'studio-muted', style: { fontSize: '12px', marginTop: '0', marginBottom: '8px' } },
+        '自動掃描本專案的背景、6 情境 BGM、將領頭像、單位精靈與要塞圖示；缺檔項目會優雅降級為內建圖標／文字徽章／合成音樂，方便分批產圖覆蓋。',
+      ),
+      h(
+        'div',
+        {
+          style: {
+            maxHeight: '240px',
+            overflowY: 'auto',
+            border: '1px solid var(--studio-border, rgba(148,163,184,0.25))',
+            borderRadius: '6px',
+          },
+        },
+        h(
+          'table',
+          { style: { width: '100%', borderCollapse: 'collapse', fontSize: '12px' } },
+          h(
+            'thead',
+            null,
+            h(
+              'tr',
+              { style: { textAlign: 'left', borderBottom: '1px solid rgba(148,163,184,0.25)' } },
+              h('th', { style: { padding: '6px 8px' } }, '狀態'),
+              h('th', { style: { padding: '6px 8px' } }, '類別'),
+              h('th', { style: { padding: '6px 8px' } }, '建議路徑'),
+              h('th', { style: { padding: '6px 8px' } }, '用途'),
+            ),
+          ),
+          h(
+            'tbody',
+            null,
+            ...checklist.rows.slice(0, 60).map((row) =>
+              h(
+                'tr',
+                { style: { borderBottom: '1px solid rgba(148,163,184,0.12)' } },
+                h('td', { style: { padding: '5px 8px', whiteSpace: 'nowrap' } }, row.ready ? '✅ 就緒' : '⬜ 待補'),
+                h('td', { style: { padding: '5px 8px', whiteSpace: 'nowrap' } }, row.category),
+                h('td', { style: { padding: '5px 8px', fontFamily: 'monospace', fontSize: '11px' } }, row.suggestedPath),
+                h('td', { style: { padding: '5px 8px' } }, row.purpose),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    body.append(artCard, bgmCard, sfxCard, specCard);
   };
 
   paint();
