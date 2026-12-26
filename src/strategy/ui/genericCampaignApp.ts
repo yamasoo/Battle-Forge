@@ -3,8 +3,18 @@ import { SfxEngine } from '../../audio/sfx';
 import { getDataPack } from '../../data';
 import { THREE_KINGDOMS_STRATEGIC_PACK } from '../../data/threeKingdomsStrategic';
 import { cloneDataPack } from '../../engine/forgeStore';
-import type { RuntimeProfile } from '../../types';
+import { mountLogh3TacticalView } from '../../logh3/ui/tacticalApp';
+import type { FrontpagePresentation, RuntimeProfile } from '../../types';
 import { clearChildren, h } from '../../ui/dom';
+import {
+  commitTurnBasedBattleToState,
+  prepareTurnBasedBattleForEncounter,
+} from '../turnBasedHandoff';
+import {
+  createGenericEndingOverlay,
+  mountGenericIntroSplash,
+  mountGenericTitleScreen,
+} from './genericFrontpageOverlay';
 import type { StrategicEncounter } from '../campaign';
 import { computeMonthlyTax } from '../economy';
 import { findShortestNodePath } from '../graph';
@@ -32,6 +42,8 @@ export interface MountGenericCampaignOptions {
   scenarioIndex?: number;
   /** Distinguish Studio preview (debug/editor links visible) from player release builds. */
   runtimeProfile?: RuntimeProfile;
+  /** Optional Intro Splash, Title Screen, and Ending Overlay packaging. */
+  frontpage?: FrontpagePresentation;
 }
 
 /**
@@ -59,6 +71,8 @@ export function mountGenericStrategicCampaignView(
     state.fleets.find((f) => f.alive && f.faction === playerFaction)?.id ?? null;
   let marchOrderMode = false;
   let armyRosterCollapsed = false;
+  let endingOverlayShown = false;
+  let frontpageCleanup: (() => void) | null = null;
   let toastText = '點選地圖城池可查看內政與駐軍；選中我軍後點「出兵」即可指派行軍目標。';
   let activeBattleCleanup: (() => void) | null = null;
 
@@ -196,7 +210,6 @@ export function mountGenericStrategicCampaignView(
 
   body.append(canvasWrap, sidePanel);
   shell.append(topBar, statusBanner, body);
-  root.replaceChildren(shell);
 
   const factionColor = (id: number) =>
     state.pack.factions.find((f) => f.id === id)?.color ?? '#94a3b8';
@@ -211,6 +224,53 @@ export function mountGenericStrategicCampaignView(
     color: '#f5ead6',
     cursor: 'pointer',
     fontSize: '12px',
+  };
+
+  const launchTurnBasedBattle = (enc: StrategicEncounter) => {
+    ensureAudioStarted();
+    const reg = state.regions[enc.regionId];
+    const seed = 30800 + state.turn * 41 + enc.regionId * 17;
+    const { ctx, engine } = prepareTurnBasedBattleForEncounter(
+      state,
+      enc,
+      playerFaction,
+      seed,
+    );
+    activeBattleCleanup?.();
+    const overlay = h('div', {
+      style: {
+        position: 'fixed',
+        inset: '0',
+        zIndex: '9000',
+        background: '#070c18',
+      },
+    });
+    shell.appendChild(overlay);
+    const cleanupView = mountLogh3TacticalView(overlay, {
+      engine,
+      initialFaction: 0,
+      title: `${reg?.name ?? `領地 ${enc.regionId}`} 回合制會戰`,
+      initialBgmEnabled: !audioMuted,
+      onExit: (finishedEngine) => {
+        cleanupView();
+        overlay.remove();
+        activeBattleCleanup = null;
+        const result = commitTurnBasedBattleToState(state, enc, ctx, finishedEngine);
+        const wName =
+          result.winnerFaction !== null
+            ? factionName(result.winnerFaction)
+            : finishedEngine.endReason === 'turn_limit'
+              ? '本月滿30回合休戰'
+              : '未決';
+        showStatus(`${reg?.name ?? enc.regionId} 回合制會戰結算完成（${wName}）`);
+        if (!audioMuted) bgm.playForContext(tacticalPack, 'menu');
+        renderUi();
+      },
+    });
+    activeBattleCleanup = () => {
+      cleanupView();
+      overlay.remove();
+    };
   };
 
   const launchInteractiveBattle = (enc: StrategicEncounter) => {
@@ -559,11 +619,35 @@ export function mountGenericStrategicCampaignView(
           `🏆 ${factionName(state.winnerFaction)} 一統天下！`,
         ),
       );
+      if (!endingOverlayShown) {
+        endingOverlayShown = true;
+        const ownedRegions = state.regions.filter((r) => r.owner === state.winnerFaction).length;
+        shell.appendChild(
+          createGenericEndingOverlay({
+            victory: state.winnerFaction === playerFaction,
+            winnerName: factionName(state.winnerFaction),
+            year: state.year,
+            month: state.month,
+            turn: state.turn,
+            ownedRegions,
+            totalRegions: state.regions.length,
+            frontpage: options.frontpage,
+            onClose: () => undefined,
+          }),
+        );
+      }
     }
 
-    // 2. Pending realtime battles (highest priority)
+    // 2. Pending tactical battles (dispatches by pack.tacticalMode, with dual-engine choice)
     if (state.pendingEncounters.length > 0) {
-      sidePanel.append(h('strong', { style: { color: '#fde047' } }, '⚔ 待決即時陸戰會戰'));
+      const preferTurnBased = state.pack.tacticalMode === 'turn_based_fleet';
+      sidePanel.append(
+        h(
+          'strong',
+          { style: { color: '#fde047' } },
+          preferTurnBased ? '♟ 待決回合制會戰' : '⚔ 待決會戰',
+        ),
+      );
       for (const enc of state.pendingEncounters) {
         const city = state.regions[enc.regionId]?.name ?? `城池 ${enc.regionId}`;
         sidePanel.append(
@@ -571,6 +655,7 @@ export function mountGenericStrategicCampaignView(
             'div',
             {
               style: {
+                flex: '0 0 auto',
                 padding: '8px',
                 border: '1px solid #fde047',
                 borderRadius: '6px',
@@ -583,16 +668,28 @@ export function mountGenericStrategicCampaignView(
             h('div', { style: { fontWeight: '700' } }, `${city}遭遇戰（${enc.factions.map(factionName).join(' vs ')}）`),
             h(
               'div',
-              { style: { display: 'flex', gap: '6px' } },
+              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
               h(
                 'button',
                 {
                   type: 'button',
                   style: { ...btnStyle, background: '#b45309', flex: '1', fontWeight: '700' },
-                  onClick: () => launchInteractiveBattle(enc),
+                  onClick: () =>
+                    preferTurnBased ? launchTurnBasedBattle(enc) : launchInteractiveBattle(enc),
                 },
-                '⚔ 親臨戰場（即時指揮）',
+                preferTurnBased ? '♟ 親臨戰場（5階段回合）' : '⚔ 親臨戰場（即時指揮）',
               ),
+              !preferTurnBased
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      style: { ...btnStyle, background: '#1e3a5f' },
+                      onClick: () => launchTurnBasedBattle(enc),
+                    },
+                    '♟ 回合制',
+                  )
+                : null,
               h(
                 'button',
                 {
@@ -1128,9 +1225,61 @@ export function mountGenericStrategicCampaignView(
   };
 
   canvas.addEventListener('click', onCanvasClick);
-  renderUi();
+
+  const enterCampaignShell = () => {
+    frontpageCleanup?.();
+    frontpageCleanup = null;
+    root.replaceChildren(shell);
+    renderUi();
+  };
+
+  if (options.frontpage?.enabled || isReleaseMode) {
+    frontpageCleanup = mountGenericIntroSplash(root, {
+      title: state.pack.title,
+      frontpage: options.frontpage,
+      onProceed: () => {
+        ensureAudioStarted();
+        frontpageCleanup = mountGenericTitleScreen(root, {
+          pack: state.pack,
+          frontpage: options.frontpage,
+          initialFactionId: playerFaction,
+          initialScenarioIdx: scenarioIdx,
+          audioMuted,
+          onToggleAudio: () => {
+            sfx.resume();
+            audioMuted = !audioMuted;
+            bgm.setMuted(audioMuted);
+            sfx.setMuted(audioMuted);
+            if (!audioMuted) {
+              audioStarted = true;
+              bgm.playForContext(tacticalPack, 'menu');
+            }
+            return audioMuted;
+          },
+          onStart: (chosenFactionId, chosenScenarioIdx) => {
+            ensureAudioStarted();
+            sfx.playUiClick();
+            playerFaction = chosenFactionId;
+            scenarioIdx = chosenScenarioIdx;
+            state = createGenericStrategicState(sourcePack, scenarioIdx);
+            endingOverlayShown = false;
+            selectedFleetId =
+              state.fleets.find((f) => f.alive && f.faction === playerFaction)?.id ?? null;
+            selectedRegionId =
+              state.pack.factions.find((f) => f.id === playerFaction)?.capitalRegionId ??
+              state.regions.find((r) => r.owner === playerFaction)?.index ??
+              0;
+            enterCampaignShell();
+          },
+        });
+      },
+    });
+  } else {
+    enterCampaignShell();
+  }
 
   return () => {
+    frontpageCleanup?.();
     canvas.removeEventListener('click', onCanvasClick);
     activeBattleCleanup?.();
     bgm.stop();

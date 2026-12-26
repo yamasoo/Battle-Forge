@@ -502,6 +502,128 @@ def build_offline_runtime_zip(pack: dict[str, Any]) -> bytes:
     return buf.getvalue()
 
 
+def _sanitize_pack_for_portable_export(pack: dict[str, Any]) -> dict[str, Any]:
+    """Return a shallow-copied pack with any localOnly strategic asset entries stripped."""
+    cleaned = json.loads(json.dumps(pack))
+    strat = cleaned.get("strategic")
+    if isinstance(strat, dict) and isinstance(strat.get("assets"), list):
+        strat["assets"] = [a for a in strat["assets"] if not (isinstance(a, dict) and a.get("localOnly"))]
+    return cleaned
+
+
+def build_portable_folder_zip(pack: dict[str, Any]) -> bytes:
+    """Build a Portable Folder Runtime ZIP (啟動遊戲.bat + serve.py + www/) with no Studio code.
+
+    Unlike single-file Base64 HTML, this preserves modular Vite JS/CSS chunks and serves
+    over 127.0.0.1 so audio autoplay/streaming and large asset packs run smoothly.
+    """
+    index_path = DIST_DIR / "index.html"
+    assets_dir = DIST_DIR / "assets"
+    if not index_path.is_file() or not assets_dir.is_dir():
+        raise HTTPException(
+            status_code=503,
+            detail="dist/index.html 尚未建置，請先執行 npm.cmd run build 後再匯出可攜版。",
+        )
+
+    clean_pack = _sanitize_pack_for_portable_export(pack)
+    title = str(
+        (clean_pack.get("strategic") or {}).get("title")
+        or f"Battle-Forge ({(clean_pack.get('rules') or {}).get('domain', 'game')})"
+    )
+    pack_json_safe = json.dumps(clean_pack, ensure_ascii=False).replace("</", "<\\/")
+
+    raw_html = index_path.read_text(encoding="utf-8")
+    raw_html = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", raw_html, count=1, flags=re.S)
+    boot_script = (
+        "<script>"
+        "window.__BF_RELEASE_MODE__=true;"
+        f"window.__BF_EMBEDDED_PACK__={pack_json_safe};"
+        "</script>\n    "
+    )
+    if "<script " in raw_html:
+        raw_html = raw_html.replace("<script ", boot_script + "<script ", 1)
+    else:
+        raw_html = raw_html.replace("</head>", boot_script + "</head>", 1)
+
+    serve_py = (
+        '"""Portable Battle-Forge local loopback server (no external dependencies)."""\n'
+        "from __future__ import annotations\n"
+        "import functools, http.server, socketserver, sys, threading, time, webbrowser\n"
+        "from pathlib import Path\n\n"
+        'WWW = Path(__file__).resolve().parent / "www"\n'
+        "PORT = 8792\n\n"
+        "class QuietHandler(http.server.SimpleHTTPRequestHandler):\n"
+        "    def log_message(self, fmt, *args):\n"
+        "        pass\n\n"
+        "def main() -> int:\n"
+        '    handler = functools.partial(QuietHandler, directory=str(WWW))\n'
+        "    port = PORT\n"
+        "    httpd = None\n"
+        "    for offset in range(16):\n"
+        "        try:\n"
+        '            httpd = socketserver.TCPServer(("127.0.0.1", port + offset), handler)\n'
+        "            port = port + offset\n"
+        "            break\n"
+        "        except OSError:\n"
+        "            continue\n"
+        "    if httpd is None:\n"
+        '        print("無法綁定本機連接埠 8792-8807")\n'
+        "        return 1\n"
+        '    url = f"http://127.0.0.1:{port}/"\n'
+        '    print(f"Battle-Forge Portable Runtime -> {url}")\n'
+        '    print("關閉此視窗即可結束遊戲伺服器。")\n'
+        "    threading.Thread(target=lambda: (time.sleep(0.5), webbrowser.open(url)), daemon=True).start()\n"
+        "    try:\n"
+        "        httpd.serve_forever()\n"
+        "    except KeyboardInterrupt:\n"
+        "        pass\n"
+        "    finally:\n"
+        "        httpd.server_close()\n"
+        "    return 0\n\n"
+        'if __name__ == "__main__":\n'
+        "    sys.exit(main())\n"
+    )
+
+    bat_text = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        'cd /d "%~dp0"\r\n'
+        "where python >nul 2>nul\r\n"
+        "if %ERRORLEVEL%==0 (\r\n"
+        "  python serve.py\r\n"
+        ") else (\r\n"
+        "  py -3 serve.py\r\n"
+        ")\r\n"
+        "pause\r\n"
+    )
+
+    readme_text = (
+        f"{title} — Battle-Forge Portable Runtime\n"
+        "========================================\n"
+        "1. 解壓縮此資料夾至任意目錄。\n"
+        "2. 雙擊「啟動遊戲.bat」即可於本機 127.0.0.1 自動開啟瀏覽器遊玩。\n"
+        "3. 本套件不含工坊編輯器與 API 金鑰，且已啟用正式發行模式（含開頭頁與標題頁）。\n"
+        "4. 若需替換美術或音樂，可於 www/ 目錄下調整並重新整理頁面。\n"
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("www/index.html", raw_html.encode("utf-8"))
+        zf.writestr("www/pack.json", json.dumps(clean_pack, ensure_ascii=False, indent=2).encode("utf-8"))
+        for f in sorted(assets_dir.iterdir()):
+            if not f.is_file():
+                continue
+            # Exclude Studio editor bundles; keep all runtime & shared chunks
+            if f.name.startswith("studio-"):
+                continue
+            zf.write(f, arcname=f"www/assets/{f.name}")
+        zf.writestr("serve.py", serve_py.encode("utf-8"))
+        zf.writestr("啟動遊戲.bat", bat_text.encode("utf-8"))
+        zf.writestr("README.txt", readme_text.encode("utf-8"))
+
+    return buf.getvalue()
+
+
 def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
     app = FastAPI(title="Battle-Forge Studio", version=APP_VERSION)
 
@@ -524,6 +646,7 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
                 "exports": {
                     "singleHtml": "/api/export/single-html",
                     "offlineZip": "/api/export/offline-zip",
+                    "portableZip": "/api/export/portable-zip",
                 },
             }
         )
@@ -890,6 +1013,17 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
         domain = str(req.pack.get("rules", {}).get("domain") or "pack")
         stem = _safe_stem(req.filename, f"battle-forge-{domain}-runtime")
         zip_bytes = build_offline_runtime_zip(req.pack)
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'},
+        )
+
+    @app.post("/api/export/portable-zip")
+    def api_export_portable_zip(req: ExportPackRequest) -> Response:
+        domain = str(req.pack.get("rules", {}).get("domain") or "pack")
+        stem = _safe_stem(req.filename, f"battle-forge-{domain}-portable")
+        zip_bytes = build_portable_folder_zip(req.pack)
         return Response(
             content=zip_bytes,
             media_type="application/zip",

@@ -580,8 +580,13 @@ function bootstrapStudio(): void {
     studioToast(`已下載 ${filename}`);
   };
 
-  const exportOfflinePackage = async (kind: 'single-html' | 'offline-zip') => {
-    const label = kind === 'single-html' ? '單檔離線 HTML' : '純 Runtime 靜態 ZIP';
+  const exportOfflinePackage = async (kind: 'single-html' | 'offline-zip' | 'portable-zip') => {
+    const label =
+      kind === 'single-html'
+        ? '單檔離線 HTML'
+        : kind === 'portable-zip'
+          ? '可攜遊戲資料夾 ZIP'
+          : '純 Runtime 靜態 ZIP';
     const { errors } = parseDataPack(pack);
     if (errors.length > 0) {
       jobs.record(`匯出${label}`, 'err', `匯出中止：${errors[0]}`);
@@ -607,6 +612,7 @@ function bootstrapStudio(): void {
     h('button', { className: 'btn btn-sm', onClick: runQuickBalance }, '⚖ 跑 4-Seed 平衡快測'),
     h('button', { className: 'btn btn-primary btn-sm', onClick: exportBfPack }, '⬇ 匯出 .bfpack'),
     h('button', { className: 'btn btn-sm', onClick: () => void exportOfflinePackage('single-html') }, '⬇ 單檔離線 HTML'),
+    h('button', { className: 'btn btn-sm', onClick: () => void exportOfflinePackage('portable-zip') }, '⬇ 可攜資料夾 ZIP'),
     h('button', { className: 'btn btn-sm', onClick: () => void exportOfflinePackage('offline-zip') }, '⬇ 靜態離線 ZIP'),
   ]);
 
@@ -1241,6 +1247,7 @@ function bootstrapStudio(): void {
           h('button', { className: 'btn btn-sm', onClick: runValidate }, '✓ 執行契約驗證'),
           h('button', { className: 'btn btn-primary btn-sm', onClick: exportBfPack }, '⬇ 匯出 .bfpack'),
           h('button', { className: 'btn btn-primary btn-sm', onClick: () => void exportOfflinePackage('single-html') }, '⬇ 單檔離線 HTML（雙擊即玩）'),
+          h('button', { className: 'btn btn-primary btn-sm', onClick: () => void exportOfflinePackage('portable-zip') }, '⬇ 可攜資料夾版 ZIP（含啟動器・大型專案推薦）'),
           h('button', { className: 'btn btn-sm', onClick: () => void exportOfflinePackage('offline-zip') }, '⬇ 靜態離線 ZIP（純 Runtime）'),
           h('button', { className: 'btn btn-sm', onClick: downloadPackJson }, '⬇ 下載純 JSON'),
           h('button', { className: 'btn btn-sm', onClick: () => fileInput.click() }, '⬆ 匯入 .bfpack / .json 檔'),

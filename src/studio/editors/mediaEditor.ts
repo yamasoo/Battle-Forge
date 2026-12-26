@@ -940,7 +940,101 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       ),
     );
 
-    body.append(artCard, bgmCard, sfxCard, specCard);
+    // ── Section 5: Standalone Game Frontpage Packaging (Intro Splash / Title / Ending) ──
+    const fp = pack.presentation?.frontpage ?? {};
+    const updateFrontpage = (patch: Partial<NonNullable<NonNullable<DataPack['presentation']>['frontpage']>>, detail: string) => {
+      pack.presentation = {
+        ...(pack.presentation ?? {}),
+        frontpage: {
+          ...(pack.presentation?.frontpage ?? {}),
+          ...patch,
+        },
+      };
+      ctx.onCommit(pack, '更新門面包裝設定', detail);
+    };
+
+    const frontpageCard = h(
+      'div',
+      { className: 'studio-card', style: { marginTop: '12px' } },
+      h('h3', null, '5. 獨立遊戲門面包裝（Intro Splash・標題頁・結局評語）'),
+      h(
+        'p',
+        { className: 'studio-muted', style: { fontSize: '12px', marginTop: '0', marginBottom: '10px' } },
+        '匯出獨立發行版或勾選啟用時，遊戲啟動會先顯示「Press Any Key」開頭畫面（自動解鎖瀏覽器音樂播放）→ 勢力／劇本標題選擇頁 → 終局戰報覆蓋層。',
+      ),
+      h(
+        'label',
+        { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', marginBottom: '10px', cursor: 'pointer' } },
+        h('input', {
+          type: 'checkbox',
+          checked: fp.enabled ? true : undefined,
+          onChange: (e: Event) => {
+            const checked = (e.target as HTMLInputElement).checked;
+            updateFrontpage({ enabled: checked }, checked ? '啟用開頭與標題頁' : '停用預覽期開頭頁');
+            ctx.onToast(checked ? '已啟用開頭與標題頁流程' : '已關閉預覽期開頭頁（正式版仍會顯示）');
+          },
+        }),
+        '在工坊試玩預覽中也啟用 Intro Splash 與標題選擇頁',
+      ),
+      h(
+        'div',
+        { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px' } },
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '副標題（Subtitle）'),
+          h('input', {
+            className: 'input',
+            type: 'text',
+            placeholder: '例如：GRAND STRATEGY EDITION',
+            value: fp.subtitle ?? '',
+            onChange: (e: Event) =>
+              updateFrontpage({ subtitle: (e.target as HTMLInputElement).value.trim() || undefined }, '副標題'),
+          }),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '開頭標語（Intro Tagline）'),
+          h('input', {
+            className: 'input',
+            type: 'text',
+            placeholder: '例如：運籌帷幄之中・決勝千里之外',
+            value: fp.introTagline ?? '',
+            onChange: (e: Event) =>
+              updateFrontpage({ introTagline: (e.target as HTMLInputElement).value.trim() || undefined }, '開頭標語'),
+          }),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '勝利結局評語'),
+          h('input', {
+            className: 'input',
+            type: 'text',
+            placeholder: '留空使用預設統御戰績評語',
+            value: fp.victoryMessage ?? '',
+            onChange: (e: Event) =>
+              updateFrontpage({ victoryMessage: (e.target as HTMLInputElement).value.trim() || undefined }, '勝利評語'),
+          }),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '敗北結局評語'),
+          h('input', {
+            className: 'input',
+            type: 'text',
+            placeholder: '留空使用預設結局評語',
+            value: fp.defeatMessage ?? '',
+            onChange: (e: Event) =>
+              updateFrontpage({ defeatMessage: (e.target as HTMLInputElement).value.trim() || undefined }, '敗北評語'),
+          }),
+        ),
+      ),
+    );
+
+    body.append(artCard, bgmCard, sfxCard, specCard, frontpageCard);
   };
 
   paint();

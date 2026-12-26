@@ -3,7 +3,12 @@ import { BUILTIN_DATA_PACKS } from '../src/data';
 import { THREE_KINGDOMS_STRATEGIC_PACK } from '../src/data/threeKingdomsStrategic';
 import { resolveUncontestedStrategicCapture } from '../src/strategy/capture';
 import { buildRealtimeScenarioFromEncounter } from '../src/strategy/handoff';
+import { createGenericStrategicState } from '../src/strategy/runtime';
 import { findSafeRealtimeSpawn, isTerrainSafeForSpawn } from '../src/strategy/spawnSafety';
+import {
+  commitTurnBasedBattleToState,
+  prepareTurnBasedBattleForEncounter,
+} from '../src/strategy/turnBasedHandoff';
 import {
   computeProjectAssetChecklist,
   generateProjectAssetsSpecMarkdown,
@@ -163,5 +168,36 @@ describe('Phase P0: Shared Spawn Safety & 3-Tier Uncontested Capture', () => {
     expect(md).toContain('# ');
     expect(md).toContain('ASSETS_SPEC');
     expect(md).toContain('bgm_menu.mp3');
+  });
+
+  it('hands off a Three Kingdoms encounter into the 5-phase turn-based engine and writes back results', () => {
+    const state = createGenericStrategicState(THREE_KINGDOMS_STRATEGIC_PACK, 0);
+    // Stage an encounter at region 1 between faction 0 and faction 1
+    const f0 = state.fleets.find((f) => f.faction === 0)!;
+    const f1 = state.fleets.find((f) => f.faction === 1)!;
+    f0.regionId = 1;
+    f1.regionId = 1;
+    const encounter: StrategicEncounter = {
+      regionId: 1,
+      factions: [0, 1],
+      fleets: [f0, f1],
+    };
+    state.pendingEncounters = [encounter];
+
+    const { ctx, engine } = prepareTurnBasedBattleForEncounter(state, encounter, 0, 12345);
+    expect(engine.fleets).toHaveLength(2);
+    expect(engine.maxTurns).toBe(30);
+    expect(ctx.side0FactionId).toBe(0);
+    expect(ctx.side1FactionId).toBe(1);
+
+    // Step one full 5-phase turn
+    engine.stepTurn();
+    expect(engine.turn).toBe(1);
+
+    // Commit result back to generic strategic state
+    const handoff = commitTurnBasedBattleToState(state, encounter, ctx, engine);
+    expect(handoff.regionId).toBe(1);
+    expect(state.pendingEncounters).toHaveLength(0);
+    expect(state.events.some((ev) => ev.detail.includes('回合制會戰結束'))).toBe(true);
   });
 });

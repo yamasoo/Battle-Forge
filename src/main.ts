@@ -101,6 +101,7 @@ function bootstrap(): void {
     mountGenericStrategicCampaignView(appRoot, {
       pack: previewStrategic,
       runtimeProfile,
+      frontpage: embeddedInitial?.presentation?.frontpage,
     });
     return;
   }

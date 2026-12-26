@@ -463,6 +463,19 @@ export type BgmProfileId =
   | 'napoleonic_fife'
   | 'scifi_ambient';
 
+export interface FrontpagePresentation {
+  /** Show the Intro Splash ("Press Any Key") & Title Screen before entering the strategic map. */
+  enabled?: boolean;
+  /** Subtitle displayed beneath the main game title. */
+  subtitle?: string;
+  /** Short atmospheric tagline shown on the Intro Splash. */
+  introTagline?: string;
+  /** Custom victory epilogue message shown on the ending overlay. */
+  victoryMessage?: string;
+  /** Custom defeat epilogue message shown on the ending overlay. */
+  defeatMessage?: string;
+}
+
 export interface PackPresentation {
   skin?: PresentationSkin;
   termPackId?: string;
@@ -483,6 +496,8 @@ export interface PackPresentation {
   /** Per-scenario built-in orchestral synthesizer theme override: scenarioId -> BgmProfileId. */
   scenarioBgmProfiles?: Record<string, BgmProfileId>;
   sfxProfile?: string;
+  /** Optional Intro Splash, Title Screen, and Ending Overlay packaging (GIN3 feedback). */
+  frontpage?: FrontpagePresentation;
 }
 
 export interface CampaignChapterSpec {
