@@ -61,6 +61,17 @@ export interface Logh3CampaignState {
   admirals: Logh3Admiral[];
   ended: boolean;
   winner: Logh3FactionId | null;
+  /**
+   * Saved tactical fleet positions per region when a monthly battle ends
+   * without a decisive winner (e.g. 30-turn monthly limit) so fighting resumes
+   * from the exact same positions next month.
+   */
+  ongoingBattles?: Record<
+    number,
+    {
+      fleetPositions: Record<string, { x: number; y: number; headingRad: number }>;
+    }
+  >;
   events: Logh3CampaignEvent[];
 }
 

@@ -4,6 +4,170 @@ import { createAdmiralPortraitBadge } from '../assets/portraitBadge';
 import { LOGH3_NOVEL_SCENARIOS } from '../campaign/scenarios';
 import type { Logh3FactionId, Logh3Pack } from '../types';
 
+export interface Logh3IntroSplashOptions {
+  onContinue: () => void;
+}
+
+/**
+ * Full-screen cinematic Intro Splash ("PRESS ANY KEY OR CLICK TO START").
+ * Pressing any key or clicking unlocks browser audio playback for `bgm_title.mp3`
+ * and transitions smoothly into the Title & Scenario Selection screen.
+ */
+export function mountLogh3IntroSplash(
+  root: HTMLElement,
+  opts: Logh3IntroSplashOptions,
+): () => void {
+  let dismissed = false;
+  let rafId: number | null = null;
+
+  const shell = h('div', { className: 'logh3-intro-splash' });
+  shell.style.cssText =
+    'position:relative;width:100vw;height:100vh;overflow:hidden;display:flex;flex-direction:column;' +
+    'align-items:center;justify-content:center;cursor:pointer;user-select:none;' +
+    'font-family:"Noto Serif TC","PMingLiU",Georgia,serif;color:#eef4ff;background:#040812;';
+
+  // Animated galaxy backdrop layer
+  const bgLayer = h('div', {});
+  bgLayer.style.cssText =
+    'position:absolute;inset:-4%;background:radial-gradient(circle at 50% 45%, rgba(28,54,104,0.45), rgba(4,8,18,0.92)), ' +
+    'url("/assets/logh3/bg/bg_strategy_galaxy.jpg") center/cover no-repeat;' +
+    'transform:scale(1.06);transition:transform 14s ease-out, opacity 0.6s ease;';
+
+  // Subtle starfield canvas
+  const starCanvas = h('canvas', {}) as HTMLCanvasElement;
+  starCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';
+
+  // Center epic title stack
+  const center = h('div', {});
+  center.style.cssText =
+    'position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;' +
+    'text-align:center;padding:24px;opacity:0;transform:translateY(14px);' +
+    'transition:opacity 1.2s ease, transform 1.2s ease;';
+
+  const epigraph = h(
+    'div',
+    {
+      style:
+        'font-size:13px;letter-spacing:5px;color:#9cc5f8;opacity:0.9;margin-bottom:14px;' +
+        'font-family:system-ui,sans-serif;',
+    },
+    'LEGEND OF THE GALACTIC HEROES',
+  );
+  const title = h(
+    'h1',
+    {
+      style:
+        'margin:0;font-size:clamp(34px, 5.4vw, 62px);font-weight:900;letter-spacing:6px;' +
+        'color:#f6db92;text-shadow:0 0 28px rgba(246,219,146,0.45), 0 4px 18px rgba(0,0,0,0.85);',
+    },
+    '銀河英雄傳說 III',
+  );
+  const remakeTag = h(
+    'div',
+    {
+      style:
+        'margin-top:10px;font-size:clamp(15px, 2vw, 22px);letter-spacing:10px;font-weight:700;' +
+        'color:#dbeafe;text-shadow:0 2px 12px rgba(0,0,0,0.8);font-family:system-ui,sans-serif;',
+    },
+    '— REMAKE —',
+  );
+  const divider = h('div', {});
+  divider.style.cssText =
+    'width:min(380px, 72vw);height:1px;margin:22px 0 18px;' +
+    'background:linear-gradient(90deg, transparent, #f5d78e, transparent);';
+  const motto = h(
+    'div',
+    { style: 'font-size:15px;letter-spacing:4px;color:#cfe2ff;opacity:0.9;' },
+    '我們的征途，是星辰大海',
+  );
+
+  const pressPrompt = h(
+    'div',
+    {
+      style:
+        'margin-top:52px;font-size:14px;letter-spacing:4px;font-weight:700;color:#ffe599;' +
+        'font-family:system-ui,sans-serif;text-shadow:0 0 14px rgba(255,229,153,0.55);' +
+        'transition:opacity 0.6s ease;',
+    },
+    'PRESS ANY KEY OR CLICK TO START',
+  );
+
+  center.append(epigraph, title, remakeTag, divider, motto, pressPrompt);
+  shell.append(bgLayer, starCanvas, center);
+  root.replaceChildren(shell);
+
+  // Trigger entrance animation on next frame
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      bgLayer.style.transform = 'scale(1.0)';
+      center.style.opacity = '1';
+      center.style.transform = 'translateY(0)';
+    });
+  } else {
+    center.style.opacity = '1';
+    center.style.transform = 'translateY(0)';
+  }
+
+  // Animated twinkling starfield + breathing prompt
+  const stars = Array.from({ length: 90 }, (_, i) => ({
+    x: ((i * 73) % 100) / 100,
+    y: ((i * 41 + 17) % 100) / 100,
+    r: 0.7 + (i % 3) * 0.65,
+    phase: i * 0.7,
+    speed: 0.0014 + (i % 5) * 0.0004,
+  }));
+
+  const drawStars = (ts: number) => {
+    if (dismissed) return;
+    const w = Math.max(320, shell.clientWidth || window.innerWidth || 1280);
+    const hPx = Math.max(240, shell.clientHeight || window.innerHeight || 720);
+    if (starCanvas.width !== w || starCanvas.height !== hPx) {
+      starCanvas.width = w;
+      starCanvas.height = hPx;
+    }
+    const ctx = starCanvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, w, hPx);
+      for (const s of stars) {
+        const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(ts * s.speed + s.phase));
+        ctx.fillStyle = `rgba(220, 236, 255, ${a.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(s.x * w, s.y * hPx, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(ts * 0.0036));
+    pressPrompt.style.opacity = pulse.toFixed(2);
+    rafId = requestAnimationFrame(drawStars);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    rafId = requestAnimationFrame(drawStars);
+  }
+
+  const cleanup = () => {
+    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    window.removeEventListener('keydown', onTrigger);
+    shell.removeEventListener('pointerdown', onTrigger);
+  };
+
+  const onTrigger = () => {
+    if (dismissed) return;
+    dismissed = true;
+    cleanup();
+    shell.style.transition = 'opacity 0.35s ease';
+    shell.style.opacity = '0';
+    window.setTimeout(() => opts.onContinue(), 220);
+  };
+
+  window.addEventListener('keydown', onTrigger);
+  shell.addEventListener('pointerdown', onTrigger);
+
+  return cleanup;
+}
+
 export interface Logh3TitleScreenOptions {
   pack?: Logh3Pack;
   initialFaction: Logh3FactionId;

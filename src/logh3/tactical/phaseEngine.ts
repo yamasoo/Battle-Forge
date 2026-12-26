@@ -99,6 +99,8 @@ export interface Logh3BattleConfig {
   enableFlagshipTransfer?: boolean;
   /** Optional enhanced hero movement bonus multiplier (default: 1.0; LOGH3 SP hero = 1.5). */
   heroMoveMultiplier?: number;
+  /** Maximum turns per monthly battle before pausing to the strategic map (default: 30). */
+  maxTurns?: number;
 }
 
 export interface Logh3BattleSnapshot {
@@ -147,6 +149,7 @@ export class Logh3BattleEngine {
   readonly mobilityTable?: readonly number[];
   readonly fleets: Logh3TacticalFleet[];
   readonly sites: Logh3BattleSite[];
+  readonly maxTurns: number;
 
   private readonly rng: () => number;
   private readonly baseSensorRange: number;
@@ -159,6 +162,7 @@ export class Logh3BattleEngine {
   phaseIndex = 0;
   ended = false;
   winner: Logh3FactionId | 'draw' | null = null;
+  endReason: 'annihilation' | 'turn_limit' | null = null;
   readonly intel: [Record<string, IntelLevel>, Record<string, IntelLevel>] = [{}, {}];
   readonly events: Logh3BattleEvent[] = [];
 
@@ -169,6 +173,7 @@ export class Logh3BattleEngine {
     this.mobilityTable = cfg.mobilityTable;
     this.fleets = cfg.fleets;
     this.sites = cfg.sites ? cfg.sites.map((s) => ({ ...s })) : [];
+    this.maxTurns = Math.max(1, cfg.maxTurns ?? 30);
     this.rng = createMulberry32(cfg.seed ?? 138796);
     this.baseSensorRange = cfg.baseSensorRange ?? 720;
     this.baseCombatRange = cfg.baseCombatRange ?? 340;
@@ -726,11 +731,22 @@ export class Logh3BattleEngine {
     if (!empireAlive || !allianceAlive) {
       this.ended = true;
       this.winner = !empireAlive && !allianceAlive ? 'draw' : empireAlive ? 0 : 1;
+      this.endReason = 'annihilation';
       this.events.push({
         turn: this.turn,
         phase: 'cleanup',
         kind: 'battle_ended',
         detail: `Battle ended: winner=${String(this.winner)}`,
+      });
+    } else if (this.turn >= this.maxTurns) {
+      this.ended = true;
+      this.winner = null;
+      this.endReason = 'turn_limit';
+      this.events.push({
+        turn: this.turn,
+        phase: 'cleanup',
+        kind: 'battle_ended',
+        detail: `本月會戰已達 ${this.maxTurns} 回合上限，艦隊維持現有陣位待下月續戰。`,
       });
     }
   }

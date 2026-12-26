@@ -173,4 +173,65 @@ export class Logh3TacticalMap {
       y: Math.round(this.worldH / 2),
     };
   }
+
+  /** Check whether a tile and its surrounding `clearance` ring are all passable. */
+  isAreaPassable(col: number, row: number, clearance = 1): boolean {
+    for (let dr = -clearance; dr <= clearance; dr += 1) {
+      for (let dc = -clearance; dc <= clearance; dc += 1) {
+        if (this.isTileBlocked(col + dc, row + dr)) return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Find the nearest passable world coordinate around `(targetX, targetY)`,
+   * preferring open space with `clearance` tiles of margin and avoiding
+   * overlap with existing fleet positions in `avoid`.
+   */
+  findNearestPassable(
+    targetX: number,
+    targetY: number,
+    avoid: readonly { x: number; y: number }[] = [],
+    minSepPx = 150,
+  ): { x: number; y: number } {
+    const clamped = this.clampWorld(targetX, targetY);
+    const startCol = Math.max(1, Math.min(this.cols - 2, Math.floor(clamped.x / this.tileW)));
+    const startRow = Math.max(1, Math.min(this.rows - 2, Math.floor(clamped.y / this.tileH)));
+
+    const isFarEnough = (wx: number, wy: number, sep: number): boolean =>
+      avoid.every((p) => Math.hypot(p.x - wx, p.y - wy) >= sep);
+
+    // Try generous clearance first, then relax clearance & separation if map is tight
+    const passes: Array<{ clearance: number; sep: number }> = [
+      { clearance: 2, sep: minSepPx },
+      { clearance: 1, sep: minSepPx * 0.75 },
+      { clearance: 1, sep: 64 },
+      { clearance: 0, sep: 0 },
+    ];
+
+    const maxRadius = Math.max(this.cols, this.rows);
+    for (const pass of passes) {
+      for (let r = 0; r <= maxRadius; r += 1) {
+        const minC = Math.max(1, startCol - r);
+        const maxC = Math.min(this.cols - 2, startCol + r);
+        const minR = Math.max(1, startRow - r);
+        const maxR = Math.min(this.rows - 2, startRow + r);
+
+        for (let row = minR; row <= maxR; row += 1) {
+          for (let col = minC; col <= maxC; col += 1) {
+            if (r > 0 && row !== minR && row !== maxR && col !== minC && col !== maxC) continue;
+            if (!this.isAreaPassable(col, row, pass.clearance)) continue;
+            const wx = (col + 0.5) * this.tileW;
+            const wy = (row + 0.5) * this.tileH;
+            if (isFarEnough(wx, wy, pass.sep)) {
+              return { x: Math.round(wx), y: Math.round(wy) };
+            }
+          }
+        }
+      }
+    }
+
+    return clamped;
+  }
 }

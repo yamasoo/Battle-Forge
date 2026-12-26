@@ -358,9 +358,11 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     const p = paletteOf();
     const factionLabel = viewerFaction === 0 ? '帝國軍' : '同盟軍';
     const endSuffix = engine.ended
-      ? ` ｜ 勝負已分：${engine.winner === 0 ? '帝國勝' : engine.winner === 1 ? '同盟勝' : '平手'}`
+      ? engine.endReason === 'turn_limit'
+        ? ` ｜ 本月滿 ${engine.maxTurns} 回合（保留陣位）`
+        : ` ｜ 勝負已分：${engine.winner === 0 ? '帝國勝' : engine.winner === 1 ? '同盟勝' : '平手'}`
       : '';
-    statusSpan.textContent = `［${factionLabel}］ 第 ${engine.turn} 回合 · ${PHASE_LABELS[engine.currentPhase] ?? engine.currentPhase}${endSuffix}`;
+    statusSpan.textContent = `［${factionLabel}］ 第 ${engine.turn} / ${engine.maxTurns} 回合 · ${PHASE_LABELS[engine.currentPhase] ?? engine.currentPhase}${endSuffix}`;
     btnReveal.textContent = `顯示敵軍：${revealEnemies ? '開' : '關'}`;
     btnBgm.textContent = bgmEnabled ? `🎵 音樂：開${activeTrackTag()}` : '🔇 音樂：關';
 
@@ -556,15 +558,17 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   const maybeShowTacticalEnding = () => {
     if (!engine.ended || endingOverlayShown) return;
     endingOverlayShown = true;
-    const victory = engine.winner === viewerFaction;
+    const isTurnLimit = engine.endReason === 'turn_limit';
+    const victory = isTurnLimit ? true : engine.winner === viewerFaction;
     const empShips = engine.fleets
       .filter((f) => f.alive && f.faction === 0)
       .reduce((acc, f) => acc + totalFleetShips(f), 0);
     const allShips = engine.fleets
       .filter((f) => f.alive && f.faction === 1)
       .reduce((acc, f) => acc + totalFleetShips(f), 0);
-    const headline =
-      engine.winner === 0
+    const headline = isTurnLimit
+      ? `⏳ 本月會戰暫告段落（滿 ${engine.maxTurns} 回合）`
+      : engine.winner === 0
         ? victory
           ? '★ 會戰勝利・帝國軍凱旋'
           : '會戰敗北・帝國軍獲勝'
@@ -580,14 +584,25 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
       winnerFaction: engine.winner === 0 || engine.winner === 1 ? engine.winner : null,
       viewerFaction,
       headline,
-      subtitle: `${options.title ?? '星域會戰'}於第 ${engine.turn} 回合分出勝負。`,
+      subtitle: isTurnLimit
+        ? `${options.title ?? '星域會戰'}已達本月 ${engine.maxTurns} 回合上限。雙方艦隊陣位與戰損已保存，將於下個月繼續開打。`
+        : `${options.title ?? '星域會戰'}於第 ${engine.turn} 回合分出勝負。`,
       stats: [
-        { label: '經過回合', value: `第 ${engine.turn} 回合` },
-        { label: '勝負歸屬', value: engine.winner === 0 ? '銀河帝國軍' : engine.winner === 1 ? '自由行星同盟軍' : '平手' },
+        { label: '經過回合', value: `第 ${engine.turn} / ${engine.maxTurns} 回合` },
+        {
+          label: '戰果狀態',
+          value: isTurnLimit
+            ? '跨月延續（已保存陣位）'
+            : engine.winner === 0
+              ? '銀河帝國軍勝'
+              : engine.winner === 1
+                ? '自由行星同盟軍勝'
+                : '平手',
+        },
         { label: '帝國殘存艦艇', value: `${empShips.toLocaleString()} 艘` },
         { label: '同盟殘存艦艇', value: `${allShips.toLocaleString()} 艘` },
       ],
-      primaryLabel: options.onExit ? '回寫戰略圖' : '再戰一場',
+      primaryLabel: options.onExit ? (isTurnLimit ? '保存陣位並返回戰略圖' : '回寫戰略圖') : '再戰一場',
       onPrimary: () => {
         bgm.stop();
         if (options.onExit) {

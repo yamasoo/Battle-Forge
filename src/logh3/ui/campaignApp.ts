@@ -36,6 +36,7 @@ import {
 import { mountLogh3TacticalView } from './tacticalApp';
 import {
   createLogh3EndingOverlay,
+  mountLogh3IntroSplash,
   mountLogh3TitleScreen,
   type Logh3TitleScreenHandle,
 } from './titleAndResultOverlays';
@@ -71,7 +72,7 @@ export function mountLogh3CampaignView(
   let selectedRegionId: number | null = viewerFaction === 0 ? 0 : 31;
   let selectedFleetId: string | null =
     state.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
-  let pendingEncounter: StrategicEncounter | null = null;
+  let pendingEncounters: StrategicEncounter[] = [];
   let activeTab: SideTabId = 'region';
   let selectedAdmiralId: number | null = null;
   let selectedFormationIndex = 1;
@@ -79,6 +80,7 @@ export function mountLogh3CampaignView(
   let bgmEnabled = true;
   let userMutedBgm = false;
   let cleanupTactical: (() => void) | null = null;
+  let cleanupIntro: (() => void) | null = null;
   let inTitleScreen = !options.skipTitle;
   let titleHandle: Logh3TitleScreenHandle | null = null;
   let endingShown = false;
@@ -638,7 +640,7 @@ export function mountLogh3CampaignView(
 
       rebuildScenarioSelect();
       for (const b of [btnNextMonth, btnEnterBattle, btnBgm, btnTitle, btnSave, btnLoad, btnBack]) {
-        styleBtn(b as HTMLButtonElement, b === btnNextMonth || (b === btnEnterBattle && pendingEncounter !== null));
+        styleBtn(b as HTMLButtonElement, b === btnNextMonth || (b === btnEnterBattle && pendingEncounters.length > 0));
       }
       if (options.standalone) btnBack.style.display = 'none';
 
@@ -676,7 +678,14 @@ export function mountLogh3CampaignView(
         h('span', { style: 'color:#ff9472;font-weight:700;' }, `同 ${allReg}`),
       );
 
-      btnEnterBattle.style.display = pendingEncounter ? 'inline-block' : 'none';
+      btnEnterBattle.style.display = pendingEncounters.length > 0 ? 'inline-block' : 'none';
+      if (pendingEncounters.length > 0) {
+        const nextRegName = state.regions[pendingEncounters[0].regionId]?.name ?? `星域 ${pendingEncounters[0].regionId}`;
+        btnEnterBattle.textContent =
+          pendingEncounters.length > 1
+            ? `⚔ 進入會戰：${nextRegName}（共 ${pendingEncounters.length} 場）`
+            : `⚔ 進入會戰：${nextRegName}`;
+      }
       const ctxNow = state.ended ? (state.winner === viewerFaction ? 'victory' : 'defeat') : 'deploy';
       const trackTag = customBgmReady && bgmEnabled ? ` (${activeTrackLabel(ctxNow).replace(/\.mp3$/i, '')})` : '';
       btnBgm.textContent = bgmEnabled ? `🎵 音樂：開${trackTag}` : '🔇 音樂：關';
@@ -739,7 +748,7 @@ export function mountLogh3CampaignView(
         title: `${regionName}星域會戰（${state.year}/${state.month}）`,
         onExit: (finishedEngine) => {
           commitTacticalBattleToCampaign(state, enc.regionId, finishedEngine);
-          pendingEncounter = null;
+          pendingEncounters = pendingEncounters.filter((e) => e.regionId !== enc.regionId);
           if (bgmEnabled) bgm.playForContext(bgmPack, 'deploy');
           mountStrategicShell();
         },
@@ -748,7 +757,7 @@ export function mountLogh3CampaignView(
 
     scenarioSelect.addEventListener('change', () => {
       state = createInitialLogh3Campaign(activePack, scenarioSelect.value);
-      pendingEncounter = null;
+      pendingEncounters = [];
       selectedFleetId = state.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
       selectedAdmiralId = null;
       refreshHud();
@@ -763,7 +772,7 @@ export function mountLogh3CampaignView(
       const encounters = stepStrategicFleetMovements(state.graph, state.fleets);
       runMonthlyRollover(state, activePack?.growthTable);
 
-      pendingEncounter = encounters.find((e) => e.factions.length >= 2) ?? null;
+      pendingEncounters = encounters.filter((e) => e.factions.length >= 2);
       for (const enc of encounters) {
         if (enc.factions.length === 1) {
           const captor = enc.factions[0] as Logh3FactionId;
@@ -785,7 +794,7 @@ export function mountLogh3CampaignView(
     });
 
     btnEnterBattle.addEventListener('click', () => {
-      if (pendingEncounter) launchTacticalForEncounter(pendingEncounter);
+      if (pendingEncounters.length > 0) launchTacticalForEncounter(pendingEncounters[0]);
     });
 
     btnSkirmish.addEventListener('click', () => {
@@ -845,7 +854,7 @@ export function mountLogh3CampaignView(
       const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
       if (!raw) return;
       state = deserializeLogh3Campaign(raw);
-      pendingEncounter = null;
+      pendingEncounters = [];
       selectedFleetId = state.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
       refreshHud();
       draw();
@@ -954,7 +963,7 @@ export function mountLogh3CampaignView(
         selectedRegionId = viewerFaction === 0 ? 0 : 31;
         selectedFleetId = state.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
         selectedAdmiralId = null;
-        pendingEncounter = null;
+        pendingEncounters = [];
         endingShown = false;
         if (!userMutedBgm) {
           bgmEnabled = true;
@@ -975,7 +984,7 @@ export function mountLogh3CampaignView(
         inTitleScreen = false;
         titleHandle = null;
         state = deserializeLogh3Campaign(raw);
-        pendingEncounter = null;
+        pendingEncounters = [];
         endingShown = false;
         selectedFleetId = state.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
         if (!userMutedBgm) {
@@ -1039,10 +1048,33 @@ export function mountLogh3CampaignView(
       });
   }
 
+  const mountIntro = () => {
+    cleanupTactical?.();
+    cleanupTactical = null;
+    cleanupIntro?.();
+    inTitleScreen = true;
+    cleanupIntro = mountLogh3IntroSplash(root, {
+      onContinue: () => {
+        cleanupIntro = null;
+        sfx.play('ui_confirm');
+        if (!userMutedBgm) {
+          bgmEnabled = true;
+          bgm.setMuted(false);
+          if (customBgmReady) {
+            bgm.playForContext(bgmPack, 'menu');
+          } else {
+            refreshCustomBgm();
+          }
+        }
+        mountTitle();
+      },
+    });
+  };
+
   if (options.skipTitle) {
     mountStrategicShell();
   } else {
-    mountTitle();
+    mountIntro();
   }
 
   return () => {
@@ -1050,6 +1082,7 @@ export function mountLogh3CampaignView(
       window.removeEventListener('pointerdown', onFirstGestureUnlock);
       window.removeEventListener('keydown', onFirstGestureUnlock);
     }
+    cleanupIntro?.();
     bgm.stop();
     cleanupTactical?.();
   };

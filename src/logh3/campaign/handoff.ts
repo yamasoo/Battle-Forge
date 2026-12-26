@@ -48,43 +48,6 @@ export function createTacticalBattleFromEncounter(
   const formations = pack?.formations?.length ? pack.formations : [FALLBACK_FORMATION];
   const substituteOrders = pack?.substituteOrders ?? FALLBACK_SUBSTITUTE;
 
-  const tacticalFleets = encounter.fleets.map((sf, idx) => {
-    const lf = sf as Logh3StrategicFleet;
-    const admiral =
-      state.admirals.find((a) => a.id === lf.admiralId) ??
-      state.admirals.find((a) => a.faction === lf.faction) ??
-      state.admirals[0];
-    const adjutant =
-      lf.adjutantId !== null
-        ? state.admirals.find((a) => a.id === lf.adjutantId) ?? null
-        : null;
-
-    const entry = map.entryFor(state.graph, lf.previousRegionId);
-    // Slight offset if multiple fleets share an entry point
-    const spawnX = Math.max(120, Math.min(map.worldW - 120, entry.x + (lf.faction === 0 ? -180 : 180) + idx * 40));
-    const spawnY = Math.max(120, Math.min(map.worldH - 120, entry.y + (idx % 2 === 0 ? -80 : 80)));
-    const headingRad = lf.faction === 0 ? 0 : Math.PI;
-    const formation = formations[lf.formationIndex] ?? formations[0];
-
-    return buildTacticalFleet({
-      id: lf.id,
-      name: lf.name,
-      faction: lf.faction,
-      admiral,
-      adjutant,
-      x: spawnX,
-      y: spawnY,
-      headingRad,
-      formation,
-      slotTable,
-      shipKinds: shipKinds[lf.faction],
-      stockByKind: [...lf.shipsByKind],
-      substituteOrders,
-      mobilityTable: pack?.mobilityTable,
-      morale: lf.morale,
-    });
-  });
-
   const regionSites = state.planets
     .filter((p) => p.regionId === encounter.regionId)
     .map((p) => ({
@@ -100,6 +63,95 @@ export function createTacticalBattleFromEncounter(
       gunPower: p.isFortress ? 1500 : undefined,
     }));
 
+  const savedPositions = state.ongoingBattles?.[encounter.regionId]?.fleetPositions;
+  const placedPositions: { x: number; y: number }[] = [];
+
+  const pickHomeSite = (faction: 0 | 1) => {
+    const owned = regionSites.filter((s) => s.owner === faction);
+    if (owned.length === 0) return null;
+    // Prefer own fortress, then highest-defence/economy planet
+    const fortress = owned.find((s) => s.isFortress);
+    if (fortress) return fortress;
+    return owned.slice().sort((a, b) => b.maxDefence - a.maxDefence)[0];
+  };
+
+  const tacticalFleets = encounter.fleets.map((sf, idx) => {
+    const lf = sf as Logh3StrategicFleet;
+    const admiral =
+      state.admirals.find((a) => a.id === lf.admiralId) ??
+      state.admirals.find((a) => a.faction === lf.faction) ??
+      state.admirals[0];
+    const adjutant =
+      lf.adjutantId !== null
+        ? state.admirals.find((a) => a.id === lf.adjutantId) ?? null
+        : null;
+
+    let desiredX: number;
+    let desiredY: number;
+    let headingRad = lf.faction === 0 ? 0 : Math.PI;
+
+    const saved = savedPositions?.[lf.id];
+    if (saved) {
+      // 1. Resume from last month's exact battle position
+      desiredX = saved.x;
+      desiredY = saved.y;
+      headingRad = saved.headingRad;
+    } else if (lf.previousRegionId === encounter.regionId) {
+      // 2. Stationary defender: spawn around own fortress or home planet in this region
+      const home = pickHomeSite(lf.faction);
+      if (home) {
+        const angle = (idx * 1.15) + (lf.faction === 0 ? 0 : Math.PI);
+        desiredX = home.x + Math.cos(angle) * 140;
+        desiredY = home.y + Math.sin(angle) * 140;
+      } else if (map.rallyPoints.length > 0) {
+        const rally = map.rallyPoints[idx % map.rallyPoints.length];
+        desiredX = rally.x + (lf.faction === 0 ? -140 : 140);
+        desiredY = rally.y + (idx % 2 === 0 ? -90 : 90);
+      } else {
+        desiredX = lf.faction === 0 ? map.worldW * 0.34 : map.worldW * 0.66;
+        desiredY = map.worldH * 0.5 + (idx % 2 === 0 ? -120 : 120);
+      }
+    } else {
+      // 3. Incoming fleet from adjacent region: use directional entry point
+      const hasExplicitEntry =
+        state.graph.entryPoints?.[encounter.regionId]?.some(
+          (ep) => ep.fromNodeId === lf.previousRegionId,
+        ) ?? false;
+      if (hasExplicitEntry) {
+        const entry = map.entryFor(state.graph, lf.previousRegionId);
+        desiredX = entry.x + (idx % 3 - 1) * 90;
+        desiredY = entry.y + (idx % 2 === 0 ? -80 : 80);
+      } else {
+        desiredX = lf.faction === 0 ? map.worldW * 0.22 : map.worldW * 0.78;
+        desiredY = map.worldH * 0.5 + (idx % 2 === 0 ? -140 : 140);
+      }
+    }
+
+    // Always snap to a verified passable open tile so fleets never spawn trapped in obstacles
+    const safePos = map.findNearestPassable(desiredX, desiredY, placedPositions, 150);
+    placedPositions.push(safePos);
+
+    const formation = formations[lf.formationIndex] ?? formations[0];
+
+    return buildTacticalFleet({
+      id: lf.id,
+      name: lf.name,
+      faction: lf.faction,
+      admiral,
+      adjutant,
+      x: safePos.x,
+      y: safePos.y,
+      headingRad,
+      formation,
+      slotTable,
+      shipKinds: shipKinds[lf.faction],
+      stockByKind: [...lf.shipsByKind],
+      substituteOrders,
+      mobilityTable: pack?.mobilityTable,
+      morale: lf.morale,
+    });
+  });
+
   return new Logh3BattleEngine({
     map,
     slotTable,
@@ -108,6 +160,7 @@ export function createTacticalBattleFromEncounter(
     fleets: tacticalFleets,
     sites: regionSites,
     seed,
+    maxTurns: 30,
   });
 }
 
@@ -158,6 +211,31 @@ export function commitTacticalBattleToCampaign(
 
   if (winnerFaction !== null && state.regions[regionId]) {
     state.regions[regionId].owner = winnerFaction as Logh3OwnerId;
+  }
+
+  // Persist fleet positions if the battle is ongoing (e.g. 30-turn monthly limit),
+  // or clear saved positions once a decisive winner is determined.
+  if (winnerFaction === null) {
+    const fleetPositions: Record<string, { x: number; y: number; headingRad: number }> = {};
+    for (const tf of engine.fleets) {
+      if (tf.alive) {
+        fleetPositions[tf.id] = {
+          x: Math.round(tf.x),
+          y: Math.round(tf.y),
+          headingRad: tf.headingRad,
+        };
+      }
+    }
+    if (Object.keys(fleetPositions).length > 0) {
+      state.ongoingBattles = {
+        ...(state.ongoingBattles ?? {}),
+        [regionId]: { fleetPositions },
+      };
+    }
+  } else if (state.ongoingBattles && state.ongoingBattles[regionId]) {
+    const next = { ...state.ongoingBattles };
+    delete next[regionId];
+    state.ongoingBattles = next;
   }
 
   // Phase D: post-battle admiral merit, promotion ladder & KIA/POW fate
