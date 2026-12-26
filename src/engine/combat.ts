@@ -129,7 +129,7 @@ export function tryFireWeapons(
         ? 0.28
         : 1.0;
 
-    const spreadRad = (spec.spreadDeg * Math.PI) / 180 * (falloffK > 0 ? 0.75 + rangeRatio * 0.85 : 1.0);
+    const spreadRad = (spec.spreadDeg * Math.PI) / 180 * (falloffK > 0 ? 0.75 + rangeRatio * 1.15 : 1.0);
     const attackMult =
       form.modifiers.rangedAttack *
       offenseFactor *
@@ -177,7 +177,7 @@ export function tryFireWeapons(
         traveled: 0,
         damage: spec.damage * attackMult,
         cohesionDamage: spec.cohesionDamage * attackMult,
-        shockMorale: spec.shockMorale ?? 0,
+        shockMorale: (spec.shockMorale ?? 0) * expHitMult * brawlPenalty,
         penetration: spec.penetration,
         splashRadius: spec.splashRadius,
         subsystemChance: spec.subsystemChance,

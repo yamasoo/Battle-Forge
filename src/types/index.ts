@@ -150,6 +150,10 @@ export interface FormationEntity {
   visionRange: number;
   /** Optional resolved Fleet + Division commanders and their combined multipliers. */
   commanders?: EntityCommanders;
+  /** Seconds remaining until a temporarily routed land unit rallies & regroups. */
+  rallyTimer?: number;
+  /** Number of times this unit has already rallied from a rout (max 2; 3rd rout shatters permanently). */
+  rallyCount?: number;
   /** Last hit arc & simulation time for rendering flank/rear warning arcs. */
   lastHitArc?: { arc: 'front' | 'flank' | 'rear'; time: number };
 }

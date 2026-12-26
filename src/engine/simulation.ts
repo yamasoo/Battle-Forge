@@ -157,6 +157,8 @@ export class BattleSimulation {
       divisionRoleIndex: roleIdx,
       alive: true,
       routing: false,
+      rallyTimer: 0,
+      rallyCount: 0,
       wavering: 0,
       sinkingProgress: 0,
       onFire: 0,
@@ -517,8 +519,15 @@ export class BattleSimulation {
     // A battle that never had two sides (drills, tests) has nothing to win
     if (!this.contested) return;
     const { blueAlive, redAlive } = this.getCounts();
-    if (blueAlive === 0 || redAlive === 0) {
-      const winner = blueAlive > 0 ? 'blue' : redAlive > 0 ? 'red' : 'draw';
+    let blueReady = 0;
+    let redReady = 0;
+    for (const e of this.entities) {
+      if (!e.alive || e.routing) continue;
+      if (e.faction === 'blue') blueReady++;
+      else redReady++;
+    }
+    if (blueAlive === 0 || redAlive === 0 || blueReady === 0 || redReady === 0) {
+      const winner = blueReady > 0 ? 'blue' : redReady > 0 ? 'red' : 'draw';
       this.endBattle(winner, 'elimination');
       return;
     }
@@ -574,14 +583,56 @@ export class BattleSimulation {
   // --- Player Command API ---
 
   /**
-   * Land morale: entering the wavering band starts a 2s countdown; recovering above
-   * the band cancels it, otherwise the regiment breaks and leaves the battle.
+   * Land morale:
+   *   - Entering the wavering band starts a 2s countdown; recovering above cancels it.
+   *   - Breaking triggers a temporary rout (if integrity > 18% and rallyCount < 2):
+   *     the regiment flees away from enemies and regroups after a commander-scaled
+   *     rally timer, suffering commander-scaled troop/cohesion losses.
+   *   - Higher commander moraleResilienceMult = faster rally, smaller desertion loss,
+   *     and higher rallied cohesion.
    */
   private updateMoraleBreak(dt: number): void {
     const rules = this.pack.rules;
     if (rules.cohesionRole !== 'rout') return;
     for (const unit of this.entities) {
       if (!unit.alive) continue;
+
+      if (unit.routing) {
+        // Flee away from nearest enemy while counting down rallyTimer
+        let nearestEnemy: FormationEntity | null = null;
+        let nearestDist = Infinity;
+        for (const other of this.entities) {
+          if (!other.alive || other.faction === unit.faction) continue;
+          const d = dist(unit.transform, other.transform);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestEnemy = other;
+          }
+        }
+        const fleeAngle = nearestEnemy
+          ? Math.atan2(
+              unit.transform.y - nearestEnemy.transform.y,
+              unit.transform.x - nearestEnemy.transform.x,
+            )
+          : unit.faction === 'blue'
+            ? Math.PI
+            : 0;
+        const fleeSpeed = unit.physics.maxSpeed * 0.85;
+        unit.transform.angle = fleeAngle;
+        unit.transform.vx = Math.cos(fleeAngle) * fleeSpeed;
+        unit.transform.vy = Math.sin(fleeAngle) * fleeSpeed;
+        unit.transform.x = clamp(unit.transform.x + unit.transform.vx * dt, 60, rules.worldWidth - 60);
+        unit.transform.y = clamp(unit.transform.y + unit.transform.vy * dt, 60, rules.worldHeight - 60);
+
+        // Chased units rally much slower
+        const rallyRate = nearestDist < 160 ? 0.35 : 1.0;
+        unit.rallyTimer = Math.max(0, (unit.rallyTimer ?? 0) - dt * rallyRate);
+        if (unit.rallyTimer <= 0) {
+          this.rallyRoutedUnit(unit);
+        }
+        continue;
+      }
+
       const waverLine = Math.max(rules.cohesionRouteThreshold, unit.stats.maxCohesion * MORALE_WAVER_RATIO);
       if (unit.stats.cohesion <= waverLine) {
         if (unit.wavering <= 0) {
@@ -619,9 +670,45 @@ export class BattleSimulation {
   private breakUnitMorale(unit: FormationEntity): void {
     const rules = this.pack.rules;
     const prefix = unit.faction === 'red' ? '敵 ' : '';
+    const rallyCount = unit.rallyCount ?? 0;
+    const canRally =
+      unit.stats.integrity > unit.stats.maxIntegrity * 0.18 &&
+      rallyCount < 2;
+
+    if (canRally) {
+      const cmdResilience = clamp(unit.commanders?.mods.moraleResilienceMult ?? 1.0, 0.7, 1.8);
+      const rallySec = clamp(16 / cmdResilience, 8, 22);
+      unit.routing = true;
+      unit.wavering = 0;
+      unit.stats.cohesion = 0;
+      unit.rallyTimer = rallySec;
+      this.visuals.emit({
+        type: 'text',
+        text: '潰散撤退！',
+        x: unit.transform.x,
+        y: unit.transform.y - 34,
+        color: '#fb923c',
+        scale: 1.25,
+      });
+      this.eventBus.emit({
+        time: this.time,
+        type: 'unit_routing',
+        faction: unit.faction,
+        entityId: unit.id,
+        severity: 0.85,
+        text: `${prefix}${unit.name} 陣線潰散撤退（約 ${Math.round(rallySec)} 秒後嘗試重整）`,
+        focusWeight: 88,
+        x: unit.transform.x,
+        y: unit.transform.y,
+      });
+      return;
+    }
+
+    // Permanent shatter: below 18% strength or already rallied twice
     unit.routing = true;
     unit.alive = false;
     unit.wavering = 0;
+    unit.rallyTimer = 0;
     unit.stats.cohesion = 0;
     if (unit.stats.maxTroopCount !== undefined) unit.stats.troopCount = 0;
     this.visuals.emit({
@@ -638,8 +725,53 @@ export class BattleSimulation {
       faction: unit.faction,
       entityId: unit.id,
       severity: 0.95,
-      text: `${prefix}${unit.name} 士氣崩潰、全團${rules.labels.destroyed}！`,
+      text: `${prefix}${unit.name} 徹底崩潰、無法重整！`,
       focusWeight: 95,
+      x: unit.transform.x,
+      y: unit.transform.y,
+    });
+  }
+
+  private rallyRoutedUnit(unit: FormationEntity): void {
+    const prefix = unit.faction === 'red' ? '敵 ' : '';
+    const rallyCount = unit.rallyCount ?? 0;
+    const cmdResilience = clamp(unit.commanders?.mods.moraleResilienceMult ?? 1.0, 0.7, 1.8);
+
+    // Higher commander command/resilience -> less desertion attrition & higher rallied cohesion
+    const desertionFrac = clamp(0.18 / cmdResilience, 0.06, 0.26);
+    unit.stats.integrity = Math.max(1, unit.stats.integrity * (1 - desertionFrac));
+    if (unit.stats.maxTroopCount !== undefined) {
+      unit.stats.troopCount = Math.max(
+        1,
+        Math.round((unit.stats.integrity / Math.max(1, unit.stats.maxIntegrity)) * unit.stats.maxTroopCount),
+      );
+    }
+
+    const rallyCohRatio = clamp((0.52 - 0.14 * rallyCount) * cmdResilience, 0.28, 0.72);
+    unit.stats.cohesion = unit.stats.maxCohesion * rallyCohRatio;
+    unit.routing = false;
+    unit.wavering = 0;
+    unit.rallyTimer = 0;
+    unit.rallyCount = rallyCount + 1;
+
+    const lossPct = Math.round(desertionFrac * 100);
+    const cohPct = Math.round(rallyCohRatio * 100);
+    this.visuals.emit({
+      type: 'text',
+      text: '重整歸隊！',
+      x: unit.transform.x,
+      y: unit.transform.y - 34,
+      color: '#fde047',
+      scale: 1.25,
+    });
+    this.eventBus.emit({
+      time: this.time,
+      type: 'unit_wavering',
+      faction: unit.faction,
+      entityId: unit.id,
+      severity: 0.75,
+      text: `${prefix}${unit.name} 重整歸隊！（潰散折損 ${lossPct}% 兵力，組織度恢復至 ${cohPct}%）`,
+      focusWeight: 82,
       x: unit.transform.x,
       y: unit.transform.y,
     });

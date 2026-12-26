@@ -616,7 +616,54 @@ function bootstrapStudio(): void {
     h('button', { className: 'btn btn-sm', onClick: () => void exportOfflinePackage('offline-zip') }, '⬇ 靜態離線 ZIP'),
   ]);
 
+  const forkCurrentBuiltInProject = () => {
+    const baseName = pack.rules.title || pack.strategic?.title || '內建專案';
+    const created = createStudioProject({
+      name: `${baseName}（副本）`,
+      preset: 'clone_current',
+      currentPack: pack,
+    });
+    activeProjectId = created.meta.id;
+    pack = created.pack;
+    syncFromPack();
+    refreshProjectPicker();
+    syncNavForCurrentProject();
+    jobs.record('參照內建建立獨立副本', 'ok', `已從內建範本建立獨立專案：${created.meta.name}`);
+    studioToast(`已建立可編輯的獨立副本：${created.meta.name}`);
+    renderCurrentRoute();
+  };
+
+  const deleteCurrentCustomProject = () => {
+    if (isBuiltInProjectId(activeProjectId)) {
+      studioToast('系統內建範本不可刪除');
+      return;
+    }
+    const curName = pack.rules.title || activeProjectId;
+    if (typeof window !== 'undefined' && !window.confirm(`確定要永久刪除獨立專案「${curName}」嗎？此動作無法復原。`)) {
+      return;
+    }
+    const ok = deleteStudioProject(activeProjectId);
+    if (!ok) {
+      studioToast('刪除專案失敗');
+      return;
+    }
+    const fallback = listStudioProjects()[0];
+    activeProjectId = fallback?.id ?? 'builtin_naval';
+    pack = loadProjectPack(activeProjectId);
+    syncFromPack();
+    refreshProjectPicker();
+    syncNavForCurrentProject();
+    jobs.record('刪除獨立專案', 'ok', `已刪除「${curName}」`);
+    studioToast(`已刪除獨立專案：${curName}`);
+    window.location.hash = '#/overview';
+    renderCurrentRoute();
+  };
+
   const persistPack = () => {
+    if (isBuiltInProjectId(activeProjectId)) {
+      studioToast('🔒 內建專案為唯讀範本，不可直接覆寫。請先點「參照此內建範本新建獨立專案」後再編輯！');
+      return;
+    }
     const res = saveProjectPack(activeProjectId, pack);
     if (!res.ok) {
       studioToast(`本機儲存失敗：${res.error ?? '未知錯誤'}`);
@@ -625,6 +672,10 @@ function bootstrapStudio(): void {
   };
 
   const commitEditorPack = (nextPack: DataPack, jobTitle: string, detail: string) => {
+    if (isBuiltInProjectId(activeProjectId)) {
+      studioToast('🔒 內建專案為唯讀範本，不可直接修改。請先點「參照此內建範本新建獨立專案」！');
+      return;
+    }
     pack = nextPack;
     persistPack();
     jobs.record(jobTitle, 'ok', detail);
@@ -632,6 +683,7 @@ function bootstrapStudio(): void {
 
   function renderOverview(): void {
     const { errors } = parseDataPack(pack);
+    const isBuiltIn = Boolean(isBuiltInProjectId(activeProjectId));
     const tplCount = Object.keys(pack.templates).length;
     const weaponCount = Object.keys(pack.weapons).length;
     const scenCount = pack.scenarios.length;
@@ -640,8 +692,33 @@ function bootstrapStudio(): void {
       h(
         'div',
         { className: 'page-head' },
-        h('div', null, h('h1', { className: 'page-title' }, `${pack.rules.title} — 專案總覽`), h('p', { className: 'page-sub' }, pack.rules.subtitle)),
-        h('span', { className: errors.length === 0 ? 'chip chip-ok' : 'chip chip-err' }, errors.length === 0 ? '資料包驗證通過' : `待修正 ${errors.length} 項`),
+        h(
+          'div',
+          null,
+          h('h1', { className: 'page-title' }, `${pack.rules.title} — 專案總覽`),
+          h('p', { className: 'page-sub' }, pack.rules.subtitle),
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h('span', { className: errors.length === 0 ? 'chip chip-ok' : 'chip chip-err' }, errors.length === 0 ? '資料包驗證通過' : `待修正 ${errors.length} 項`),
+          isBuiltIn
+            ? h(
+                'button',
+                { type: 'button', className: 'btn btn-primary btn-sm', onClick: forkCurrentBuiltInProject },
+                '📋 參照此內建範本新建獨立專案',
+              )
+            : h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-sm',
+                  style: { borderColor: '#dc2626', color: '#dc2626' },
+                  onClick: deleteCurrentCustomProject,
+                },
+                '🗑 刪除此獨立專案',
+              ),
+        ),
       ),
       h(
         'div',
@@ -2234,6 +2311,35 @@ function bootstrapStudio(): void {
     shell.setActiveRoute(route);
     syncCrumbs(route);
     clearChildren(shell.viewEl);
+
+    if (isBuiltInProjectId(activeProjectId) && route !== 'settings') {
+      shell.viewEl.append(
+        h(
+          'div',
+          {
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              flexWrap: 'wrap',
+              padding: '10px 14px',
+              marginBottom: '12px',
+              borderRadius: '8px',
+              border: '1px solid rgba(217, 119, 6, 0.45)',
+              background: 'rgba(217, 119, 6, 0.1)',
+              fontSize: '13px',
+            },
+          },
+          h('span', null, '🔒 系統內建唯讀範本（不可刪除或直接覆寫）。若要修改內容，請參照此範本新建獨立專案。'),
+          h(
+            'button',
+            { type: 'button', className: 'btn btn-primary btn-sm', onClick: forkCurrentBuiltInProject },
+            '📋 參照此內建範本新建獨立專案',
+          ),
+        ),
+      );
+    }
 
     if (route === 'overview') renderOverview();
     else if (route === 'wizard')
