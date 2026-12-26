@@ -2438,7 +2438,7 @@ function bootstrapStudio(): void {
     else if (route === 'weapons') renderWeapons();
     else if (route === 'writer') renderWriter();
     else if (route === 'shared')
-      renderSharedLibraryEditor(shell.viewEl, { pack, onCommit: commitEditorPack, onToast: studioToast });
+      renderSharedLibraryEditor(shell.viewEl, { pack, endpoints, onCommit: commitEditorPack, onToast: studioToast });
     else if (route === 'catalog') renderCatalog();
     else if (route === 'preview') renderPreview();
     else if (route === 'export') renderExport();

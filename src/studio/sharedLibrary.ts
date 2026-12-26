@@ -14,6 +14,18 @@ export interface SharedBackgroundItem {
   label: string;
   uri: string;
   mimeType?: string;
+  tags?: string[];
+  diskStored?: boolean;
+  savedAt: string;
+}
+
+export interface SharedPortraitItem {
+  id: string;
+  label: string;
+  uri: string;
+  mimeType?: string;
+  tags?: string[];
+  diskStored?: boolean;
   savedAt: string;
 }
 
@@ -23,6 +35,8 @@ export interface SharedBgmItem {
   uri: string;
   mimeType?: string;
   source?: AssetSource;
+  tags?: string[];
+  diskStored?: boolean;
   savedAt: string;
 }
 
@@ -47,12 +61,13 @@ export interface SharedCommanderItem {
 export interface SharedAssetLibrary {
   version: number;
   backgrounds: SharedBackgroundItem[];
+  portraits: SharedPortraitItem[];
   bgm: SharedBgmItem[];
   templates: SharedTemplateItem[];
   commanders: SharedCommanderItem[];
 }
 
-export type SharedCategory = 'backgrounds' | 'bgm' | 'templates' | 'commanders';
+export type SharedCategory = 'backgrounds' | 'portraits' | 'bgm' | 'templates' | 'commanders';
 
 const SHARED_LIB_KEY = 'bf.studio.shared_library.v1';
 
@@ -60,6 +75,7 @@ export function emptySharedLibrary(): SharedAssetLibrary {
   return {
     version: 1,
     backgrounds: [],
+    portraits: [],
     bgm: [],
     templates: [],
     commanders: [],
@@ -84,6 +100,7 @@ export function loadSharedLibrary(storage?: Pick<Storage, 'getItem'> | null): Sh
     return {
       version: 1,
       backgrounds: Array.isArray(parsed.backgrounds) ? parsed.backgrounds : [],
+      portraits: Array.isArray(parsed.portraits) ? parsed.portraits : [],
       bgm: Array.isArray(parsed.bgm) ? parsed.bgm : [],
       templates: Array.isArray(parsed.templates) ? parsed.templates : [],
       commanders: Array.isArray(parsed.commanders) ? parsed.commanders : [],
@@ -103,6 +120,148 @@ export function saveSharedLibrary(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function savePortraitToShared(
+  input: { label: string; uri: string; mimeType?: string; tags?: string[]; diskStored?: boolean },
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): { lib: SharedAssetLibrary; item: SharedPortraitItem; ok: boolean; error?: string } {
+  const lib = loadSharedLibrary(storage);
+  const existing = lib.portraits.find((p) => p.uri === input.uri);
+  if (existing) {
+    existing.label = input.label || existing.label;
+    existing.savedAt = new Date().toISOString();
+    const res = saveSharedLibrary(lib, storage);
+    return { lib, item: existing, ...res };
+  }
+  const item: SharedPortraitItem = {
+    id: makeSharedId('sh_por', input.label),
+    label: input.label || '將領頭像',
+    uri: input.uri,
+    mimeType: input.mimeType,
+    tags: input.tags,
+    diskStored: input.diskStored,
+    savedAt: new Date().toISOString(),
+  };
+  lib.portraits.unshift(item);
+  const res = saveSharedLibrary(lib, storage);
+  return { lib, item, ...res };
+}
+
+export function applySharedPortraitToCommander(
+  pack: DataPack,
+  portrait: SharedPortraitItem,
+  commanderId: number,
+): boolean {
+  if (!pack.strategic) return false;
+  const cmd = pack.strategic.commanders.find((c) => c.id === commanderId);
+  if (!cmd) return false;
+  const assetId = `portrait_${portrait.id.replace(/[^a-zA-Z0-9_-]+/g, '_')}`;
+  pack.assets = {
+    ...(pack.assets ?? {}),
+    [assetId]: {
+      id: assetId,
+      kind: 'portrait',
+      uri: portrait.uri,
+      mimeType: portrait.mimeType,
+      source: 'inline',
+      label: portrait.label,
+    },
+  };
+  cmd.portraitAssetId = assetId;
+  return true;
+}
+
+/** Auto-assign pooled portraits in round-robin order to commanders lacking a portrait. */
+export function autoAssignSharedPortraitsToPack(
+  pack: DataPack,
+  portraits: SharedPortraitItem[],
+  factionFilter: number | 'all' = 'all',
+): number {
+  if (!pack.strategic || portraits.length === 0) return 0;
+  const targets = pack.strategic.commanders.filter(
+    (c) => !c.portraitAssetId && (factionFilter === 'all' || c.faction === factionFilter),
+  );
+  let assigned = 0;
+  targets.forEach((cmd, idx) => {
+    const pick = portraits[idx % portraits.length];
+    if (pick && applySharedPortraitToCommander(pack, pick, cmd.id)) {
+      assigned += 1;
+    }
+  });
+  return assigned;
+}
+
+export interface DiskSharedAssetRecord {
+  id: string;
+  category: 'backgrounds' | 'portraits' | 'bgm';
+  label: string;
+  uri: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  tags?: string[];
+  savedAt: string;
+  diskStored: true;
+}
+
+export async function fetchDiskSharedAssets(): Promise<DiskSharedAssetRecord[] | null> {
+  try {
+    const res = await fetch('./api/shared-assets');
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; items?: DiskSharedAssetRecord[] };
+    return data.ok && Array.isArray(data.items) ? data.items : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadDiskSharedAsset(
+  category: 'backgrounds' | 'portraits' | 'bgm',
+  label: string,
+  dataUri: string,
+  tags: string[] = [],
+): Promise<DiskSharedAssetRecord | null> {
+  try {
+    const res = await fetch('./api/shared-assets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category, label, dataUri, tags }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; item?: DiskSharedAssetRecord };
+    return data.ok && data.item ? data.item : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function batchUploadDiskSharedAssets(
+  category: 'backgrounds' | 'portraits' | 'bgm',
+  items: Array<{ label: string; dataUri: string; tags?: string[] }>,
+): Promise<DiskSharedAssetRecord[] | null> {
+  try {
+    const res = await fetch('./api/shared-assets/batch-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category, items }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; items?: DiskSharedAssetRecord[] };
+    return data.ok && Array.isArray(data.items) ? data.items : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteDiskSharedAsset(itemId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`./api/shared-assets/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean; removed?: boolean };
+    return Boolean(data.ok);
+  } catch {
+    return false;
   }
 }
 
@@ -209,6 +368,7 @@ export function removeSharedItem(
 ): SharedAssetLibrary {
   const lib = loadSharedLibrary(storage);
   if (category === 'backgrounds') lib.backgrounds = lib.backgrounds.filter((x) => x.id !== id);
+  else if (category === 'portraits') lib.portraits = lib.portraits.filter((x) => x.id !== id);
   else if (category === 'bgm') lib.bgm = lib.bgm.filter((x) => x.id !== id);
   else if (category === 'templates') lib.templates = lib.templates.filter((x) => x.id !== id);
   else if (category === 'commanders') lib.commanders = lib.commanders.filter((x) => x.id !== id);

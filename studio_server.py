@@ -50,7 +50,9 @@ WATCHDOG_SECONDS = 180
 ROOT_DIR = Path(__file__).resolve().parent
 DIST_DIR = ROOT_DIR / "dist"
 LOCAL_BGM_DIR = ROOT_DIR / "assets" / "bgm"
+SHARED_ASSETS_DIR = ROOT_DIR / "local" / "shared-assets"
 _LOCAL_BGM_EXTS = {".mp3", ".ogg", ".wav", ".flac", ".m4a"}
+_SHARED_ALLOWED_CATS = {"backgrounds", "portraits", "bgm"}
 
 _ASSET_REF_RE = re.compile(r"""(?:src|href)=["'](\./assets/[^"']+)["']""")
 _SCRIPT_MODULE_RE = re.compile(
@@ -118,6 +120,24 @@ class LlmProviderUpsertRequest(BaseModel):
 
 class LlmProviderIdRequest(BaseModel):
     providerId: str
+
+
+class SharedAssetUploadItem(BaseModel):
+    label: str
+    dataUri: str
+    tags: list[str] = []
+
+
+class SharedAssetUploadRequest(BaseModel):
+    category: str
+    label: str
+    dataUri: str
+    tags: list[str] = []
+
+
+class SharedAssetBatchUploadRequest(BaseModel):
+    category: str
+    items: list[SharedAssetUploadItem]
 
 
 def default_suite_endpoints() -> dict[str, str]:
@@ -313,6 +333,7 @@ def _inline_local_as_audio_assets(pack: dict[str, Any], max_bytes: int = 30 * 10
         and (
             a["uri"].startswith("./api/integrations/as-audio?")
             or a["uri"].startswith("./api/local-bgm/file?")
+            or a["uri"].startswith("./api/shared-assets/file?")
         )
         for a in assets.values()
     )
@@ -325,6 +346,25 @@ def _inline_local_as_audio_assets(pack: dict[str, Any], max_bytes: int = 30 * 10
         if not isinstance(asset, dict):
             continue
         uri = str(asset.get("uri") or "")
+        if uri.startswith("./api/shared-assets/file?"):
+            parsed = urllib.parse.urlparse(uri)
+            qs = urllib.parse.parse_qs(parsed.query)
+            rel = (qs.get("path") or [""])[0]
+            if not rel:
+                continue
+            try:
+                fp = _resolve_shared_asset_file(rel)
+                raw = fp.read_bytes()
+                if len(raw) > max_bytes:
+                    continue
+                mime = _detect_shared_mime(raw, fp.name)
+                b64 = base64.b64encode(raw).decode("ascii")
+                asset["uri"] = f"data:{mime};base64,{b64}"
+                asset["mimeType"] = mime
+                asset["source"] = "inline"
+            except Exception:
+                continue
+            continue
         if uri.startswith("./api/local-bgm/file?"):
             parsed = urllib.parse.urlparse(uri)
             qs = urllib.parse.parse_qs(parsed.query)
@@ -374,6 +414,116 @@ def _resolve_local_bgm_file(rel_path: str) -> Path:
     if not str(target).startswith(str(root)) or not target.is_file():
         raise HTTPException(status_code=404, detail="Local BGM file not found")
     return target
+
+
+def _detect_shared_mime(content: bytes, filename: str = "", hint: str | None = None) -> str:
+    if hint and "/" in hint:
+        return hint.split(";", 1)[0].strip().lower()
+    lower = filename.lower()
+    if lower.endswith(".png") or content[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if lower.endswith((".jpg", ".jpeg")) or content[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if lower.endswith(".webp") or (content[:4] == b"RIFF" and content[8:12] == b"WEBP"):
+        return "image/webp"
+    if lower.endswith(".svg"):
+        return "image/svg+xml"
+    return _detect_audio_mime(content, filename, hint)
+
+
+def _ext_for_mime(mime: str, label: str) -> str:
+    m = (mime or "").lower()
+    if "png" in m:
+        return ".png"
+    if "jpeg" in m or "jpg" in m:
+        return ".jpg"
+    if "webp" in m:
+        return ".webp"
+    if "flac" in m:
+        return ".flac"
+    if "ogg" in m:
+        return ".ogg"
+    if "wav" in m:
+        return ".wav"
+    if "mp4" in m or "m4a" in m:
+        return ".m4a"
+    if "mpeg" in m or "mp3" in m:
+        return ".mp3"
+    ext = Path(label).suffix.lower()
+    return ext if ext in {".png", ".jpg", ".jpeg", ".webp", ".mp3", ".ogg", ".wav", ".flac", ".m4a"} else ".bin"
+
+
+def _resolve_shared_asset_file(rel_path: str) -> Path:
+    root = SHARED_ASSETS_DIR.resolve()
+    target = (root / rel_path.lstrip("/\\")).resolve()
+    if not str(target).startswith(str(root)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Shared asset file not found")
+    return target
+
+
+def _load_shared_manifest() -> list[dict[str, Any]]:
+    idx_file = SHARED_ASSETS_DIR / "index.json"
+    if not idx_file.is_file():
+        return []
+    try:
+        raw = json.loads(idx_file.read_text(encoding="utf-8"))
+        items = raw.get("items") if isinstance(raw, dict) else raw
+        if not isinstance(items, list):
+            return []
+        alive: list[dict[str, Any]] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            rel = str(it.get("relativePath") or "")
+            if rel and (SHARED_ASSETS_DIR / rel).is_file():
+                alive.append(it)
+        return alive
+    except Exception:
+        return []
+
+
+def _save_shared_manifest(items: list[dict[str, Any]]) -> None:
+    SHARED_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    idx_file = SHARED_ASSETS_DIR / "index.json"
+    tmp = idx_file.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"version": 1, "items": items}, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(idx_file)
+
+
+def _save_shared_asset_to_disk(category: str, label: str, data_uri: str, tags: list[str] | None = None) -> dict[str, Any]:
+    if category not in _SHARED_ALLOWED_CATS:
+        raise HTTPException(status_code=400, detail=f"Unsupported shared asset category: {category}")
+    if not data_uri.startswith("data:") or "," not in data_uri:
+        raise HTTPException(status_code=400, detail="Expected base64 data: URI")
+    header, b64_part = data_uri.split(",", 1)
+    mime_hint = header[5:].split(";", 1)[0].strip() if header.startswith("data:") else ""
+    try:
+        raw = base64.b64decode(b64_part)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid base64 payload: {exc}") from exc
+    if len(raw) > 35 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Asset exceeds 35 MB limit")
+
+    mime = _detect_shared_mime(raw, label, mime_hint)
+    ext = _ext_for_mime(mime, label)
+    item_id = f"disk_{category[:3]}_{int(time.time() * 1000)}_{len(raw) % 9973:04d}"
+    cat_dir = SHARED_ASSETS_DIR / category
+    cat_dir.mkdir(parents=True, exist_ok=True)
+    rel = f"{category}/{item_id}{ext}"
+    out_path = SHARED_ASSETS_DIR / rel
+    out_path.write_bytes(raw)
+    return {
+        "id": item_id,
+        "category": category,
+        "label": (label or item_id).strip(),
+        "relativePath": rel,
+        "uri": f"./api/shared-assets/file?path={urllib.parse.quote(rel, safe='')}",
+        "mimeType": mime,
+        "sizeBytes": len(raw),
+        "tags": [str(t).strip() for t in (tags or []) if str(t).strip()],
+        "savedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "diskStored": True,
+    }
 
 
 def list_local_bgm_tracks() -> list[dict[str, Any]]:
@@ -1004,6 +1154,81 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
     @app.get("/api/local-bgm")
     def api_local_bgm_list() -> JSONResponse:
         return JSONResponse({"ok": True, "tracks": list_local_bgm_tracks()})
+
+    @app.get("/api/shared-assets")
+    def api_shared_assets_list() -> JSONResponse:
+        return JSONResponse({"ok": True, "items": _load_shared_manifest()})
+
+    @app.post("/api/shared-assets/upload")
+    def api_shared_assets_upload(req: SharedAssetUploadRequest) -> JSONResponse:
+        item = _save_shared_asset_to_disk(req.category, req.label, req.dataUri, req.tags)
+        items = _load_shared_manifest()
+        items.insert(0, item)
+        _save_shared_manifest(items)
+        return JSONResponse({"ok": True, "item": item})
+
+    @app.post("/api/shared-assets/batch-upload")
+    def api_shared_assets_batch_upload(req: SharedAssetBatchUploadRequest) -> JSONResponse:
+        if req.category not in _SHARED_ALLOWED_CATS:
+            raise HTTPException(status_code=400, detail=f"Unsupported category: {req.category}")
+        if not req.items or len(req.items) > 36:
+            raise HTTPException(status_code=400, detail="Batch size must be between 1 and 36 items")
+        created: list[dict[str, Any]] = []
+        items = _load_shared_manifest()
+        for idx, entry in enumerate(req.items):
+            item = _save_shared_asset_to_disk(req.category, entry.label, entry.dataUri, entry.tags)
+            # Ensure unique id when multiple items land in same millisecond
+            if any(x.get("id") == item["id"] for x in created):
+                old_path = SHARED_ASSETS_DIR / item["relativePath"]
+                ext = old_path.suffix
+                item["id"] = f"{item['id']}_{idx}"
+                item["relativePath"] = f"{req.category}/{item['id']}{ext}"
+                item["uri"] = f"./api/shared-assets/file?path={urllib.parse.quote(item['relativePath'], safe='')}"
+                old_path.replace(SHARED_ASSETS_DIR / item["relativePath"])
+            created.append(item)
+        items = list(reversed(created)) + items
+        _save_shared_manifest(items)
+        return JSONResponse({"ok": True, "items": created})
+
+    @app.delete("/api/shared-assets/{item_id}")
+    def api_shared_assets_delete(item_id: str) -> JSONResponse:
+        items = _load_shared_manifest()
+        kept: list[dict[str, Any]] = []
+        removed = False
+        for it in items:
+            if it.get("id") == item_id:
+                removed = True
+                rel = str(it.get("relativePath") or "")
+                if rel:
+                    fp = (SHARED_ASSETS_DIR / rel).resolve()
+                    if str(fp).startswith(str(SHARED_ASSETS_DIR.resolve())) and fp.is_file():
+                        try:
+                            fp.unlink()
+                        except OSError:
+                            pass
+            else:
+                kept.append(it)
+        if removed:
+            _save_shared_manifest(kept)
+        return JSONResponse({"ok": True, "removed": removed})
+
+    @app.get("/api/shared-assets/file")
+    def api_shared_assets_file(request: Request, path: str = Query(...)) -> Response:
+        fp = _resolve_shared_asset_file(path)
+        content = fp.read_bytes()
+        ctype = _detect_shared_mime(content, fp.name)
+        range_hdr = request.headers.get("range")
+        out_headers = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=3600"}
+        if range_hdr and range_hdr.startswith("bytes="):
+            m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
+            total = len(content)
+            if m and total > 0:
+                start_s, end_s = m.group(1), m.group(2)
+                start = max(0, min(int(start_s) if start_s else 0, total - 1))
+                end = max(start, min(int(end_s) if end_s else total - 1, total - 1))
+                out_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+                return Response(content=content[start : end + 1], status_code=206, media_type=ctype, headers=out_headers)
+        return Response(content=content, status_code=200, media_type=ctype, headers=out_headers)
 
     @app.get("/api/local-bgm/file")
     def api_local_bgm_file(request: Request, path: str = Query(...)) -> Response:
