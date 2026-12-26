@@ -124,4 +124,66 @@ describe('Phase C: Studio Grand-Strategy Workbench & KB/LLM Generator', () => {
     expect(parseStudioHash('#/strategic-scenarios')).toBe('strategic-scenarios');
     expect(parseStudioHash('#/strategic-ai')).toBe('strategic-ai');
   });
+
+  it('normalizes LLM field-name aliases (region.id/factionId, commander.factionId, treasury object) on Round 1', async () => {
+    const res = await runStrategicAiDraftWithRepair(
+      createStarterStrategicPack({ genre: 'three_kingdoms', domain: 'land', tacticalMode: 'realtime' }),
+      {
+        title: '南明逐鹿',
+        brief: '明末清初南明與滿清爭霸',
+        genre: 'three_kingdoms',
+        domain: 'land',
+        tacticalMode: 'realtime',
+        module: 'full',
+        regionCount: 4,
+        commanderCount: 4,
+        knowledgeContext: '1644年弘光政權建於南京，史可法督師揚州，清軍多爾袞入關。',
+      },
+      async () =>
+        JSON.stringify({
+          id: 'southern_ming',
+          title: '南明逐鹿',
+          factions: [
+            { id: 'ming', name: '南明弘光', shortName: '南明', capitalRegionId: 'nanjing' },
+            { id: 'qing', name: '大清', shortName: '滿清', capitalRegionId: 'beijing' },
+          ],
+          regions: [
+            { id: 'nanjing', name: '南京', factionId: 'ming', economy: 60000 },
+            { id: 'yangzhou', name: '揚州', factionId: 'ming', economy: 42000 },
+            { id: 'beijing', name: '北京', factionId: 'qing', economy: 65000 },
+          ],
+          graph: {
+            nodes: [
+              { id: 'nanjing', name: '南京' },
+              { id: 'yangzhou', name: '揚州' },
+              { id: 'beijing', name: '北京' },
+            ],
+            adjacency: [['yangzhou'], ['nanjing', 'beijing'], ['yangzhou']],
+          },
+          commanders: [
+            { id: 1, factionId: 'ming', name: '史可法', title: '督師大學士', regionId: 'yangzhou', stats: { leadership: 90, war: 72, int: 88, pol: 92, chr: 95 } },
+            { id: 2, factionId: 'qing', name: '多爾袞', title: '攝政王', regionId: 'beijing', stats: { leadership: 94, war: 86, int: 90, pol: 88, chr: 82 } },
+          ],
+          scenarios: [
+            {
+              id: 'hongguang_1644',
+              name: '1644 弘光立國',
+              year: 1644,
+              month: 6,
+              treasury: { ming: 55000, qing: 62000 },
+              fleets: [
+                { id: 'ming_1', name: '江北督師營', factionId: 'ming', commanderId: 1, regionId: 'yangzhou' },
+              ],
+            },
+          ],
+        }),
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.rounds).toBe(1);
+    expect(res.candidate?.title).toBe('南明逐鹿');
+    expect(res.candidate?.regions.map((r) => r.name)).toEqual(['南京', '揚州', '北京']);
+    expect(res.candidate?.commanders.map((c) => c.name)).toEqual(['史可法', '多爾袞']);
+    expect(res.candidate?.scenarios[0].treasury).toEqual([55000, 62000]);
+  });
 });

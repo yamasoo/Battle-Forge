@@ -55,11 +55,14 @@ let aiGenre: StrategicPresetGenre = 'logh_dual';
 let aiModule: StrategicGenModule = 'full';
 let aiTitle = '';
 let aiBrief = '依掛載的世界觀知識庫建立大戰略勢力、領地拓撲、主要將領、開局陣位與 AI 進攻方針。';
-let aiRegionCount = 8;
-let aiCommanderCount = 8;
+let aiRegionCount = 12;
+let aiCommanderCount = 14;
 let lastDraft: StrategicAiDraftResult | null = null;
 let appliedDraftOnce = false;
 let llmGenerating = false;
+let llmProgressLogs: string[] = [];
+let llmStartedAt = 0;
+let lastBoundProjectKey = '';
 let statTemplateKey: keyof typeof COMMANDER_STAT_TEMPLATES = 'logh10';
 
 export function renderStrategicEditor(root: HTMLElement, ctx: StrategicEditorContext): void {
@@ -146,7 +149,14 @@ export function renderStrategicEditor(root: HTMLElement, ctx: StrategicEditorCon
   const strategic: StrategicCampaignPack = ensurePackStrategic(pack);
   if (selectedRegionIdx >= strategic.regions.length) selectedRegionIdx = 0;
   if (selectedScenarioIdx >= strategic.scenarios.length) selectedScenarioIdx = 0;
-  if (!aiTitle) aiTitle = strategic.title;
+  const projectKey = `${pack.rules.title}::${strategic.id}`;
+  if (lastBoundProjectKey !== projectKey) {
+    lastBoundProjectKey = projectKey;
+    aiTitle = pack.rules.title || strategic.title;
+    aiGenre = strategic.domain === 'land' ? 'three_kingdoms' : 'logh_dual';
+    lastDraft = null;
+    appliedDraftOnce = false;
+  }
 
   const validationErrors = validateStrategicCampaignPack(strategic);
   const exportViolations = findStrategicExportViolations(strategic);
@@ -1470,8 +1480,8 @@ function renderAiAndDoctrineTab(
             className: 'select',
             onChange: (e: Event) => (aiGenre = (e.target as HTMLSelectElement).value as StrategicPresetGenre),
           },
+          h('option', { value: 'three_kingdoms', selected: aiGenre === 'three_kingdoms' ? true : undefined }, '歷史多勢力州郡爭霸（5 圍：明末／三國／戰國等）'),
           h('option', { value: 'logh_dual', selected: aiGenre === 'logh_dual' ? true : undefined }, '銀河英雄傳說（星域迴廊・10 圍）'),
-          h('option', { value: 'three_kingdoms', selected: aiGenre === 'three_kingdoms' ? true : undefined }, '三國志（多勢力州郡・5 圍）'),
         ),
       ),
       h(
@@ -1520,8 +1530,21 @@ function renderAiAndDoctrineTab(
           disabled: llmGenerating ? true : undefined,
           onClick: async () => {
             llmGenerating = true;
-            rerender();
-            ctx.onToast('正在呼叫 LLM 生成並驗證大戰略草稿（約需 10–40 秒）…');
+            llmStartedAt = Date.now();
+            llmProgressLogs = [];
+            lastDraft = null;
+            const pushLog = (msg: string) => {
+              const sec = Math.max(0, Math.round((Date.now() - llmStartedAt) / 1000));
+              llmProgressLogs = [...llmProgressLogs.slice(-12), `[+${sec}s] ${msg}`];
+              rerender();
+            };
+            pushLog(
+              `啟動大戰略生成（標題：${aiTitle || pack.title}，領地約 ${aiRegionCount}、將領約 ${aiCommanderCount}，知識庫 ${kbText.trim().length} 字）`,
+            );
+            ctx.onToast('正在呼叫 LLM 生成大戰略草稿，請留意下方即時進度…');
+            const tick = window.setInterval(() => {
+              if (llmGenerating) rerender();
+            }, 2000);
             try {
               lastDraft = await runStrategicAiDraftWithRepair(
                 pack,
@@ -1559,14 +1582,29 @@ function renderAiAndDoctrineTab(
                   if (!data.ok || !out) throw new Error(data.error || 'LLM 未回傳內容');
                   return out;
                 },
+                pushLog,
               );
+              if (lastDraft.ok && lastDraft.candidate) {
+                ctx.onJob?.(
+                  'LLM 生成大戰略草稿',
+                  'ok',
+                  `${lastDraft.candidate.title}（${lastDraft.candidate.factions.length} 勢力、${lastDraft.candidate.regions.length} 領地、${lastDraft.candidate.commanders.length} 將領）`,
+                );
+                ctx.onToast('✅ 大戰略草稿生成並驗證通過！請按「確認套用此草稿」');
+              } else {
+                ctx.onJob?.('LLM 生成大戰略草稿', 'err', lastDraft.errors[0] || '草稿驗證未通過');
+                ctx.onToast(`⚠ 生成失敗：${lastDraft.errors[0] || '請檢視錯誤清單'}`);
+              }
             } finally {
+              window.clearInterval(tick);
               llmGenerating = false;
               rerender();
             }
           },
         },
-        llmGenerating ? '⏳ LLM 生成中，請稍候…' : '✨ 參考知識庫以 LLM 生成草稿',
+        llmGenerating
+          ? `⏳ LLM 生成中（已耗時 ${Math.max(1, Math.round((Date.now() - llmStartedAt) / 1000))} 秒）…`
+          : '✨ 參考知識庫以 LLM 生成草稿',
       ),
       h(
         'button',
@@ -1595,6 +1633,34 @@ function renderAiAndDoctrineTab(
       ),
       h('a', { className: 'btn btn-sm', href: '#/settings' }, '⚙ 設定與測試 LLM'),
     ),
+    llmGenerating || llmProgressLogs.length > 0
+      ? h(
+          'div',
+          {
+            className: 'card',
+            style: {
+              marginTop: '10px',
+              borderColor: llmGenerating ? 'var(--accent)' : 'var(--line)',
+              background: 'var(--bg-sunken)',
+            },
+          },
+          h(
+            'div',
+            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } },
+            h(
+              'strong',
+              { style: { fontSize: '12.5px' } },
+              llmGenerating
+                ? `⏳ LLM 即時進度（已耗時 ${Math.max(1, Math.round((Date.now() - llmStartedAt) / 1000))} 秒，領地／將領越多耗時越長）`
+                : '📋 最近一次 LLM 生成進度紀錄',
+            ),
+            h('span', { className: `chip ${llmGenerating ? 'chip-accent' : ''}` }, llmGenerating ? '執行中' : '已結束'),
+          ),
+          ...llmProgressLogs.map((ln) =>
+            h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)', padding: '2px 0', fontFamily: 'monospace' } }, ln),
+          ),
+        )
+      : null,
     draftBox,
     appliedDraftOnce
       ? h(
