@@ -157,7 +157,7 @@ export function mountLogh3CampaignView(
 
     const topBar = h('div', { className: 'logh3-topbar' });
     topBar.style.cssText =
-      'display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:2px solid #c9a14a;' +
+      'display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:2px solid #c9a14a;flex-shrink:0;' +
       'background:linear-gradient(180deg, rgba(14,26,48,0.97), rgba(8,15,30,0.95));flex-wrap:wrap;' +
       'box-shadow:0 4px 16px rgba(0,0,0,0.45);z-index:5;';
 
@@ -209,13 +209,14 @@ export function mountLogh3CampaignView(
 
     const sidePanel = h('aside', {});
     sidePanel.style.cssText =
-      'width:360px;display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-left:2px solid #557eaa;overflow-y:auto;font-size:13px;';
+      'width:clamp(280px, 28vw, 360px);flex:0 0 auto;box-sizing:border-box;' +
+      'display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-left:2px solid #557eaa;overflow-y:auto;font-size:13px;';
 
-    const tabBar = h('div', { style: 'display:flex;gap:6px;' });
-    const tabContent = h('div', { style: 'display:flex;flex-direction:column;gap:8px;' });
+    const tabBar = h('div', { style: 'flex:0 0 auto;display:flex;gap:6px;' });
+    const tabContent = h('div', { style: 'flex:0 0 auto;display:flex;flex-direction:column;gap:8px;' });
     const logBox = h('div', {});
     logBox.style.cssText =
-      'margin-top:auto;min-height:110px;max-height:180px;overflow-y:auto;border-top:1px solid rgba(255,255,255,0.2);padding-top:6px;';
+      'flex:1 0 110px;margin-top:auto;min-height:110px;max-height:180px;overflow-y:auto;border-top:1px solid rgba(255,255,255,0.2);padding-top:6px;';
 
     sidePanel.append(tabBar, tabContent, logBox);
     bodyRow.append(canvasWrap, sidePanel);

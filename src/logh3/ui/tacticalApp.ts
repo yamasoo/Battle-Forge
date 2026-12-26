@@ -231,7 +231,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   const topBar = h('div', { className: 'logh3-topbar' });
   topBar.style.cssText =
-    'display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:2px solid #c9a14a;' +
+    'display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:2px solid #c9a14a;flex-shrink:0;' +
     'background:linear-gradient(180deg, rgba(14,26,48,0.97), rgba(8,15,30,0.95));flex-wrap:wrap;' +
     'box-shadow:0 4px 16px rgba(0,0,0,0.45);z-index:5;';
 
@@ -290,25 +290,37 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   const sidePanel = h('aside', { className: 'logh3-side' });
   sidePanel.style.cssText =
-    'width:300px;display:flex;flex-direction:column;gap:10px;padding:12px;border-left:2px solid #557eaa;overflow-y:auto;font-size:13px;';
+    'width:clamp(260px, 26vw, 320px);flex:0 0 auto;box-sizing:border-box;' +
+    'display:flex;flex-direction:column;gap:10px;padding:12px;border-left:2px solid #557eaa;overflow-y:auto;font-size:13px;';
 
+  let rosterCollapsed = false;
+  const myFleetSection = h('div', {});
+  myFleetSection.style.cssText =
+    'flex:0 0 auto;display:flex;flex-direction:column;gap:5px;' +
+    'padding-bottom:8px;border-bottom:1px solid rgba(130,170,220,0.28);';
+  const myFleetHeader = h('div', {});
+  myFleetHeader.style.cssText =
+    'font-size:11.5px;font-weight:700;color:#f5d78e;display:flex;justify-content:space-between;align-items:center;gap:6px;';
   const myFleetListBox = h('div', {});
   myFleetListBox.style.cssText =
-    'display:flex;flex-direction:column;gap:4px;max-height:165px;overflow-y:auto;' +
-    'padding-bottom:6px;border-bottom:1px solid rgba(130,170,220,0.28);';
+    'display:flex;flex-direction:column;gap:4px;max-height:clamp(120px, 24vh, 210px);overflow-y:auto;padding-right:2px;';
+  myFleetSection.append(myFleetHeader, myFleetListBox);
+
   const fleetBox = h('div', {});
+  fleetBox.style.cssText = 'flex:0 0 auto;';
   const orderRow = h('div', {});
-  orderRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+  orderRow.style.cssText = 'flex:0 0 auto;display:flex;flex-wrap:wrap;gap:6px;';
   const hintBox = h(
     'div',
     {},
     '操作：點上方我軍清單或按 Tab 快速定位艦隊（Space 回焦）→ 下達移動／回轉／索敵／防禦，點敵艦隊攻擊或點行星要塞占領；右鍵拖曳、滾輪縮放。',
   );
-  hintBox.style.cssText = 'font-size:12px;opacity:0.85;line-height:1.4;';
+  hintBox.style.cssText = 'flex:0 0 auto;font-size:12px;opacity:0.85;line-height:1.4;';
   const logBox = h('div', {});
-  logBox.style.cssText = 'flex:1;min-height:120px;overflow-y:auto;border-top:1px solid rgba(255,255,255,0.2);padding-top:8px;';
+  logBox.style.cssText =
+    'flex:1 0 120px;min-height:120px;overflow-y:auto;border-top:1px solid rgba(255,255,255,0.2);padding-top:8px;';
 
-  sidePanel.append(myFleetListBox, fleetBox, orderRow, hintBox, logBox);
+  sidePanel.append(myFleetSection, fleetBox, orderRow, hintBox, logBox);
   bodyRow.append(canvasWrap, sidePanel);
   shell.append(topBar, bodyRow);
   root.replaceChildren(shell);
@@ -432,14 +444,29 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
     // Friendly fleet quick-jump roster (click to select & center camera; Tab cycles)
     const myAliveFleets = engine.fleets.filter((f) => f.alive && f.faction === viewerFaction);
-    myFleetListBox.replaceChildren(
+    const toggleRosterBtn = h(
+      'button',
+      { type: 'button' },
+      rosterCollapsed ? '展開' : '收合',
+    ) as HTMLButtonElement;
+    toggleRosterBtn.style.cssText =
+      'padding:1px 6px;font-size:10.5px;border:1px solid rgba(245,215,142,0.45);border-radius:3px;' +
+      'background:rgba(20,36,64,0.85);color:#f5d78e;cursor:pointer;flex-shrink:0;';
+    toggleRosterBtn.addEventListener('click', () => {
+      rosterCollapsed = !rosterCollapsed;
+      refreshHud();
+    });
+    myFleetHeader.replaceChildren(
+      h('span', {}, `我軍艦隊（${myAliveFleets.length}）`),
       h(
-        'div',
-        { style: 'font-size:11.5px;font-weight:700;color:#f5d78e;display:flex;justify-content:space-between;' },
-        h('span', {}, `我軍艦隊（${myAliveFleets.length}）`),
-        h('span', { style: 'opacity:0.7;font-weight:400;' }, '點擊定位 / Tab切換'),
+        'span',
+        { style: 'display:flex;align-items:center;gap:6px;' },
+        h('span', { style: 'opacity:0.7;font-weight:400;font-size:10.5px;' }, 'Tab切換'),
+        toggleRosterBtn,
       ),
     );
+    myFleetListBox.style.display = rosterCollapsed ? 'none' : 'flex';
+    myFleetListBox.replaceChildren();
     for (const fl of myAliveFleets) {
       const isSel = fl.id === selectedFleetId;
       const ships = totalFleetShips(fl);
@@ -469,7 +496,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
         ),
       ) as HTMLButtonElement;
       itemBtn.style.cssText =
-        `width:100%;padding:4px 6px;border-radius:4px;cursor:pointer;` +
+        `flex:0 0 auto;width:100%;padding:4px 6px;border-radius:4px;cursor:pointer;` +
         `border:1px solid ${isSel ? '#f5d78e' : 'rgba(130,170,220,0.3)'};` +
         `background:${isSel ? 'rgba(54,88,144,0.9)' : 'rgba(12,22,42,0.72)'};color:#eef4ff;`;
       itemBtn.addEventListener('click', () => {
