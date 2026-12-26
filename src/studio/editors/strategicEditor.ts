@@ -58,6 +58,8 @@ let aiBrief = '依掛載的世界觀知識庫建立大戰略勢力、領地拓�
 let aiRegionCount = 12;
 let aiCommanderCount = 14;
 let lastDraft: StrategicAiDraftResult | null = null;
+let draftPreviewOpen = true;
+let draftPreviewTab: 'regions' | 'commanders' | 'scenarios' | 'doctrines' | 'json' = 'regions';
 let appliedDraftOnce = false;
 let llmGenerating = false;
 let llmProgressLogs: string[] = [];
@@ -1407,31 +1409,253 @@ function renderAiAndDoctrineTab(
       );
     } else {
       const d = lastDraft.diff;
+      const cand = lastDraft.candidate;
+      const existingCmdIds = new Set(pack.commanders.map((c) => c.id));
+      const existingScenIds = new Set(pack.scenarios.map((s) => s.id));
+
+      const candOwnerName = (id: number) => cand.factions.find((f) => f.id === id)?.name ?? '中立';
+      const candOwnerColor = (id: number) => cand.factions.find((f) => f.id === id)?.color ?? '#94a3b8';
+      const candRegionName = (idx: number) => cand.regions[idx]?.name ?? `#${idx}`;
+      const candCmdName = (id: number) => cand.commanders.find((c) => c.id === id)?.name ?? `#${id}`;
+
+      const previewTabs: Array<{ id: typeof draftPreviewTab; label: string }> = [
+        { id: 'regions', label: `勢力與領地 (${cand.factions.length}/${cand.regions.length})` },
+        { id: 'commanders', label: `將領 (${cand.commanders.length})` },
+        { id: 'scenarios', label: `劇本與部隊 (${cand.scenarios.length})` },
+        { id: 'doctrines', label: `AI 方針 (${cand.doctrines.length})` },
+        { id: 'json', label: '原始 JSON' },
+      ];
+
+      const renderPreviewBody = (): HTMLElement => {
+        const scrollStyle = {
+          maxHeight: '300px',
+          overflowY: 'auto',
+          marginTop: '8px',
+          padding: '8px',
+          border: '1px solid var(--line)',
+          borderRadius: '6px',
+          background: 'var(--bg-sunken)',
+          fontSize: '12px',
+        };
+        if (draftPreviewTab === 'regions') {
+          return h(
+            'div',
+            { style: scrollStyle },
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' } },
+              ...cand.factions.map((f) =>
+                h(
+                  'span',
+                  {
+                    style: {
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      border: `1px solid ${f.color}`,
+                      fontWeight: '600',
+                    },
+                  },
+                  h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: f.color, display: 'inline-block' } }),
+                  `${f.name}（首都：${f.capitalRegionId !== undefined ? candRegionName(f.capitalRegionId) : '未定'}）`,
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: '6px' } },
+              ...cand.regions.map((r) =>
+                h(
+                  'div',
+                  {
+                    style: {
+                      padding: '5px 8px',
+                      border: '1px solid var(--line)',
+                      borderRadius: '5px',
+                      background: 'var(--bg-card)',
+                    },
+                  },
+                  h(
+                    'div',
+                    { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px' } },
+                    h('strong', null, `#${r.index} ${r.name}`),
+                    h('span', { style: { color: candOwnerColor(r.owner), fontWeight: '600' } }, candOwnerName(r.owner)),
+                  ),
+                  h('div', { className: 'studio-muted', style: { fontSize: '11px' } }, `經濟 ${r.economy.toLocaleString()} · 城防 ${r.defence.toLocaleString()}`),
+                ),
+              ),
+            ),
+          );
+        }
+        if (draftPreviewTab === 'commanders') {
+          const sorted = [...cand.commanders].sort((a, b) => {
+            const aNew = !existingCmdIds.has(a.id) ? 0 : 1;
+            const bNew = !existingCmdIds.has(b.id) ? 0 : 1;
+            return aNew - bNew || a.faction - b.faction || a.id - b.id;
+          });
+          return h(
+            'div',
+            { style: scrollStyle },
+            ...sorted.map((c) => {
+              const isNew = !existingCmdIds.has(c.id);
+              const statLine = Object.entries(c.stats)
+                .slice(0, 6)
+                .map(([k, v]) => `${k}:${v}`)
+                .join(' · ');
+              return h(
+                'div',
+                {
+                  style: {
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    flexWrap: 'wrap',
+                    padding: '4px 0',
+                    borderBottom: '1px solid var(--line)',
+                  },
+                },
+                h(
+                  'span',
+                  null,
+                  isNew
+                    ? h('span', { className: 'chip chip-accent', style: { marginRight: '6px', fontSize: '10px' } }, 'NEW')
+                    : null,
+                  h('strong', null, c.name),
+                  h('span', { style: { color: candOwnerColor(c.faction), marginLeft: '6px' } }, `[${candOwnerName(c.faction)}]`),
+                  c.flagshipOrTitle ? h('span', { className: 'studio-muted', style: { marginLeft: '6px' } }, c.flagshipOrTitle) : null,
+                  h('span', { className: 'studio-muted', style: { marginLeft: '6px' } }, `@ ${candRegionName(c.regionId)}`),
+                ),
+                h('span', { className: 'studio-muted', style: { fontFamily: 'monospace', fontSize: '11px' } }, statLine),
+              );
+            }),
+          );
+        }
+        if (draftPreviewTab === 'scenarios') {
+          return h(
+            'div',
+            { style: scrollStyle },
+            ...cand.scenarios.map((s) => {
+              const isNew = !existingScenIds.has(s.id);
+              return h(
+                'div',
+                { style: { marginBottom: '10px', paddingBottom: '8px', borderBottom: '1px solid var(--line)' } },
+                h(
+                  'div',
+                  { style: { marginBottom: '4px' } },
+                  isNew
+                    ? h('span', { className: 'chip chip-accent', style: { marginRight: '6px', fontSize: '10px' } }, 'NEW')
+                    : null,
+                  h('strong', null, `${s.name}（${s.year}年${s.month}月 · ${s.fleets.length} 支軍團）`),
+                ),
+                s.summary ? h('div', { className: 'studio-muted', style: { marginBottom: '4px' } }, s.summary) : null,
+                h(
+                  'div',
+                  { className: 'studio-muted', style: { marginBottom: '4px', fontSize: '11px' } },
+                  `初始軍資：${s.treasury.map((t, i) => `${candOwnerName(i)} ${t.toLocaleString()}`).join(' ／ ')}`,
+                ),
+                ...s.fleets.map((fl) => {
+                  const total = fl.shipsByKind.reduce((a, b) => a + b, 0);
+                  return h(
+                    'div',
+                    { style: { paddingLeft: '10px', fontSize: '11.5px', paddingTop: '2px' } },
+                    `• `,
+                    h('span', { style: { color: candOwnerColor(fl.faction), fontWeight: '600' } }, `[${candOwnerName(fl.faction)}] `),
+                    `${fl.name}（主將：${candCmdName(fl.admiralId)} · 駐地：${candRegionName(fl.regionId)} · 兵力 ${total.toLocaleString()}）`,
+                  );
+                }),
+              );
+            }),
+          );
+        }
+        if (draftPreviewTab === 'doctrines') {
+          return h(
+            'div',
+            { style: scrollStyle },
+            ...(cand.doctrines.length > 0
+              ? cand.doctrines.map((doc) =>
+                  h(
+                    'div',
+                    { style: { padding: '4px 0', borderBottom: '1px solid var(--line)' } },
+                    h('strong', { style: { color: candOwnerColor(doc.faction) } }, `[${candOwnerName(doc.faction)}] `),
+                    doc.description,
+                    h(
+                      'span',
+                      { className: 'studio-muted', style: { marginLeft: '6px' } },
+                      `（路線：${doc.routes.map((rt) => rt.map((r) => candRegionName(r)).join('→')).join('；')}）`,
+                    ),
+                  ),
+                )
+              : [h('div', { className: 'studio-muted' }, '（此草稿未含 AI 攻略路線）')]),
+          );
+        }
+        return h(
+          'div',
+          { style: scrollStyle },
+          h(
+            'pre',
+            { style: { margin: '0', whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: '11px' } },
+            JSON.stringify({ ...cand, tacticalMaps: `[已省略 ${cand.tacticalMaps?.length ?? 0} 張戰場格網]` }, null, 2),
+          ),
+        );
+      };
+
       draftBox.append(
         h(
           'div',
-          { className: 'card' },
+          { className: 'card', style: { borderColor: 'var(--ok)' } },
           h(
             'div',
             { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-            h('strong', null, `草稿驗證通過（${lastDraft.mode === 'llm' ? `LLM 第 ${lastDraft.rounds} 輪` : '離線範本'}）`),
+            h('strong', null, `✅ 草稿驗證通過（${lastDraft.mode === 'llm' ? `LLM 第 ${lastDraft.rounds} 輪` : '離線範本'} · 尚未寫入專案，可先預覽再決定）`),
             h(
-              'button',
-              {
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  if (!lastDraft?.candidate) return;
-                  ctx.pack.strategic = JSON.parse(JSON.stringify(lastDraft.candidate));
-                  ctx.pack.rules.tacticalMode = ctx.pack.strategic!.tacticalMode;
-                  ctx.onPersist();
-                  ctx.onJob?.('套用大戰略 AI 草稿', 'ok', `${d.regionsAfter} 領地、${d.commandersAfter} 將領、${d.scenariosAfter} 劇本`);
-                  ctx.onToast('已套用大戰略草稿！接下來可依序前往星圖、領地、將領與時期劇本細修');
-                  lastDraft = null;
-                  appliedDraftOnce = true;
-                  rerender();
+              'div',
+              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-sm',
+                  onClick: () => {
+                    draftPreviewOpen = !draftPreviewOpen;
+                    rerender();
+                  },
                 },
-              },
-              '✓ 確認套用此草稿',
+                draftPreviewOpen ? '▾ 收合草稿預覽' : '👁 展開檢視草稿內容',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  onClick: () => {
+                    if (!lastDraft?.candidate) return;
+                    ctx.pack.strategic = JSON.parse(JSON.stringify(lastDraft.candidate));
+                    ctx.pack.rules.tacticalMode = ctx.pack.strategic!.tacticalMode;
+                    ctx.onPersist();
+                    ctx.onJob?.('套用大戰略 AI 草稿', 'ok', `${d.regionsAfter} 領地、${d.commandersAfter} 將領、${d.scenariosAfter} 劇本`);
+                    ctx.onToast('已套用大戰略草稿！接下來可依序前往星圖、領地、將領與時期劇本細修');
+                    lastDraft = null;
+                    appliedDraftOnce = true;
+                    rerender();
+                  },
+                },
+                '✓ 確認套用此草稿',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-sm',
+                  onClick: () => {
+                    lastDraft = null;
+                    ctx.onToast('已放棄此份草稿，專案資料維持原狀');
+                    rerender();
+                  },
+                },
+                '✕ 放棄草稿',
+              ),
             ),
           ),
           h(
@@ -1442,6 +1666,32 @@ function renderAiAndDoctrineTab(
             h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '將領數'), h('span', { className: 'kv-val' }, `${d.commandersAfter} (${d.commandersDelta >= 0 ? '+' : ''}${d.commandersDelta})`)),
             h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '時期劇本數'), h('span', { className: 'kv-val' }, `${d.scenariosAfter} (${d.scenariosDelta >= 0 ? '+' : ''}${d.scenariosDelta})`)),
           ),
+          draftPreviewOpen
+            ? h(
+                'div',
+                { style: { marginTop: '10px' } },
+                h(
+                  'div',
+                  { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+                  ...previewTabs.map((t) =>
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: `btn btn-sm ${draftPreviewTab === t.id ? 'btn-primary' : ''}`,
+                        style: { fontSize: '11.5px', padding: '3px 8px' },
+                        onClick: () => {
+                          draftPreviewTab = t.id;
+                          rerender();
+                        },
+                      },
+                      t.label,
+                    ),
+                  ),
+                ),
+                renderPreviewBody(),
+              )
+            : null,
         ),
       );
     }
@@ -1639,6 +1889,15 @@ function renderAiAndDoctrineTab(
                 pushLog,
               );
               if (lastDraft.ok && lastDraft.candidate) {
+                draftPreviewOpen = true;
+                draftPreviewTab =
+                  aiModule === 'commanders'
+                    ? 'commanders'
+                    : aiModule === 'scenarios'
+                      ? 'scenarios'
+                      : aiModule === 'doctrines'
+                        ? 'doctrines'
+                        : 'regions';
                 ctx.onJob?.(
                   'LLM 生成大戰略草稿',
                   'ok',
