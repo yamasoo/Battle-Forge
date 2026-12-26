@@ -1513,6 +1513,60 @@ function renderAiAndDoctrineTab(
     h(
       'div',
       { className: 'field', style: { marginTop: '8px' } },
+      h('label', null, '常用擴充提示卡片（點擊一鍵帶入對應模組與需求，適合先建骨架再逐步擴充）'),
+      h(
+        'div',
+        { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '6px' } },
+        ...(
+          [
+            {
+              label: '🗺 初版完整骨架',
+              mod: 'full' as StrategicGenModule,
+              brief:
+                '完全依掛載知識庫與專案標題建立核心勢力、主要城池拓撲、代表將領、1 個開局時期劇本與 AI 攻略方針（一律使用繁體中文，嚴禁沿用三國／銀英範本）。',
+            },
+            {
+              label: `🎖 將領不夠（增補 +${aiCommanderCount} 名）`,
+              mod: 'commanders' as StrategicGenModule,
+              brief: `目前各勢力將領數量不足，請參考知識庫與史實，為每個勢力平均增補約 ${aiCommanderCount} 位具代表性的歷史名將與謀臣，並合理配置駐地與能力數值（一律使用繁體中文）。`,
+            },
+            {
+              label: '⚔ 初始部隊不夠（依史實增兵與開局）',
+              mod: 'scenarios' as StrategicGenModule,
+              brief:
+                '目前初始部隊與開局劇本偏少，請按照史實建立新的時期劇本，並為每個勢力在關鍵前線、要塞與都城配置充足且符合歷史編制的初始軍團與主將（一律使用繁體中文）。',
+            },
+            {
+              label: '🧭 補齊各勢力 AI 攻略路線',
+              mod: 'doctrines' as StrategicGenModule,
+              brief:
+                '請為每個勢力設計 2 條以上符合地緣與史實的進攻與防禦路線（如北伐、南下、守江），讓 AI 具備明確的戰略推進目標（一律使用繁體中文）。',
+            },
+            {
+              label: '🏰 強化重鎮城防與經濟差異',
+              mod: 'full' as StrategicGenModule,
+              brief:
+                '請在現有世界觀基礎上，強化都城、關隘、渡口與軍事重鎮的城防與經濟差異，讓核心戰線與補給要衝更具戰略價值（一律使用繁體中文）。',
+            },
+          ] as const
+        ).map((preset) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-sm',
+              style: { fontSize: '12px' },
+              onClick: () => {
+                aiModule = preset.mod;
+                aiBrief = preset.brief;
+                ctx.onToast(`已帶入「${preset.label}」提示並切換對應模組`);
+                rerender();
+              },
+            },
+            preset.label,
+          ),
+        ),
+      ),
       h('label', null, '設計需求提示'),
       h('input', {
         className: 'input',

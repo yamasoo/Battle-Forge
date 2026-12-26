@@ -186,11 +186,64 @@ export function mountGenericStrategicCampaignView(
       borderRadius: '8px',
       border: '2px solid #8a6d3b',
       background: '#1e1812',
-      cursor: 'pointer',
+      cursor: 'grab',
       boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      touchAction: 'none',
     },
   }) as HTMLCanvasElement;
   canvasWrap.append(mapModeBar, canvas);
+
+  // Map camera transform (auto-fit + drag pan + wheel zoom)
+  let camScale = 1;
+  let camTx = 0;
+  let camTy = 0;
+
+  const fitMapToView = () => {
+    const nodes = state.pack.graph.nodes;
+    if (!nodes || nodes.length === 0) {
+      camScale = 1;
+      camTx = 0;
+      camTy = 0;
+      return;
+    }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of nodes) {
+      const x = n.x ?? 0;
+      const y = n.y ?? 0;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const padX = 64;
+    const padY = 64;
+    const spanX = Math.max(120, maxX - minX);
+    const spanY = Math.max(120, maxY - minY);
+    const usableW = Math.max(100, canvas.width - padX * 2);
+    const usableH = Math.max(100, canvas.height - padY * 2);
+    camScale = Math.max(0.28, Math.min(1.6, Math.min(usableW / spanX, usableH / spanY)));
+    const midX = (minX + maxX) / 2;
+    const midY = (minY + maxY) / 2;
+    camTx = canvas.width / 2 - midX * camScale;
+    camTy = canvas.height / 2 - midY * camScale;
+  };
+
+  const screenToWorld = (clientX: number, clientY: number) => {
+    const rect = canvas.getBoundingClientRect();
+    const cx = ((clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
+    const cy = ((clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
+    return {
+      cx,
+      cy,
+      wx: (cx - camTx) / camScale,
+      wy: (cy - camTy) / camScale,
+    };
+  };
+
+  fitMapToView();
 
   const sidePanel = h('aside', {
     style: {
@@ -364,6 +417,10 @@ export function mountGenericStrategicCampaignView(
     g.fillStyle = grad;
     g.fillRect(0, 0, canvas.width, canvas.height);
 
+    g.save();
+    g.translate(camTx, camTy);
+    g.scale(camScale, camScale);
+
     // Draw roads
     g.strokeStyle = 'rgba(212, 175, 106, 0.45)';
     g.lineWidth = 2.5;
@@ -457,6 +514,13 @@ export function mountGenericStrategicCampaignView(
         );
       });
     }
+    g.restore();
+
+    // Compact zoom hint in bottom-left corner
+    g.fillStyle = 'rgba(245, 234, 214, 0.55)';
+    g.font = '11px sans-serif';
+    g.textAlign = 'left';
+    g.fillText(`縮放 ${Math.round(camScale * 100)}% · 拖曳移動地圖 · 滾輪縮放`, 10, canvas.height - 10);
   };
 
   const renderUi = () => {
@@ -569,9 +633,64 @@ export function mountGenericStrategicCampaignView(
         : []),
     );
 
-    // Map top hint bar
+    // Map top hint bar + zoom/reset controls
     clearChildren(mapModeBar);
     const activeArmy = state.fleets.find((f) => f.id === selectedFleetId && f.alive);
+    const zoomControls = h(
+      'div',
+      { style: { display: 'flex', gap: '4px', alignItems: 'center', flexShrink: '0' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          style: { ...btnStyle, padding: '3px 7px' },
+          title: '縮小地圖',
+          onClick: () => {
+            const cx = canvas.width / 2;
+            const cy = canvas.height / 2;
+            const wx = (cx - camTx) / camScale;
+            const wy = (cy - camTy) / camScale;
+            camScale = Math.max(0.25, camScale / 1.2);
+            camTx = cx - wx * camScale;
+            camTy = cy - wy * camScale;
+            drawMap();
+          },
+        },
+        '−',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          style: { ...btnStyle, padding: '3px 7px' },
+          title: '放大地圖',
+          onClick: () => {
+            const cx = canvas.width / 2;
+            const cy = canvas.height / 2;
+            const wx = (cx - camTx) / camScale;
+            const wy = (cy - camTy) / camScale;
+            camScale = Math.min(3.5, camScale * 1.2);
+            camTx = cx - wx * camScale;
+            camTy = cy - wy * camScale;
+            drawMap();
+          },
+        },
+        '＋',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          style: { ...btnStyle, padding: '3px 8px' },
+          title: '將所有城池自動置中縮放至畫面內',
+          onClick: () => {
+            fitMapToView();
+            drawMap();
+          },
+        },
+        '⌖ 全覽置中',
+      ),
+    );
     if (marchOrderMode && activeArmy) {
       mapModeBar.append(
         h(
@@ -580,22 +699,27 @@ export function mountGenericStrategicCampaignView(
           `🚩 出兵模式：請點擊地圖上任一目標城池，下令「${activeArmy.name}」進軍`,
         ),
         h(
-          'button',
-          {
-            type: 'button',
-            style: btnStyle,
-            onClick: () => {
-              marchOrderMode = false;
-              renderUi();
+          'div',
+          { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+          zoomControls,
+          h(
+            'button',
+            {
+              type: 'button',
+              style: btnStyle,
+              onClick: () => {
+                marchOrderMode = false;
+                renderUi();
+              },
             },
-          },
-          '取消出兵模式',
+            '取消出兵模式',
+          ),
         ),
       );
     } else {
       mapModeBar.append(
-        h('span', null, '點擊地圖城池查看城內資訊與施行內政；金線箭頭為各軍行軍路線'),
-        h('span', { style: { color: '#e6c88a' } }, `目前選取城池：${state.regions[selectedRegionId]?.name ?? '-'}`),
+        h('span', null, `目前選取城池：${state.regions[selectedRegionId]?.name ?? '-'} · 拖曳移動 / 滾輪縮放`),
+        zoomControls,
       );
     }
 
@@ -1196,13 +1320,66 @@ export function mountGenericStrategicCampaignView(
     drawMap();
   };
 
+  // Drag-to-pan, wheel-to-zoom, and click-to-select/order on map canvas
+  let isPointerDown = false;
+  let didDrag = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragOrigTx = 0;
+  let dragOrigTy = 0;
+
+  const onCanvasMouseDown = (ev: MouseEvent) => {
+    if (ev.button !== 0) return;
+    isPointerDown = true;
+    didDrag = false;
+    dragStartX = ev.clientX;
+    dragStartY = ev.clientY;
+    dragOrigTx = camTx;
+    dragOrigTy = camTy;
+    canvas.style.cursor = 'grabbing';
+  };
+
+  const onCanvasMouseMove = (ev: MouseEvent) => {
+    if (!isPointerDown) return;
+    const dxPx = ev.clientX - dragStartX;
+    const dyPx = ev.clientY - dragStartY;
+    if (Math.hypot(dxPx, dyPx) > 5) didDrag = true;
+    if (!didDrag) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / Math.max(1, rect.width);
+    const scaleY = canvas.height / Math.max(1, rect.height);
+    camTx = dragOrigTx + dxPx * scaleX;
+    camTy = dragOrigTy + dyPx * scaleY;
+    drawMap();
+  };
+
+  const onCanvasMouseUp = () => {
+    if (!isPointerDown) return;
+    isPointerDown = false;
+    canvas.style.cursor = marchOrderMode ? 'crosshair' : 'grab';
+  };
+
+  const onCanvasWheel = (ev: WheelEvent) => {
+    ev.preventDefault();
+    const pt = screenToWorld(ev.clientX, ev.clientY);
+    const factor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
+    const nextScale = Math.max(0.25, Math.min(3.5, camScale * factor));
+    camTx = pt.cx - pt.wx * nextScale;
+    camTy = pt.cy - pt.wy * nextScale;
+    camScale = nextScale;
+    drawMap();
+  };
+
   // Click city on canvas: inspect city OR issue march order when in marchOrderMode
   const onCanvasClick = (ev: MouseEvent) => {
+    if (didDrag) {
+      didDrag = false;
+      return;
+    }
     ensureAudioStarted();
-    const rect = canvas.getBoundingClientRect();
-    const mx = ((ev.clientX - rect.left) / rect.width) * canvas.width;
-    const my = ((ev.clientY - rect.top) / rect.height) * canvas.height;
-    const hit = state.pack.graph.nodes.find((n) => Math.hypot((n.x ?? 0) - mx, (n.y ?? 0) - my) <= 24);
+    const pt = screenToWorld(ev.clientX, ev.clientY);
+    const hitRadius = Math.max(24, 24 / camScale);
+    const hit = state.pack.graph.nodes.find((n) => Math.hypot((n.x ?? 0) - pt.wx, (n.y ?? 0) - pt.wy) <= hitRadius);
     if (!hit) return;
 
     sfx.playUiClick();
@@ -1224,6 +1401,10 @@ export function mountGenericStrategicCampaignView(
     renderUi();
   };
 
+  canvas.addEventListener('mousedown', onCanvasMouseDown);
+  window.addEventListener('mousemove', onCanvasMouseMove);
+  window.addEventListener('mouseup', onCanvasMouseUp);
+  canvas.addEventListener('wheel', onCanvasWheel, { passive: false });
   canvas.addEventListener('click', onCanvasClick);
 
   const enterCampaignShell = () => {
@@ -1280,6 +1461,10 @@ export function mountGenericStrategicCampaignView(
 
   return () => {
     frontpageCleanup?.();
+    canvas.removeEventListener('mousedown', onCanvasMouseDown);
+    window.removeEventListener('mousemove', onCanvasMouseMove);
+    window.removeEventListener('mouseup', onCanvasMouseUp);
+    canvas.removeEventListener('wheel', onCanvasWheel);
     canvas.removeEventListener('click', onCanvasClick);
     activeBattleCleanup?.();
     bgm.stop();

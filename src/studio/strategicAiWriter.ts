@@ -525,6 +525,31 @@ export function normalizeStrategicLlmCandidate(
     };
   });
 
+  // Auto-normalize node coordinates into [55..665] x [45..355] if LLM produced out-of-bounds coordinates
+  if (nodes.length > 0) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    if (minX < 28 || maxX > 692 || minY < 28 || maxY > 372) {
+      const spanX = Math.max(1, maxX - minX);
+      const spanY = Math.max(1, maxY - minY);
+      const scale = Math.min(610 / spanX, 310 / spanY);
+      const offX = (720 - spanX * scale) / 2;
+      const offY = (400 - spanY * scale) / 2;
+      for (const n of nodes) {
+        n.x = Math.round(offX + (n.x - minX) * scale);
+        n.y = Math.round(offY + (n.y - minY) * scale);
+      }
+    }
+  }
+
   const adjSets: Array<Set<number>> = regions.map(() => new Set<number>());
   const rawAdj = Array.isArray(rawGraph.adjacency) ? rawGraph.adjacency : [];
   for (let u = 0; u < Math.min(rawAdj.length, regions.length); u += 1) {
