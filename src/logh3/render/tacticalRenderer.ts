@@ -826,11 +826,12 @@ function drawVisualEffects(
     const py = by + bh - pSize - 12;
     const pPad = 14;
 
-    // Left portrait (attacker)
+    // Left portrait (attacker: named admiral, or faction generic admiral for fortress/planet)
+    const atkFaction: Logh3FactionId = primaryCutin.attackerFaction ?? 0;
     const atkPortrait =
       !isFortress && primaryCutin.attackerAdmiralId !== undefined
-        ? assets?.getAdmiralPortrait(primaryCutin.attackerAdmiralId, primaryCutin.attackerFaction ?? 0)
-        : null;
+        ? assets?.getAdmiralPortrait(primaryCutin.attackerAdmiralId, atkFaction)
+        : assets?.getDefaultAdmiralPortrait(atkFaction);
     ctx.fillStyle = 'rgba(8, 14, 28, 0.92)';
     ctx.fillRect(bx + pPad, py, pSize, pSize);
     if (atkPortrait && atkPortrait.naturalWidth > 0) {
@@ -842,15 +843,16 @@ function drawVisualEffects(
       ctx.textAlign = 'center';
       ctx.fillText(atkGlyph, bx + pPad + pSize / 2, py + pSize / 2 + 10);
     }
-    ctx.strokeStyle = primaryCutin.attackerFaction === 1 ? '#ff9f68' : '#f5d78e';
+    ctx.strokeStyle = atkFaction === 1 ? '#ff9f68' : '#f5d78e';
     ctx.lineWidth = 2;
     ctx.strokeRect(bx + pPad, py, pSize, pSize);
 
-    // Right portrait (defender)
+    // Right portrait (defender: named admiral, or faction generic admiral for fortress/planet)
+    const defFaction: Logh3FactionId = primaryCutin.defenderFaction ?? (atkFaction === 0 ? 1 : 0);
     const defPortrait =
       primaryCutin.defenderAdmiralId !== undefined
-        ? assets?.getAdmiralPortrait(primaryCutin.defenderAdmiralId, primaryCutin.defenderFaction ?? 1)
-        : null;
+        ? assets?.getAdmiralPortrait(primaryCutin.defenderAdmiralId, defFaction)
+        : assets?.getDefaultAdmiralPortrait(defFaction);
     const rightPx = bx + bw - pPad - pSize;
     ctx.fillStyle = 'rgba(8, 14, 28, 0.92)';
     ctx.fillRect(rightPx, py, pSize, pSize);

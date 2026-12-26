@@ -72,12 +72,14 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   const bgm = new BgmPlayer();
   const bgmPack = createLogh3BgmPack();
   const assetLoader = new Logh3AssetLoader('');
-  // Preload all 5 cut-in backdrops immediately so turn-1 volleys render with zero pop-in
+  // Preload all 5 cut-in backdrops & generic faction portraits so turn-1 volleys render with zero pop-in
   assetLoader.getCutinSprite('attack', 0);
   assetLoader.getCutinSprite('attack', 1);
   assetLoader.getCutinSprite('defend', 0);
   assetLoader.getCutinSprite('defend', 1);
   assetLoader.getCutinSprite('fortress_gun', 0);
+  assetLoader.getDefaultAdmiralPortrait(0);
+  assetLoader.getDefaultAdmiralPortrait(1);
   const sfx = new Logh3SfxPlayer();
   let currentBgmContext: 'battle' | 'climax' | 'victory' | 'defeat' = 'battle';
   let customBgmReady = false;
@@ -144,6 +146,26 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
         const defFleet =
           engine.fleets.find((f) => f.id === ev.targetFleetId) ??
           engine.fleets.find((f) => f.name === ev.defenderName);
+        const atkSite = !atkFleet
+          ? engine.sites.find((s) => s.name === ev.attackerName)
+          : undefined;
+        const defSite = !defFleet
+          ? engine.sites.find((s) => s.name === ev.defenderName)
+          : undefined;
+        const resolvedAtkFaction: Logh3FactionId =
+          atkFleet?.faction ??
+          (atkSite?.owner === 0 || atkSite?.owner === 1
+            ? atkSite.owner
+            : defFleet?.faction === 0
+              ? 1
+              : 0);
+        const resolvedDefFaction: Logh3FactionId =
+          defFleet?.faction ??
+          (defSite?.owner === 0 || defSite?.owner === 1
+            ? defSite.owner
+            : resolvedAtkFaction === 0
+              ? 1
+              : 0);
         if (ev.kind === 'fortress_gun' && bgmEnabled && currentBgmContext === 'battle') {
           currentBgmContext = 'climax';
           bgm.playForContext(bgmPack, 'climax');
@@ -159,8 +181,8 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
             toY: ev.toY,
             attackerName: ev.attackerName ?? '攻擊方',
             defenderName: ev.defenderName,
-            attackerFaction: atkFleet?.faction,
-            defenderFaction: defFleet?.faction,
+            attackerFaction: resolvedAtkFaction,
+            defenderFaction: resolvedDefFaction,
             attackerAdmiralId: atkFleet?.admiral.id,
             defenderAdmiralId: defFleet?.admiral.id,
             weaponTag: ev.weaponTag,
@@ -296,12 +318,62 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   const canvas = h('canvas', { className: 'logh3-canvas' }) as HTMLCanvasElement;
   canvas.style.cssText = 'display:block;width:100%;height:100%;cursor:crosshair;';
-  canvasWrap.appendChild(canvas);
+
+  let sideCollapsed = false;
+  let sideWidthPx = 310;
+  let resizingSide = false;
+  let resizeStartX = 0;
+  let resizeStartW = sideWidthPx;
+
+  const btnExpandSide = h('button', { type: 'button' }, '◀ 展開戰術卡') as HTMLButtonElement;
+  btnExpandSide.style.cssText =
+    'position:absolute;top:12px;right:12px;z-index:12;display:none;padding:6px 11px;' +
+    'border:1px solid #f5d78e;border-radius:6px;background:rgba(12,22,42,0.92);color:#f5d78e;' +
+    'font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.45);';
+  canvasWrap.append(canvas, btnExpandSide);
+
+  // Draggable resize sash between battlefield canvas and right tactical panel
+  const resizeHandle = h('div', { title: '拖曳調整戰術卡寬度（雙擊重設）' });
+  resizeHandle.style.cssText =
+    'width:6px;flex:0 0 6px;cursor:col-resize;background:rgba(85,126,170,0.42);' +
+    'border-left:1px solid rgba(201,161,74,0.35);transition:background 0.15s;';
 
   const sidePanel = h('aside', { className: 'logh3-side' });
+  const applySideLayout = () => {
+    const clampedW = Math.max(220, Math.min(540, Math.round(sideWidthPx)));
+    sideWidthPx = clampedW;
+    if (sideCollapsed) {
+      sidePanel.style.display = 'none';
+      resizeHandle.style.display = 'none';
+      btnExpandSide.style.display = 'block';
+    } else {
+      sidePanel.style.display = 'flex';
+      sidePanel.style.width = `${clampedW}px`;
+      resizeHandle.style.display = 'block';
+      btnExpandSide.style.display = 'none';
+    }
+  };
   sidePanel.style.cssText =
-    'width:clamp(260px, 26vw, 320px);flex:0 0 auto;box-sizing:border-box;' +
-    'display:flex;flex-direction:column;gap:10px;padding:12px;border-left:2px solid #557eaa;overflow-y:auto;font-size:13px;';
+    `width:${sideWidthPx}px;flex:0 0 auto;box-sizing:border-box;` +
+    'display:flex;flex-direction:column;gap:10px;padding:12px;overflow-y:auto;font-size:13px;';
+
+  const sideControlBar = h('div', {});
+  sideControlBar.style.cssText =
+    'flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:6px;' +
+    'padding-bottom:6px;border-bottom:1px solid rgba(201,161,74,0.35);';
+  const sideTitleLbl = h('span', { style: 'font-size:12px;font-weight:700;color:#f5d78e;' }, '戰術指揮卡');
+  const sideBtnGroup = h('div', { style: 'display:flex;align-items:center;gap:4px;' });
+  const btnSideNarrow = h('button', { type: 'button', title: '縮小寬度' }, '−') as HTMLButtonElement;
+  const btnSideWide = h('button', { type: 'button', title: '放大寬度' }, '＋') as HTMLButtonElement;
+  const btnCollapseSide = h('button', { type: 'button', title: '收合右側戰術卡' }, '收合 ▶') as HTMLButtonElement;
+  const miniSideBtnCss =
+    'padding:2px 7px;font-size:11px;border:1px solid rgba(245,215,142,0.45);border-radius:4px;' +
+    'background:rgba(20,36,64,0.88);color:#f5d78e;cursor:pointer;';
+  btnSideNarrow.style.cssText = miniSideBtnCss;
+  btnSideWide.style.cssText = miniSideBtnCss;
+  btnCollapseSide.style.cssText = miniSideBtnCss;
+  sideBtnGroup.append(btnSideNarrow, btnSideWide, btnCollapseSide);
+  sideControlBar.append(sideTitleLbl, sideBtnGroup);
 
   let rosterCollapsed = false;
   const myFleetSection = h('div', {});
@@ -330,8 +402,9 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   logBox.style.cssText =
     'flex:1 0 120px;min-height:120px;overflow-y:auto;border-top:1px solid rgba(255,255,255,0.2);padding-top:8px;';
 
-  sidePanel.append(myFleetSection, fleetBox, orderRow, hintBox, logBox);
-  bodyRow.append(canvasWrap, sidePanel);
+  sidePanel.append(sideControlBar, myFleetSection, fleetBox, orderRow, hintBox, logBox);
+  bodyRow.append(canvasWrap, resizeHandle, sidePanel);
+  applySideLayout();
   shell.append(topBar, bodyRow);
   root.replaceChildren(shell);
 
@@ -907,6 +980,12 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   };
 
   const onMouseMove = (ev: MouseEvent) => {
+    if (resizingSide) {
+      sideWidthPx = resizeStartW + (resizeStartX - ev.clientX);
+      applySideLayout();
+      draw();
+      return;
+    }
     if (!dragging) return;
     camera.centerX = dragCamX - (ev.clientX - dragStartX) / camera.zoom;
     camera.centerY = dragCamY - (ev.clientY - dragStartY) / camera.zoom;
@@ -915,7 +994,49 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   const onMouseUp = () => {
     dragging = false;
+    if (resizingSide) {
+      resizingSide = false;
+      resizeHandle.style.background = 'rgba(85,126,170,0.42)';
+    }
   };
+
+  btnCollapseSide.addEventListener('click', () => {
+    sideCollapsed = true;
+    applySideLayout();
+    draw();
+  });
+
+  btnExpandSide.addEventListener('click', () => {
+    sideCollapsed = false;
+    applySideLayout();
+    draw();
+  });
+
+  btnSideNarrow.addEventListener('click', () => {
+    sideWidthPx -= 45;
+    applySideLayout();
+    draw();
+  });
+
+  btnSideWide.addEventListener('click', () => {
+    sideWidthPx += 45;
+    applySideLayout();
+    draw();
+  });
+
+  resizeHandle.addEventListener('mousedown', (ev: MouseEvent) => {
+    ev.preventDefault();
+    resizingSide = true;
+    resizeStartX = ev.clientX;
+    resizeStartW = sideWidthPx;
+    resizeHandle.style.background = 'rgba(245,215,142,0.75)';
+  });
+
+  resizeHandle.addEventListener('dblclick', () => {
+    sideWidthPx = 310;
+    applySideLayout();
+    draw();
+  });
 
   const onWheel = (ev: WheelEvent) => {
     ev.preventDefault();

@@ -79,14 +79,18 @@ export class Logh3AssetLoader {
     return null;
   }
 
-  public getAdmiralPortrait(admiralId: number, faction: Logh3FactionId): HTMLImageElement | null {
-    const specific = this.getImage(portraitAssetPath(admiralId));
-    if (specific) return specific;
+  public getDefaultAdmiralPortrait(faction: Logh3FactionId): HTMLImageElement | null {
     const fallbackPath =
       faction === 0
         ? '/assets/logh3/portraits/admiral_default_empire.png'
         : '/assets/logh3/portraits/admiral_default_alliance.png';
     return this.getImage(fallbackPath);
+  }
+
+  public getAdmiralPortrait(admiralId: number, faction: Logh3FactionId): HTMLImageElement | null {
+    const specific = this.getImage(portraitAssetPath(admiralId));
+    if (specific) return specific;
+    return this.getDefaultAdmiralPortrait(faction);
   }
 
   public getShipSprite(faction: Logh3FactionId, shipCode: string): HTMLImageElement | null {
