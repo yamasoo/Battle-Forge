@@ -8,8 +8,10 @@ import {
 import { clearChildren, h } from '../../ui/dom';
 import {
   fetchCsContext,
+  fetchCsKbs,
   fetchNsBookContext,
   fetchNsBooks,
+  type CsKbBrief,
   type NsBookBrief,
 } from '../integrations';
 import type { StudioServiceEndpoints } from '../services';
@@ -38,12 +40,15 @@ export interface StrategicEditorContext {
   onJob?: (title: string, status: 'ok' | 'warn' | 'err', detail: string) => void;
 }
 
-let activeSubTab: StrategicSubTab = 'map';
+let activeSubTab: StrategicSubTab = 'ai';
 let selectedRegionIdx = 0;
 let selectedScenarioIdx = 0;
 let kbText = '';
 let kbSourceNote = '';
 let csQuery = '';
+let csKbsCache: CsKbBrief[] = [];
+let csAutoScanAttempted = false;
+let selectedCsKbId = '';
 let nsBooksCache: NsBookBrief[] = [];
 let selectedNsBookId = '';
 let aiGenre: StrategicPresetGenre = 'logh_dual';
@@ -247,13 +252,13 @@ export function renderStrategicEditor(root: HTMLElement, ctx: StrategicEditorCon
     ),
   );
 
-  // Sub-tab bar
+  // Sub-tab bar (workflow order: Knowledge/AI first → Map → Regions → Commanders → Scenarios)
   const tabs: Array<{ id: StrategicSubTab; label: string }> = [
-    { id: 'map', label: '① 星圖／州郡拓撲' },
-    { id: 'regions', label: '② 領地與據點表' },
-    { id: 'commanders', label: '③ 將領花名冊' },
-    { id: 'scenarios', label: '④ 時期劇本與陣位' },
-    { id: 'ai', label: '⑤ AI 方針與知識庫 LLM 生成' },
+    { id: 'ai', label: '① 知識庫與 AI 生成' },
+    { id: 'map', label: '② 星圖／州郡拓撲' },
+    { id: 'regions', label: '③ 領地與據點表' },
+    { id: 'commanders', label: '④ 將領花名冊' },
+    { id: 'scenarios', label: '⑤ 時期劇本與陣位' },
   ];
 
   root.append(
@@ -1128,7 +1133,7 @@ function renderAiAndDoctrineTab(
     h(
       'div',
       { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' } },
-      h('div', { className: 'card-title', style: { margin: '0' } }, `AI 戰略方針路線（${pack.doctrines.length} 條）`),
+      h('div', { className: 'card-title', style: { margin: '0' } }, `步驟 3：AI 戰略方針路線微調（${pack.doctrines.length} 條）`),
       h(
         'button',
         {
@@ -1207,10 +1212,48 @@ function renderAiAndDoctrineTab(
     ),
   );
 
-  // 2. Knowledge Base mount card (CS + NS + local Markdown/TXT)
+  // Auto-scan CS KBs once on first open so dropdown is ready immediately when CS (:8020) is online
+  if (!csAutoScanAttempted && csKbsCache.length === 0) {
+    csAutoScanAttempted = true;
+    void fetchCsKbs(ctx.endpoints.csUrl).then((list) => {
+      if (list.online && list.kbs.length > 0) {
+        csKbsCache = list.kbs;
+        if (!selectedCsKbId) {
+          const indexed = list.kbs.find((k) => k.chunksCount > 0);
+          if (indexed) selectedCsKbId = indexed.id;
+        }
+        rerender();
+      }
+    });
+  }
+
+  // 1. Knowledge Base mount card (CS + NS + local Markdown/TXT)
+  const csKbSelect = h('select', {
+    className: 'select',
+    style: { width: 'auto', minWidth: '200px' },
+    onChange: (e: Event) => (selectedCsKbId = (e.target as HTMLSelectElement).value),
+  }) as HTMLSelectElement;
+  if (csKbsCache.length === 0) {
+    csKbSelect.append(h('option', { value: '' }, '（點擊掃描 CS 知識庫，或直接輸入關鍵字）'));
+  } else {
+    csKbSelect.append(
+      h('option', { value: '', selected: !selectedCsKbId ? true : undefined }, '（全部 CS 知識庫跨庫檢索）'),
+    );
+    for (const k of csKbsCache) {
+      const statText = k.chunksCount > 0 ? `${k.filesCount} 檔 · ${k.chunksCount} 段` : '尚未建立索引';
+      csKbSelect.append(
+        h(
+          'option',
+          { value: k.id, selected: k.id === selectedCsKbId ? true : undefined },
+          `${k.name}（${statText}）`,
+        ),
+      );
+    }
+  }
+
   const nsBookSelect = h('select', {
     className: 'select',
-    style: { width: 'auto' },
+    style: { width: 'auto', minWidth: '180px' },
     onChange: (e: Event) => (selectedNsBookId = (e.target as HTMLSelectElement).value),
   }) as HTMLSelectElement;
   if (nsBooksCache.length === 0) {
@@ -1235,35 +1278,63 @@ function renderAiAndDoctrineTab(
   const kbCard = h(
     'div',
     { className: 'card', style: { marginBottom: '12px' } },
-    h('div', { className: 'card-title' }, '知識庫掛載（CS 知識庫 ／ Novel Studio 書庫 ／ 本地 Markdown）'),
+    h('div', { className: 'card-title' }, '步驟 1：掛載知識庫（CS 知識庫 ／ Novel Studio 書庫 ／ 本地 Markdown）'),
+    // Row 1: Chat Studio KB
     h(
       'div',
-      { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+      { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '8px' } },
+      h(
+        'button',
+        {
+          className: 'btn btn-sm',
+          onClick: async () => {
+            const list = await fetchCsKbs(ctx.endpoints.csUrl);
+            if (!list.online || list.kbs.length === 0) {
+              ctx.onToast(list.error || '未找到線上 CS 知識庫（請確認 CS 已啟動於 :8020）');
+              return;
+            }
+            csKbsCache = list.kbs;
+            if (!selectedCsKbId) {
+              const indexed = list.kbs.find((k) => k.chunksCount > 0);
+              selectedCsKbId = indexed ? indexed.id : list.kbs[0].id;
+            }
+            ctx.onToast(`已掃描 ${list.kbs.length} 個 CS 知識庫`);
+            rerender();
+          },
+        },
+        '🔄 掃描 CS 知識庫',
+      ),
+      csKbSelect,
       h('input', {
         className: 'input',
-        style: { width: '200px' },
-        placeholder: 'CS 檢索關鍵字（可留空）',
+        style: { width: '190px' },
+        placeholder: '檢索關鍵字（留空取精華段落）',
         value: csQuery,
         onInput: (e: Event) => (csQuery = (e.target as HTMLInputElement).value),
       }),
       h(
         'button',
         {
-          className: 'btn btn-sm',
+          className: 'btn btn-primary btn-sm',
           onClick: async () => {
-            const res = await fetchCsContext(ctx.endpoints.csUrl, csQuery);
+            const res = await fetchCsContext(ctx.endpoints.csUrl, csQuery, selectedCsKbId);
             if (!res.ok) {
               ctx.onToast(res.error || 'CS 知識庫讀取失敗');
               return;
             }
             kbText = res.context;
-            kbSourceNote = `已掛載 CS（${res.sources.join('、')}，${res.context.length} 字）`;
+            kbSourceNote = `已掛載 CS（${res.sources.join('、')}，共 ${res.context.length} 字）`;
             ctx.onToast(kbSourceNote);
             rerender();
           },
         },
-        '📚 掛載 CS 知識庫',
+        '📚 載入 CS 知識庫',
       ),
+    ),
+    // Row 2: Novel Studio Books
+    h(
+      'div',
+      { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
       h(
         'button',
         {
@@ -1298,7 +1369,7 @@ function renderAiAndDoctrineTab(
               return;
             }
             kbText = res.context;
-            kbSourceNote = `已掛載 NS 書庫（${res.sources.join('、')}，${res.context.length} 字）`;
+            kbSourceNote = `已掛載 NS 書庫（${res.sources.join('、')}，共 ${res.context.length} 字）`;
             ctx.onToast(kbSourceNote);
             rerender();
           },
@@ -1365,8 +1436,8 @@ function renderAiAndDoctrineTab(
 
   const llmCard = h(
     'div',
-    { className: 'card' },
-    h('div', { className: 'card-title' }, `LLM 分模組大戰略生成（最多 ${STRATEGIC_AI_MAX_REPAIR_ROUNDS} 輪 Schema 自動修復）`),
+    { className: 'card', style: { marginBottom: '12px' } },
+    h('div', { className: 'card-title' }, `步驟 2：LLM 分模組大戰略生成（最多 ${STRATEGIC_AI_MAX_REPAIR_ROUNDS} 輪 Schema 自動修復）`),
     h(
       'div',
       { className: 'form-grid' },
@@ -1459,19 +1530,27 @@ function renderAiAndDoctrineTab(
                 knowledgeContext: kbText.trim() || undefined,
               },
               async (prompt, previousErrors) => {
-                const res = await fetch('./api/llm/generate', {
+                const res = await fetch('./api/ai/llm-complete', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     providerId: ctx.aiProviderId || undefined,
                     prompt,
+                    systemPrompt:
+                      '你是 Battle-Forge 大戰略劇本設計師。請嚴格輸出合法 JSON，不要包含 Markdown 說明或額外文字。',
                     previousErrors,
                   }),
                 });
                 if (!res.ok) throw new Error(`LLM 伺服器回應 HTTP ${res.status}`);
-                const data = (await res.json()) as { ok?: boolean; text?: string; error?: string };
-                if (!data.ok || !data.text) throw new Error(data.error || 'LLM 未回傳內容');
-                return data.text;
+                const data = (await res.json()) as {
+                  ok?: boolean;
+                  content?: string;
+                  text?: string;
+                  error?: string;
+                };
+                const out = data.content || data.text || '';
+                if (!data.ok || !out) throw new Error(data.error || 'LLM 未回傳內容');
+                return out;
               },
             );
             rerender();
@@ -1508,5 +1587,5 @@ function renderAiAndDoctrineTab(
     draftBox,
   );
 
-  container.append(doctrineCard, kbCard, llmCard);
+  container.append(kbCard, llmCard, doctrineCard);
 }

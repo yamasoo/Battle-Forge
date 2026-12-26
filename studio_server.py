@@ -89,7 +89,9 @@ class NsBookContextRequest(BaseModel):
 class CsContextRequest(BaseModel):
     baseUrl: str
     query: str = ""
+    kbId: str = ""
     collection: str = ""
+    limit: int = 16
 
 
 class LocalLlmRequest(BaseModel):
@@ -771,72 +773,193 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
             )
         return JSONResponse({"ok": True, "context": combined, "sources": sources, "error": ""})
 
+    @app.post("/api/integrations/cs-kbs")
+    def api_integrations_cs_kbs(req: SingleServiceRequest) -> JSONResponse:
+        ok, data, err = _http_get_json_loopback(req.baseUrl, "/api/kb", 3.0)
+        if not ok:
+            return JSONResponse({"ok": False, "online": False, "kbs": [], "error": err})
+        raw_items = data.get("items") if isinstance(data, dict) else data
+        if not isinstance(raw_items, list):
+            raw_items = []
+        kbs: list[dict[str, Any]] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            kb_id = str(item.get("id") or "").strip()
+            if not kb_id:
+                continue
+            stats = item.get("stats") if isinstance(item.get("stats"), dict) else {}
+            files = item.get("files") if isinstance(item.get("files"), list) else []
+            kbs.append(
+                {
+                    "id": kb_id,
+                    "name": str(item.get("name") or kb_id),
+                    "description": str(item.get("description") or ""),
+                    "filesCount": int(stats.get("files") or len(files) or 0),
+                    "chunksCount": int(stats.get("chunks") or 0),
+                }
+            )
+        return JSONResponse({"ok": True, "online": True, "kbs": kbs, "error": ""})
+
     @app.post("/api/integrations/cs-context")
     def api_integrations_cs_context(req: CsContextRequest) -> JSONResponse:
         clean_base = validate_loopback_url(req.baseUrl)
         query = req.query.strip()
-        collection = req.collection.strip()
+        kb_id = (req.kbId or req.collection or "").strip()
+        limit = max(4, min(40, int(req.limit or 16)))
+
         sections: list[str] = []
         sources: list[str] = []
+        seen_texts: set[str] = set()
 
-        def _extract_cs_text(obj: Any, depth: int = 0) -> list[str]:
-            if depth > 4 or obj is None:
-                return []
-            if isinstance(obj, str):
-                s = obj.strip()
-                return [s] if len(s) >= 8 else []
-            if isinstance(obj, list):
-                out: list[str] = []
-                for item in obj[:25]:
-                    out.extend(_extract_cs_text(item, depth + 1))
-                return out
-            if isinstance(obj, dict):
-                out: list[str] = []
-                for k, v in obj.items():
-                    if k in {
-                        "content", "text", "body", "summary", "snippet", "description",
-                        "title", "name", "markdown", "knowledge", "kb", "items",
-                        "results", "documents", "docs", "entries", "collections",
-                    }:
-                        if isinstance(v, str) and v.strip():
-                            out.append(f"[{k}] {v.strip()}")
-                        else:
-                            out.extend(_extract_cs_text(v, depth + 1))
-                return out
-            return []
+        def _is_substantial_chunk(text: str) -> bool:
+            s = text.strip()
+            if len(s) < 28:
+                return False
+            # Skip pure markdown headings like "## 歷史記載" or "## 参考文献"
+            non_heading = [ln for ln in s.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+            return len("".join(non_heading)) >= 20
 
-        q_enc = urllib.parse.quote(query, safe="")
-        c_enc = urllib.parse.quote(collection, safe="")
-        candidate_paths = []
-        if query:
-            candidate_paths.append(("CS 知識庫檢索", f"/api/kb/search?q={q_enc}" + (f"&collection={c_enc}" if c_enc else "")))
-            candidate_paths.append(("CS 知識查詢", f"/api/knowledge/search?q={q_enc}"))
-        candidate_paths.extend(
-            [
-                ("CS 知識庫清單", "/api/kb"),
-                ("CS 知識文件", "/api/knowledge"),
-                ("CS 專案資料", "/api/projects"),
-            ]
-        )
-
-        for label, path in candidate_paths:
-            ok, data, _ = _http_get_json_loopback(clean_base, path, 2.5)
-            if ok and data is not None:
-                chunks = _extract_cs_text(data)
-                if chunks:
-                    sources.append(f"{label} ({path})")
-                    sections.append(f"### {label}\n" + "\n".join(chunks[:30]))
-                    if len("\n\n".join(sections)) >= 4500:
+        def _append_entries(label: str, entries: list[dict[str, Any]], max_items: int = 16) -> int:
+            added: list[str] = []
+            fallback: list[str] = []
+            # Diversify across source files when loading chunks
+            per_file: dict[str, int] = {}
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                text = str(entry.get("text") or entry.get("content") or entry.get("snippet") or "").strip()
+                if not text:
+                    continue
+                sig = text[:120]
+                if sig in seen_texts:
+                    continue
+                title = str(entry.get("title") or entry.get("source") or entry.get("kb_name") or "").strip()
+                kb_name = str(entry.get("kb_name") or "").strip()
+                head = f"[{kb_name} / {title}]" if kb_name and title else (f"[{title}]" if title else "")
+                formatted = f"{head}\n{text}" if head else text
+                file_key = title.split("›")[0].strip() if "›" in title else title
+                if _is_substantial_chunk(text):
+                    if file_key and per_file.get(file_key, 0) >= 4:
+                        fallback.append(formatted)
+                        continue
+                    seen_texts.add(sig)
+                    if file_key:
+                        per_file[file_key] = per_file.get(file_key, 0) + 1
+                    added.append(formatted)
+                    if len(added) >= max_items:
                         break
+                elif len(text) >= 8:
+                    fallback.append(formatted)
 
-        combined = "\n\n".join(sections)[:6000]
+            if len(added) < 3 and fallback:
+                for fb in fallback:
+                    if len(added) >= max_items:
+                        break
+                    added.append(fb)
+
+            if added:
+                sources.append(label)
+                sections.append(f"### {label}\n" + "\n\n".join(added))
+            return len(added)
+
+        # Fetch KB list once so we can resolve KB names (e.g. user typed "明末" without picking dropdown)
+        kb_items: list[dict[str, Any]] = []
+        kb_ok, kb_data, _ = _http_get_json_loopback(clean_base, "/api/kb", 2.5)
+        if kb_ok and isinstance(kb_data, dict) and isinstance(kb_data.get("items"), list):
+            kb_items = [x for x in kb_data["items"] if isinstance(x, dict)]
+
+        matched_kb: dict[str, Any] | None = None
+        if kb_id:
+            matched_kb = next((k for k in kb_items if str(k.get("id") or "") == kb_id), None)
+        elif query and kb_items:
+            q_lower = query.lower()
+            matched_kb = next(
+                (k for k in kb_items if str(k.get("name") or "").strip().lower() == q_lower),
+                None,
+            ) or next(
+                (
+                    k
+                    for k in kb_items
+                    if q_lower in str(k.get("name") or "").strip().lower()
+                    and int((k.get("stats") or {}).get("chunks") or 0) > 0
+                ),
+                None,
+            )
+            if matched_kb:
+                kb_id = str(matched_kb.get("id") or "")
+
+        kb_label = str(matched_kb.get("name") or kb_id) if matched_kb else (kb_id or "全部知識庫")
+        q_enc = urllib.parse.quote(query, safe="")
+        id_enc = urllib.parse.quote(kb_id, safe="")
+
+        if kb_id:
+            # 1. If user gave a keyword different from just the KB name, run targeted search first
+            is_just_kb_name = bool(
+                matched_kb and query and query.lower() == str(matched_kb.get("name") or "").strip().lower()
+            )
+            if query and not is_just_kb_name:
+                ok_s, data_s, _ = _http_get_json_loopback(
+                    clean_base, f"/api/kb/search?q={q_enc}&ids={id_enc}&k={limit}", 3.0
+                )
+                if ok_s and isinstance(data_s, dict) and isinstance(data_s.get("hits"), list):
+                    _append_entries(f"CS 知識庫「{kb_label}」檢索：{query}", data_s["hits"], max_items=limit)
+
+            # 2. Load representative chunks directly from the selected KB (especially when query is empty or matched KB name)
+            if len("\n\n".join(sections)) < 3500:
+                chunk_path = f"/api/kb/{id_enc}/chunks?limit=40"
+                if query and not is_just_kb_name:
+                    chunk_path += f"&q={q_enc}"
+                ok_c, data_c, _ = _http_get_json_loopback(clean_base, chunk_path, 3.0)
+                items_c = data_c.get("items") if isinstance(data_c, dict) else []
+                if ok_c and isinstance(items_c, list) and items_c:
+                    _append_entries(f"CS 知識庫「{kb_label}」段落內容", items_c, max_items=limit)
+                elif query and not is_just_kb_name:
+                    # Fallback to general chunks of this KB if keyword substring didn't match chunk filter
+                    ok_c2, data_c2, _ = _http_get_json_loopback(
+                        clean_base, f"/api/kb/{id_enc}/chunks?limit=30", 3.0
+                    )
+                    items_c2 = data_c2.get("items") if isinstance(data_c2, dict) else []
+                    if ok_c2 and isinstance(items_c2, list) and items_c2:
+                        _append_entries(f"CS 知識庫「{kb_label}」精選段落", items_c2, max_items=12)
+        elif query:
+            # Cross-KB full-text / vector search
+            ok_s, data_s, _ = _http_get_json_loopback(
+                clean_base, f"/api/kb/search?q={q_enc}&k={limit}", 3.0
+            )
+            if ok_s and isinstance(data_s, dict) and isinstance(data_s.get("hits"), list):
+                _append_entries(f"CS 跨知識庫檢索：{query}", data_s["hits"], max_items=limit)
+        else:
+            if not kb_ok:
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "context": "",
+                        "sources": [],
+                        "error": "無法連線至 CS 服務（請確認 Chat Studio 已啟動於 :8020）。",
+                    }
+                )
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "context": "",
+                    "sources": [],
+                    "error": "請先從下拉選單選擇一個 CS 知識庫（如「明末」），或輸入檢索關鍵字。",
+                }
+            )
+
+        combined = "\n\n".join(sections)[:6500]
         if not combined:
             return JSONResponse(
                 {
                     "ok": False,
                     "context": "",
                     "sources": [],
-                    "error": "未從 CS 服務讀取到知識庫內容（請確認 CS 已啟動於 :8020 或改掛載 NS 書庫／貼入本地知識庫）。",
+                    "error": (
+                        f"在 CS 知識庫「{kb_label}」中未找到已索引內容（請確認該知識庫在 CS 中已完成建立索引）。"
+                        if kb_ok
+                        else "未從 CS 服務讀取到知識庫內容（請確認 CS 已啟動於 :8020 或改掛載 NS 書庫／貼入本地知識庫）。"
+                    ),
                 }
             )
         return JSONResponse({"ok": True, "context": combined, "sources": sources, "error": ""})
