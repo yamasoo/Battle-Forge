@@ -46,6 +46,8 @@ export interface RealtimeHandoffOptions {
   terrain?: TerrainPatch[];
   /** Maximum realtime units spawned per strategic fleet (default: 4). */
   maxUnitsPerFleet?: number;
+  /** Optional map of strategic fleetId -> Battle-Forge DataPack.commanders ID. */
+  commanderIdsByFleetId?: Record<string, string>;
   /** Optional battle clock limit in simulated seconds. */
   timeLimitSec?: number;
 }
@@ -127,6 +129,7 @@ export function buildRealtimeScenarioFromEncounter(
           y: safePt.y,
           angleDeg,
           tag: fleet.id,
+          commanderId: opts.commanderIdsByFleetId?.[fleet.id],
         });
       });
     });

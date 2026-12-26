@@ -1,4 +1,4 @@
-import type { DataPack } from '../types';
+import type { CommanderSpec, DataPack } from '../types';
 import { BattleSimulation } from '../engine/simulation';
 import {
   applyBattleHandoffToCampaign,
@@ -85,6 +85,8 @@ export function createGenericStrategicState(
     id: f.id,
     name: f.name,
     faction: f.faction,
+    admiralId: f.admiralId ?? null,
+    adjutantId: f.adjutantId ?? null,
     regionId: f.regionId,
     previousRegionId: f.regionId,
     destinationRegionId: f.destinationRegionId,
@@ -162,8 +164,13 @@ export function stepGenericStrategicMonth(
     }
   }
 
-  // 2. March & detect encounters
+  // 2. March & detect encounters (keep assigned commanders travelling with their armies)
   const encounters = stepStrategicFleetMovements(state.pack.graph, state.fleets);
+  for (const fl of state.fleets) {
+    if (!fl.alive || fl.admiralId === null || fl.admiralId === undefined) continue;
+    const cmd = state.pack.commanders.find((c) => c.id === fl.admiralId && c.alive);
+    if (cmd) cmd.regionId = fl.regionId;
+  }
   const contested: StrategicEncounter[] = [];
 
   for (const enc of encounters) {
@@ -261,20 +268,55 @@ export function prepareRealtimeBattleForEncounter(
     encounter.factions.find((f) => f !== blueFactionId) ??
     (blueFactionId === 0 ? 1 : 0);
 
+  // Map each strategic fleet's assigned commander (5-stat or 10-stat) into BF CommanderSpec buffs
+  const battlePack: DataPack = {
+    ...tacticalPack,
+    commanders: { ...(tacticalPack.commanders ?? {}) },
+  };
+  const commanderIdsByFleetId: Record<string, string> = {};
+  const clampStat = (v: number) => Math.max(35, Math.min(100, Math.round(v)));
+  for (const fl of encounter.fleets) {
+    if (!fl.alive || fl.admiralId === null || fl.admiralId === undefined) continue;
+    const sc = state.pack.commanders.find((c) => c.id === fl.admiralId && c.alive);
+    if (!sc) continue;
+    const side = fl.faction === blueFactionId ? 'blue' : 'red';
+    const st = sc.stats ?? {};
+    const isLogh = st.beam !== undefined || st.operation !== undefined;
+    const norm = (val: number | undefined, fb = 70) =>
+      val === undefined ? fb : isLogh ? clampStat((val / 130) * 100) : clampStat(val);
+    const bfCmdId = `strat_cmd_${sc.id}_${side}`;
+    const spec: CommanderSpec = {
+      id: bfCmdId,
+      name: sc.name,
+      title: sc.flagshipOrTitle || '軍團主將',
+      tier: 'division',
+      faction: side,
+      leadership: norm(st.leadership, 72),
+      command: norm(st.int ?? st.operation ?? st.leadership, 70),
+      attack: norm(st.war ?? st.beam ?? st.missile, 70),
+      defense: norm(st.defense ?? st.pol ?? st.leadership, 70),
+      mobility: norm(st.movement ?? st.war ?? st.leadership, 70),
+      melee: norm(st.war ?? st.occupation, 70),
+    };
+    battlePack.commanders![bfCmdId] = spec;
+    commanderIdsByFleetId[fl.id] = bfCmdId;
+  }
+
   const ctx = buildRealtimeScenarioFromEncounter(encounter, {
-    domain: tacticalPack.rules.domain,
+    domain: battlePack.rules.domain,
     regionName: reg?.name ?? `領地 ${encounter.regionId}`,
     blueFactionId,
     redFactionId,
     defaultTemplateId: templateIds[0],
     templateIdsByKind: templateIds,
-    worldWidth: tacticalPack.rules.worldWidth,
-    worldHeight: tacticalPack.rules.worldHeight,
+    worldWidth: battlePack.rules.worldWidth,
+    worldHeight: battlePack.rules.worldHeight,
     regionMap,
+    commanderIdsByFleetId,
     timeLimitSec: maxSimSeconds,
   });
 
-  const sim = new BattleSimulation(tacticalPack, ctx.scenario, seed);
+  const sim = new BattleSimulation(battlePack, ctx.scenario, seed);
   return { ctx, sim };
 }
 
@@ -453,27 +495,51 @@ export function setRegionTaxRate(
   return { ok: true, message: msg };
 }
 
-/** Raise a brand-new army at an owned city. */
+/** Raise a brand-new army at an owned city, optionally assigning a specific commander. */
 export function recruitArmyAtRegion(
   state: GenericStrategicState,
   regionId: number,
   factionId: number,
   commanderName?: string,
+  commanderId?: number | null,
 ): StrategicActionResult & { fleet?: StrategicFleetUnit } {
   const check = checkOwnedRegionAndFunds(state, regionId, factionId, DOMESTIC_COSTS.recruitArmy);
   if (!check.ok) return check;
   state.treasury[factionId] -= DOMESTIC_COSTS.recruitArmy;
 
   const faction = state.pack.factions.find((f) => f.id === factionId);
-  const localCmd = state.pack.commanders.find(
-    (c) => c.alive && c.faction === factionId && c.regionId === regionId,
+  const busyCmdIds = new Set(
+    state.fleets
+      .filter((f) => f.alive && f.faction === factionId && f.admiralId !== null && f.admiralId !== undefined)
+      .map((f) => f.admiralId as number),
   );
-  const lead = commanderName || localCmd?.name || `${faction?.shortName ?? ''}新軍`;
+  const chosenCmd =
+    (commanderId !== undefined && commanderId !== null
+      ? state.pack.commanders.find((c) => c.id === commanderId && c.alive && c.faction === factionId)
+      : undefined) ??
+    state.pack.commanders.find(
+      (c) => c.alive && c.faction === factionId && c.regionId === regionId && !busyCmdIds.has(c.id),
+    ) ??
+    state.pack.commanders.find((c) => c.alive && c.faction === factionId && c.regionId === regionId);
+
+  if (chosenCmd) {
+    // Unassign from any previous army so one general doesn't command two armies simultaneously
+    for (const prev of state.fleets) {
+      if (prev.alive && prev.faction === factionId && prev.admiralId === chosenCmd.id) {
+        prev.admiralId = null;
+      }
+    }
+    chosenCmd.regionId = regionId;
+  }
+
+  const lead = commanderName || chosenCmd?.name || `${faction?.shortName ?? ''}新軍`;
   const seq = state.fleets.filter((f) => f.faction === factionId).length + 1;
   const fleet: StrategicFleetUnit = {
     id: `f${factionId}_army_${state.turn}_${seq}`,
     name: `${lead}${check.region.name}軍`,
     faction: factionId,
+    admiralId: chosenCmd?.id ?? null,
+    adjutantId: null,
     regionId,
     previousRegionId: regionId,
     destinationRegionId: null,
@@ -481,9 +547,70 @@ export function recruitArmyAtRegion(
     alive: true,
   };
   state.fleets.push(fleet);
-  const msg = `於 ${check.region.name} 徵兵編組新軍團「${fleet.name}」（4,400 兵）`;
+  const msg = `於 ${check.region.name} 徵兵編組新軍團「${fleet.name}」（4,400 兵${chosenCmd ? `，主將：${chosenCmd.name}` : ''}）`;
   state.events.push({ year: state.year, month: state.month, kind: 'recruit', regionId, detail: msg });
   return { ok: true, message: msg, fleet };
+}
+
+/** Assign or swap the lead commander (`admiralId`) of an owned army. */
+export function assignFleetCommander(
+  state: GenericStrategicState,
+  fleetId: string,
+  commanderId: number | null,
+  factionId: number,
+): StrategicActionResult {
+  const fleet = state.fleets.find((f) => f.id === fleetId && f.alive);
+  if (!fleet) return { ok: false, message: '找不到指定軍團。' };
+  if (fleet.faction !== factionId) return { ok: false, message: '無法任免他國軍團主將。' };
+
+  if (commanderId === null) {
+    fleet.admiralId = null;
+    const msg = `已解除「${fleet.name}」主將任命。`;
+    state.events.push({ year: state.year, month: state.month, kind: 'domestic', regionId: fleet.regionId, detail: msg });
+    return { ok: true, message: msg };
+  }
+
+  const cmd = state.pack.commanders.find((c) => c.id === commanderId && c.alive);
+  if (!cmd || cmd.faction !== factionId) {
+    return { ok: false, message: '指定武將不存在或不屬於我方勢力。' };
+  }
+
+  for (const other of state.fleets) {
+    if (other.alive && other.id !== fleet.id && other.admiralId === cmd.id) {
+      other.admiralId = null;
+    }
+  }
+  fleet.admiralId = cmd.id;
+  cmd.regionId = fleet.regionId;
+  const city = state.regions[fleet.regionId]?.name ?? `#${fleet.regionId}`;
+  const msg = `任命「${cmd.name}」為「${fleet.name}」主將（赴 ${city} 就任）`;
+  state.events.push({ year: state.year, month: state.month, kind: 'domestic', regionId: fleet.regionId, detail: msg });
+  return { ok: true, message: msg };
+}
+
+/** Transfer a living commander to another owned city (unassigning from any army at the old city). */
+export function transferCommanderToRegion(
+  state: GenericStrategicState,
+  commanderId: number,
+  targetRegionId: number,
+  factionId: number,
+): StrategicActionResult {
+  const cmd = state.pack.commanders.find((c) => c.id === commanderId && c.alive);
+  if (!cmd || cmd.faction !== factionId) return { ok: false, message: '找不到可調派的我方武將。' };
+  const target = state.regions[targetRegionId];
+  if (!target || target.owner !== factionId) return { ok: false, message: '只能將武將調派至我方已佔領城池。' };
+  if (cmd.regionId === targetRegionId) return { ok: false, message: `${cmd.name} 已在 ${target.name}。` };
+
+  for (const fl of state.fleets) {
+    if (fl.alive && fl.admiralId === cmd.id && fl.regionId !== targetRegionId) {
+      fl.admiralId = null;
+    }
+  }
+  const fromName = state.regions[cmd.regionId]?.name ?? `#${cmd.regionId}`;
+  cmd.regionId = targetRegionId;
+  const msg = `已將武將「${cmd.name}」由 ${fromName} 調派至 ${target.name}`;
+  state.events.push({ year: state.year, month: state.month, kind: 'domestic', regionId: targetRegionId, detail: msg });
+  return { ok: true, message: msg };
 }
 
 /** Reinforce an existing army stationed in an owned city. */

@@ -12,6 +12,10 @@ export interface StrategicFleetUnit {
   id: string;
   name: string;
   faction: number;
+  /** Assigned lead commander ID referencing `StrategicCampaignPack.commanders`. */
+  admiralId?: number | null;
+  /** Optional adjutant/vice commander ID. */
+  adjutantId?: number | null;
   regionId: number;
   previousRegionId: number;
   destinationRegionId: number | null;

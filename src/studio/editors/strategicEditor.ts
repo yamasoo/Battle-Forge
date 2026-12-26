@@ -1063,13 +1063,15 @@ function renderScenariosTab(
                 '＋ 新增初始部隊',
               ),
             ),
-            ...scen.fleets.map((fl) =>
-              h(
+            ...scen.fleets.map((fl) => {
+              const factionCmds = pack.commanders.filter((c) => c.faction === fl.faction);
+              const cmdList = factionCmds.length > 0 ? factionCmds : pack.commanders;
+              return h(
                 'div',
                 { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', padding: '6px 0', borderBottom: '1px solid var(--line)' } },
                 h('input', {
                   className: 'input',
-                  style: { width: '150px' },
+                  style: { width: '140px' },
                   value: fl.name,
                   onChange: (e: Event) => {
                     fl.name = (e.target as HTMLInputElement).value.trim() || fl.name;
@@ -1084,9 +1086,42 @@ function renderScenariosTab(
                     onChange: (e: Event) => {
                       fl.faction = Number((e.target as HTMLSelectElement).value);
                       commit();
+                      rerender();
                     },
                   },
                   ...pack.factions.map((f) => h('option', { value: String(f.id), selected: fl.faction === f.id ? true : undefined }, f.name)),
+                ),
+                h(
+                  'select',
+                  {
+                    className: 'select',
+                    style: { width: 'auto' },
+                    title: '主將',
+                    onChange: (e: Event) => {
+                      fl.admiralId = Number((e.target as HTMLSelectElement).value);
+                      commit();
+                    },
+                  },
+                  ...cmdList.map((c) =>
+                    h('option', { value: String(c.id), selected: fl.admiralId === c.id ? true : undefined }, `主將:${c.name}`),
+                  ),
+                ),
+                h(
+                  'select',
+                  {
+                    className: 'select',
+                    style: { width: 'auto' },
+                    title: '副將（選填）',
+                    onChange: (e: Event) => {
+                      const raw = (e.target as HTMLSelectElement).value;
+                      fl.adjutantId = raw === '' ? null : Number(raw);
+                      commit();
+                    },
+                  },
+                  h('option', { value: '', selected: fl.adjutantId === null || fl.adjutantId === undefined ? true : undefined }, '副將:(無)'),
+                  ...cmdList.map((c) =>
+                    h('option', { value: String(c.id), selected: fl.adjutantId === c.id ? true : undefined }, `副將:${c.name}`),
+                  ),
                 ),
                 h(
                   'select',
@@ -1103,7 +1138,7 @@ function renderScenariosTab(
                 ),
                 h('input', {
                   className: 'input',
-                  style: { width: '190px' },
+                  style: { width: '160px' },
                   title: '兵種數量（逗號分隔）',
                   value: fl.shipsByKind.join(','),
                   onChange: (e: Event) => {
@@ -1125,8 +1160,8 @@ function renderScenariosTab(
                   },
                   '刪除',
                 ),
-              ),
-            ),
+              );
+            }),
           )
         : h('p', { className: 'page-sub' }, '尚無時期劇本。'),
     ),

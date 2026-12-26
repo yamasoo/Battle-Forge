@@ -20,6 +20,7 @@ import { computeMonthlyTax } from '../economy';
 import { findShortestNodePath } from '../graph';
 import type { StrategicCampaignPack } from '../pack';
 import {
+  assignFleetCommander,
   commitRealtimeBattleToState,
   createGenericStrategicState,
   DOMESTIC_COSTS,
@@ -33,6 +34,7 @@ import {
   resolveEncounterWithRealtimeSim,
   setRegionTaxRate,
   stepGenericStrategicMonth,
+  transferCommanderToRegion,
   type GenericStrategicState,
 } from '../runtime';
 import { mountRealtimeBattleOverlay } from './realtimeBattleOverlay';
@@ -803,17 +805,6 @@ export function mountGenericStrategicCampaignView(
                 },
                 preferTurnBased ? '♟ 親臨戰場（5階段回合）' : '⚔ 親臨戰場（即時指揮）',
               ),
-              !preferTurnBased
-                ? h(
-                    'button',
-                    {
-                      type: 'button',
-                      style: { ...btnStyle, background: '#1e3a5f' },
-                      onClick: () => launchTurnBasedBattle(enc),
-                    },
-                    '♟ 回合制',
-                  )
-                : null,
               h(
                 'button',
                 {
@@ -901,6 +892,10 @@ export function mountGenericStrategicCampaignView(
           const isSel = fl.id === selectedFleetId;
           const totalTroops = fl.shipsByKind.reduce((a, b) => a + b, 0);
           const locName = state.regions[fl.regionId]?.name ?? `#${fl.regionId}`;
+          const leadCmd =
+            fl.admiralId !== null && fl.admiralId !== undefined
+              ? state.pack.commanders.find((c) => c.id === fl.admiralId && c.alive)
+              : undefined;
           const destName =
             fl.destinationRegionId !== null && fl.destinationRegionId !== fl.regionId
               ? ` → ${state.regions[fl.destinationRegionId]?.name ?? `#${fl.destinationRegionId}`}`
@@ -929,7 +924,7 @@ export function mountGenericStrategicCampaignView(
                   renderUi();
                 },
               },
-              `${fl.name} ｜ ${totalTroops.toLocaleString()} ｜ ${locName}${destName}`,
+              `${fl.name}${leadCmd ? `（${leadCmd.name}）` : ''} ｜ ${totalTroops.toLocaleString()} ｜ ${locName}${destName}`,
             ),
           );
         }
@@ -1014,14 +1009,54 @@ export function mountGenericStrategicCampaignView(
       }
 
       if (cityCmds.length > 0) {
+        const ownedRegions = state.regions.filter((r) => r.owner === playerFaction && r.index !== reg.index);
         cityBox.append(
-          h(
-            'div',
-            { style: { fontSize: '11px', color: '#fcd34d' } },
-            `駐守武將：${cityCmds
-              .map((c) => `${c.name}(統${c.stats.leadership ?? '-'} 武${c.stats.war ?? '-'} 智${c.stats.int ?? '-'} 政${c.stats.pol ?? '-'})`)
-              .join('、')}`,
-          ),
+          h('div', { style: { fontSize: '12px', fontWeight: '700', color: '#fcd34d', marginTop: '2px' } }, `🎖 駐守武將（${cityCmds.length}）`),
+          ...cityCmds.map((c) => {
+            const leading = state.fleets.find((f) => f.alive && f.admiralId === c.id);
+            const statStr = `統${c.stats.leadership ?? '-'} 武${c.stats.war ?? c.stats.beam ?? '-'} 智${c.stats.int ?? c.stats.operation ?? '-'} 政${c.stats.pol ?? c.stats.administration ?? '-'}`;
+            return h(
+              'div',
+              {
+                style: {
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '6px',
+                  flexWrap: 'wrap',
+                  padding: '4px 6px',
+                  borderRadius: '4px',
+                  background: 'rgba(255,255,255,0.03)',
+                  fontSize: '11px',
+                },
+              },
+              h(
+                'span',
+                { style: { color: '#fde68a' } },
+                `${c.name}（${statStr}）${leading ? ` · 領「${leading.name}」` : ''}`,
+              ),
+              isMine && c.faction === playerFaction && ownedRegions.length > 0
+                ? h(
+                    'select',
+                    {
+                      style: { ...btnStyle, padding: '2px 5px', fontSize: '11px' },
+                      'aria-label': `調派武將 ${c.name}`,
+                      onChange: (e: Event) => {
+                        const val = (e.target as HTMLSelectElement).value;
+                        if (!val) return;
+                        ensureAudioStarted();
+                        sfx.playUiClick();
+                        const res = transferCommanderToRegion(state, c.id, Number(val), playerFaction);
+                        showStatus(res.message);
+                        renderUi();
+                      },
+                    },
+                    h('option', { value: '' }, '調派至他城…'),
+                    ...ownedRegions.map((r) => h('option', { value: String(r.index) }, `→ ${r.name}`)),
+                  )
+                : null,
+            );
+          }),
         );
       }
 
@@ -1134,10 +1169,17 @@ export function mountGenericStrategicCampaignView(
 
       // Garrison fleets at this city
       if (cityFleets.length > 0) {
+        const myAllCmds = state.pack.commanders
+          .filter((c) => c.alive && c.faction === playerFaction)
+          .sort((a, b) => (a.regionId === reg.index ? 0 : 1) - (b.regionId === reg.index ? 0 : 1));
         cityBox.append(h('div', { style: { fontSize: '12px', fontWeight: '700', color: '#e6c88a' } }, `駐城軍團（${cityFleets.length}）`));
         for (const fl of cityFleets) {
           const troops = fl.shipsByKind.reduce((a, b) => a + b, 0);
           const destName = fl.destinationRegionId !== null ? state.regions[fl.destinationRegionId]?.name : '待命';
+          const leadCmd =
+            fl.admiralId !== null && fl.admiralId !== undefined
+              ? state.pack.commanders.find((c) => c.id === fl.admiralId && c.alive)
+              : undefined;
           cityBox.append(
             h(
               'div',
@@ -1157,11 +1199,47 @@ export function mountGenericStrategicCampaignView(
                 h('strong', { style: { color: factionColor(fl.faction) } }, fl.name),
                 h('span', null, `${troops.toLocaleString()} 兵｜→ ${destName}`),
               ),
+              h(
+                'div',
+                { style: { fontSize: '11px', color: '#fcd34d' } },
+                leadCmd
+                  ? `主將：${leadCmd.name}（統${leadCmd.stats.leadership ?? '-'} 武${leadCmd.stats.war ?? leadCmd.stats.beam ?? '-'} 智${leadCmd.stats.int ?? leadCmd.stats.operation ?? '-'}）`
+                  : '主將：尚未任命（預設標準指揮）',
+              ),
               ...(fl.faction === playerFaction
                 ? [
                     h(
                       'div',
-                      { style: { display: 'flex', gap: '5px', flexWrap: 'wrap' } },
+                      { style: { display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center' } },
+                      h(
+                        'select',
+                        {
+                          style: { ...btnStyle, padding: '3px 6px', fontSize: '11px', maxWidth: '170px' },
+                          'aria-label': `任命 ${fl.name} 主將`,
+                          onChange: (e: Event) => {
+                            const raw = (e.target as HTMLSelectElement).value;
+                            ensureAudioStarted();
+                            sfx.playUiClick();
+                            const res = assignFleetCommander(
+                              state,
+                              fl.id,
+                              raw === '' ? null : Number(raw),
+                              playerFaction,
+                            );
+                            showStatus(res.message);
+                            renderUi();
+                          },
+                        },
+                        h('option', { value: '', selected: !leadCmd ? true : undefined }, '主將：（無）'),
+                        ...myAllCmds.map((c) => {
+                          const loc = state.regions[c.regionId]?.name ?? `#${c.regionId}`;
+                          return h(
+                            'option',
+                            { value: String(c.id), selected: fl.admiralId === c.id ? true : undefined },
+                            `${c.name}（統${c.stats.leadership ?? '-'}·${c.regionId === reg.index ? '本城' : loc}）`,
+                          );
+                        }),
+                      ),
                       h(
                         'button',
                         {

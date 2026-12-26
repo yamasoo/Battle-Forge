@@ -3,7 +3,12 @@ import { BUILTIN_DATA_PACKS } from '../src/data';
 import { THREE_KINGDOMS_STRATEGIC_PACK } from '../src/data/threeKingdomsStrategic';
 import { resolveUncontestedStrategicCapture } from '../src/strategy/capture';
 import { buildRealtimeScenarioFromEncounter } from '../src/strategy/handoff';
-import { createGenericStrategicState } from '../src/strategy/runtime';
+import {
+  assignFleetCommander,
+  createGenericStrategicState,
+  prepareRealtimeBattleForEncounter,
+  transferCommanderToRegion,
+} from '../src/strategy/runtime';
 import { findSafeRealtimeSpawn, isTerrainSafeForSpawn } from '../src/strategy/spawnSafety';
 import {
   commitTurnBasedBattleToState,
@@ -199,5 +204,38 @@ describe('Phase P0: Shared Spawn Safety & 3-Tier Uncontested Capture', () => {
     expect(handoff.regionId).toBe(1);
     expect(state.pendingEncounters).toHaveLength(0);
     expect(state.events.some((ev) => ev.detail.includes('回合制會戰結束'))).toBe(true);
+  });
+
+  it('assigns commanders to armies, transfers commanders between owned cities, and injects commander buffs into realtime battle', () => {
+    const state = createGenericStrategicState(THREE_KINGDOMS_STRATEGIC_PACK, 0);
+    const f0 = state.fleets.find((f) => f.faction === 0)!;
+    const f1 = state.fleets.find((f) => f.faction === 1)!;
+    const cmdsF0 = state.pack.commanders.filter((c) => c.faction === 0 && c.alive);
+    const secondCmd = cmdsF0[1] ?? cmdsF0[0];
+
+    const assignRes = assignFleetCommander(state, f0.id, secondCmd.id, 0);
+    expect(assignRes.ok).toBe(true);
+    expect(f0.admiralId).toBe(secondCmd.id);
+    expect(secondCmd.regionId).toBe(f0.regionId);
+
+    const ownedOther = state.regions.find((r) => r.owner === 0 && r.index !== secondCmd.regionId);
+    if (ownedOther) {
+      const trRes = transferCommanderToRegion(state, secondCmd.id, ownedOther.index, 0);
+      expect(trRes.ok).toBe(true);
+      expect(secondCmd.regionId).toBe(ownedOther.index);
+      expect(f0.admiralId).toBeNull();
+    }
+
+    // Re-assign and verify realtime battle units inherit the strategic commander
+    assignFleetCommander(state, f0.id, cmdsF0[0].id, 0);
+    const encounter: StrategicEncounter = {
+      regionId: f0.regionId,
+      factions: [0, 1],
+      fleets: [f0, f1],
+    };
+    const { sim } = prepareRealtimeBattleForEncounter(state, encounter, BUILTIN_DATA_PACKS.land, 0, 60, 42);
+    const blueUnits = sim.entities.filter((e) => e.faction === 'blue');
+    expect(blueUnits.length).toBeGreaterThan(0);
+    expect(blueUnits[0].commanders?.division?.name).toBe(cmdsF0[0].name);
   });
 });
