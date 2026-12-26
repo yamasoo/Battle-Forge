@@ -303,10 +303,10 @@ function bootstrapStudio(): void {
             );
             studioToast(
               isStrat
-                ? `已建立大戰略專案：${created.meta.name}`
+                ? `已建立大戰略專案：${created.meta.name}，請先掛載知識庫並以 AI 生成勢力與領地`
                 : `已建立戰術專案：${created.meta.name}，已開啟開戰引導精靈`,
             );
-            window.location.hash = isStrat ? '#/strategic-map' : '#/wizard';
+            window.location.hash = isStrat ? '#/strategic-ai' : '#/wizard';
             renderCurrentRoute();
           },
         },
@@ -743,19 +743,32 @@ function bootstrapStudio(): void {
           h(
             'div',
             { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-            h('a', { className: 'btn btn-primary btn-sm', href: '#/wizard' }, '🧭 開戰引導精靈'),
-            h('a', { className: 'btn btn-sm', href: '#/scenarios' }, '⚔ 單場戰役微調'),
-            h('a', { className: 'btn btn-sm', href: '#/deploy' }, '🗺 視覺化佈陣'),
-            h('a', { className: 'btn btn-sm', href: '#/units' }, '設計單位 DIY'),
-            h('a', { className: 'btn btn-sm', href: '#/media' }, '🎨 美術與音樂'),
-            h('a', { className: 'btn btn-sm', href: '#/preview' }, '▶ 內嵌試玩'),
+            ...(inferProjectKind(pack) === 'strategic'
+              ? [
+                  h('a', { className: 'btn btn-primary btn-sm', href: '#/strategic-ai' }, '🧭 ① 知識庫與 AI 生成'),
+                  h('a', { className: 'btn btn-sm', href: '#/strategic-map' }, '🗺 ② 星圖／州郡拓撲'),
+                  h('a', { className: 'btn btn-sm', href: '#/strategic-regions' }, '🏰 ③ 領地與據點'),
+                  h('a', { className: 'btn btn-sm', href: '#/strategic-commanders' }, '🎖 ④ 將領花名冊'),
+                  h('a', { className: 'btn btn-sm', href: '#/strategic-scenarios' }, '📜 ⑤ 時期劇本開局'),
+                  h('a', { className: 'btn btn-sm', href: '#/media' }, '🎨 美術與音樂'),
+                  h('a', { className: 'btn btn-sm', href: '#/preview' }, '▶ 內嵌試玩'),
+                ]
+              : [
+                  h('a', { className: 'btn btn-primary btn-sm', href: '#/wizard' }, '🧭 開戰引導精靈'),
+                  h('a', { className: 'btn btn-sm', href: '#/scenarios' }, '⚔ 單場戰役微調'),
+                  h('a', { className: 'btn btn-sm', href: '#/deploy' }, '🗺 視覺化佈陣'),
+                  h('a', { className: 'btn btn-sm', href: '#/units' }, '設計單位 DIY'),
+                  h('a', { className: 'btn btn-sm', href: '#/media' }, '🎨 美術與音樂'),
+                  h('a', { className: 'btn btn-sm', href: '#/preview' }, '▶ 內嵌試玩'),
+                ]),
           ),
         ),
         h(
           'div',
           { className: 'card' },
-          h('strong', null, '跨站服務連線（NS / VN / AS 預留端點）'),
-          h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `NS（Wiki / LLM）：${endpoints.nsUrl}`),
+          h('strong', null, '跨站服務連線（CS / NS / VN / AS）'),
+          h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `CS（知識庫）：${endpoints.csUrl}`),
+          h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `NS（Wiki / 書庫）：${endpoints.nsUrl}`),
           h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `VN（美術 / SFX）：${endpoints.vnUrl}`),
           h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `AS（BGM / OST）：${endpoints.asUrl}`),
           h('a', { className: 'btn btn-sm', href: '#/settings' }, '調整服務設定'),

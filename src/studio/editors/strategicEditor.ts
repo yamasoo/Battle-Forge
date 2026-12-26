@@ -58,6 +58,8 @@ let aiBrief = '依掛載的世界觀知識庫建立大戰略勢力、領地拓�
 let aiRegionCount = 8;
 let aiCommanderCount = 8;
 let lastDraft: StrategicAiDraftResult | null = null;
+let appliedDraftOnce = false;
+let llmGenerating = false;
 let statTemplateKey: keyof typeof COMMANDER_STAT_TEMPLATES = 'logh10';
 
 export function renderStrategicEditor(root: HTMLElement, ctx: StrategicEditorContext): void {
@@ -1413,8 +1415,9 @@ function renderAiAndDoctrineTab(
                   ctx.pack.rules.tacticalMode = ctx.pack.strategic!.tacticalMode;
                   ctx.onPersist();
                   ctx.onJob?.('套用大戰略 AI 草稿', 'ok', `${d.regionsAfter} 領地、${d.commandersAfter} 將領、${d.scenariosAfter} 劇本`);
-                  ctx.onToast('已套用大戰略草稿！');
+                  ctx.onToast('已套用大戰略草稿！接下來可依序前往星圖、領地、將領與時期劇本細修');
                   lastDraft = null;
+                  appliedDraftOnce = true;
                   rerender();
                 },
               },
@@ -1514,49 +1517,56 @@ function renderAiAndDoctrineTab(
         'button',
         {
           className: 'btn btn-primary btn-sm',
+          disabled: llmGenerating ? true : undefined,
           onClick: async () => {
-            ctx.onToast('正在呼叫 LLM 生成並驗證大戰略草稿…');
-            lastDraft = await runStrategicAiDraftWithRepair(
-              pack,
-              {
-                title: aiTitle || pack.title,
-                brief: aiBrief,
-                genre: aiGenre,
-                domain: pack.domain,
-                tacticalMode: pack.tacticalMode,
-                module: aiModule,
-                regionCount: aiRegionCount,
-                commanderCount: aiCommanderCount,
-                knowledgeContext: kbText.trim() || undefined,
-              },
-              async (prompt, previousErrors) => {
-                const res = await fetch('./api/ai/llm-complete', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    providerId: ctx.aiProviderId || undefined,
-                    prompt,
-                    systemPrompt:
-                      '你是 Battle-Forge 大戰略劇本設計師。請嚴格輸出合法 JSON，不要包含 Markdown 說明或額外文字。',
-                    previousErrors,
-                  }),
-                });
-                if (!res.ok) throw new Error(`LLM 伺服器回應 HTTP ${res.status}`);
-                const data = (await res.json()) as {
-                  ok?: boolean;
-                  content?: string;
-                  text?: string;
-                  error?: string;
-                };
-                const out = data.content || data.text || '';
-                if (!data.ok || !out) throw new Error(data.error || 'LLM 未回傳內容');
-                return out;
-              },
-            );
+            llmGenerating = true;
             rerender();
+            ctx.onToast('正在呼叫 LLM 生成並驗證大戰略草稿（約需 10–40 秒）…');
+            try {
+              lastDraft = await runStrategicAiDraftWithRepair(
+                pack,
+                {
+                  title: aiTitle || pack.title,
+                  brief: aiBrief,
+                  genre: aiGenre,
+                  domain: pack.domain,
+                  tacticalMode: pack.tacticalMode,
+                  module: aiModule,
+                  regionCount: aiRegionCount,
+                  commanderCount: aiCommanderCount,
+                  knowledgeContext: kbText.trim() || undefined,
+                },
+                async (prompt, previousErrors) => {
+                  const res = await fetch('./api/ai/llm-complete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      providerId: ctx.aiProviderId || undefined,
+                      prompt,
+                      systemPrompt:
+                        '你是 Battle-Forge 大戰略劇本設計師。請嚴格輸出合法 JSON，不要包含 Markdown 說明或額外文字。',
+                      previousErrors,
+                    }),
+                  });
+                  if (!res.ok) throw new Error(`LLM 伺服器回應 HTTP ${res.status}`);
+                  const data = (await res.json()) as {
+                    ok?: boolean;
+                    content?: string;
+                    text?: string;
+                    error?: string;
+                  };
+                  const out = data.content || data.text || '';
+                  if (!data.ok || !out) throw new Error(data.error || 'LLM 未回傳內容');
+                  return out;
+                },
+              );
+            } finally {
+              llmGenerating = false;
+              rerender();
+            }
           },
         },
-        '✨ 參考知識庫以 LLM 生成草稿',
+        llmGenerating ? '⏳ LLM 生成中，請稍候…' : '✨ 參考知識庫以 LLM 生成草稿',
       ),
       h(
         'button',
@@ -1583,8 +1593,65 @@ function renderAiAndDoctrineTab(
         },
         '⚡ 離線結構化生成預覽',
       ),
+      h('a', { className: 'btn btn-sm', href: '#/settings' }, '⚙ 設定與測試 LLM'),
     ),
     draftBox,
+    appliedDraftOnce
+      ? h(
+          'div',
+          { className: 'card', style: { marginTop: '10px', borderColor: 'var(--ok)' } },
+          h('strong', null, '🚀 大戰略草稿已套用！接下來由左到右依序細修：'),
+          h(
+            'div',
+            { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' } },
+            h(
+              'button',
+              {
+                className: 'btn btn-sm',
+                onClick: () => {
+                  activeSubTab = 'map';
+                  ctx.onSubTabChange ? ctx.onSubTabChange('map') : rerender();
+                },
+              },
+              '② 星圖／州郡拓撲',
+            ),
+            h(
+              'button',
+              {
+                className: 'btn btn-sm',
+                onClick: () => {
+                  activeSubTab = 'regions';
+                  ctx.onSubTabChange ? ctx.onSubTabChange('regions') : rerender();
+                },
+              },
+              '③ 領地與據點表',
+            ),
+            h(
+              'button',
+              {
+                className: 'btn btn-sm',
+                onClick: () => {
+                  activeSubTab = 'commanders';
+                  ctx.onSubTabChange ? ctx.onSubTabChange('commanders') : rerender();
+                },
+              },
+              '④ 將領花名冊',
+            ),
+            h(
+              'button',
+              {
+                className: 'btn btn-sm',
+                onClick: () => {
+                  activeSubTab = 'scenarios';
+                  ctx.onSubTabChange ? ctx.onSubTabChange('scenarios') : rerender();
+                },
+              },
+              '⑤ 時期劇本與陣位',
+            ),
+            h('a', { className: 'btn btn-primary btn-sm', href: '#/preview' }, '▶ 立即內嵌試玩'),
+          ),
+        )
+      : null,
   );
 
   container.append(kbCard, llmCard, doctrineCard);
