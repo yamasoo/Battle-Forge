@@ -66,11 +66,18 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     engine.fleets.find((f) => f.faction === viewerFaction)?.id ?? null;
   let activeOrderMode: Logh3FleetOrderKind = 'move';
   let revealEnemies = false;
+  let showCutin = true;
   let bgmEnabled = Boolean(options.initialBgmEnabled);
   let endingOverlayShown = false;
   const bgm = new BgmPlayer();
   const bgmPack = createLogh3BgmPack();
   const assetLoader = new Logh3AssetLoader('');
+  // Preload all 5 cut-in backdrops immediately so turn-1 volleys render with zero pop-in
+  assetLoader.getCutinSprite('attack', 0);
+  assetLoader.getCutinSprite('attack', 1);
+  assetLoader.getCutinSprite('defend', 0);
+  assetLoader.getCutinSprite('defend', 1);
+  assetLoader.getCutinSprite('fortress_gun', 0);
   const sfx = new Logh3SfxPlayer();
   let currentBgmContext: 'battle' | 'climax' | 'victory' | 'defeat' = 'battle';
   let customBgmReady = false;
@@ -162,7 +169,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
             progress: 0,
           },
           startMs: now,
-          durationMs: ev.kind === 'fortress_gun' ? 1800 : 1400,
+          durationMs: ev.kind === 'fortress_gun' ? 2600 : 2100,
         });
         added = true;
       } else if (ev.kind === 'site_captured' || ev.kind === 'reformed' || ev.kind === 'rotated' || ev.kind === 'flagship_transfer') {
@@ -248,6 +255,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   const btnStepPhase = h('button', { type: 'button' }, '單步階段');
   const btnSwitchFaction = h('button', { type: 'button' }, '切換視角');
   const btnReveal = h('button', { type: 'button' }, '顯示敵軍：關');
+  const btnCutin = h('button', { type: 'button' }, '🎬 過場：開');
   const btnBgm = h('button', { type: 'button' }, '🎵 音樂');
   const btnReset = h('button', { type: 'button' }, '重新開戰');
   const btnBack = h('button', { type: 'button' }, options.onExit ? '結束並回寫戰略圖' : '返回 Battle-Forge');
@@ -261,6 +269,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     actionGroup.append(
       btnStepTurn,
       btnStepPhase,
+      btnCutin,
       btnBgm,
       btnBack,
     );
@@ -270,6 +279,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
       btnStepPhase,
       btnSwitchFaction,
       btnReveal,
+      btnCutin,
       btnBgm,
       btnReset,
       btnBack,
@@ -339,7 +349,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     shell.style.color = '#eef4ff';
     sidePanel.style.background = 'linear-gradient(180deg, rgba(14,24,44,0.96), rgba(8,14,28,0.98))';
     sidePanel.style.borderLeftColor = '#557eaa';
-    for (const btn of [btnStepTurn, btnStepPhase, btnSwitchFaction, btnReveal, btnBgm, btnReset, btnBack]) {
+    for (const btn of [btnStepTurn, btnStepPhase, btnSwitchFaction, btnReveal, btnCutin, btnBgm, btnReset, btnBack]) {
       styleButton(btn as HTMLButtonElement, btn === btnStepTurn);
     }
     if (options.onExit) {
@@ -367,6 +377,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
       revealEnemies,
       effects: activeEffects.map((a) => a.fx),
       assets: assetLoader,
+      showCutin,
     });
   };
   assetLoader.setOnAssetLoaded(draw);
@@ -382,6 +393,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
       : '';
     statusSpan.textContent = `［${factionLabel}］ 第 ${engine.turn} / ${engine.maxTurns} 回合 · ${PHASE_LABELS[engine.currentPhase] ?? engine.currentPhase}${endSuffix}`;
     btnReveal.textContent = `顯示敵軍：${revealEnemies ? '開' : '關'}`;
+    btnCutin.textContent = showCutin ? '🎬 過場：開' : '🎬 過場：關';
     btnBgm.textContent = bgmEnabled ? `🎵 音樂：開${activeTrackTag()}` : '🔇 音樂：關';
 
     // Fleet strength duel bar (Empire vs Alliance)
@@ -775,6 +787,12 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     draw();
   });
 
+  btnCutin.addEventListener('click', () => {
+    showCutin = !showCutin;
+    refreshHud();
+    draw();
+  });
+
   btnBgm.addEventListener('click', () => {
     bgmEnabled = !bgmEnabled;
     if (bgmEnabled) {
@@ -911,6 +929,13 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   const onKeyDown = (ev: KeyboardEvent) => {
     const tag = (ev.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (ev.key === 'Escape' && activeEffects.length > 0) {
+      ev.preventDefault();
+      activeEffects = [];
+      stopFxLoop();
+      draw();
+      return;
+    }
     const myAlive = engine.fleets.filter((f) => f.alive && f.faction === viewerFaction);
     if (myAlive.length === 0) return;
     if (ev.key === 'Tab') {

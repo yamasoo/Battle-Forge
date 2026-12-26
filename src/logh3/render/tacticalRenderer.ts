@@ -43,6 +43,8 @@ export interface Logh3RenderOptions {
   effects?: readonly Logh3VisualEffect[];
   /** Optional dynamic asset loader for user-generated drop-in sprites/backgrounds under /assets/logh3/. */
   assets?: Logh3AssetLoader;
+  /** Whether to display the cinematic combat cut-in banner (default: true). */
+  showCutin?: boolean;
 }
 
 export function worldToScreen(
@@ -217,7 +219,7 @@ export function renderLogh3Tactical(
 
   // 5b. Active combat / defense / fortress-gun animations + cut-in banner
   if (opts.effects && opts.effects.length > 0) {
-    drawVisualEffects(ctx, opts.effects, camera, viewW, viewH, palette, opts.assets);
+    drawVisualEffects(ctx, opts.effects, camera, viewW, viewH, palette, opts.assets, opts.showCutin !== false);
   }
 
   // 6. 128x128 tactical minimap (bottom-right)
@@ -437,6 +439,36 @@ function drawFleet(
   ctx.fillText(`${fleet.name} · ${fleet.admiral.name} (${ships.toLocaleString()})`, anchor.x, anchor.y - Math.max(24, 72 * camera.zoom));
 }
 
+function pickCutinQuote(fx: Logh3VisualEffect): string {
+  if (fx.kind === 'fortress_gun') {
+    return '「要塞主砲充填完畢——雷神之鎚，發射！」';
+  }
+  if (fx.defending) {
+    return fx.defenderFaction === 0
+      ? '「保持防禦陣形，硬接敵艦隊齊射！」'
+      : '「展開防禦陣勢，絕不讓敵軍突破防線！」';
+  }
+  const tag = (fx.weaponTag ?? '').toLowerCase();
+  if (tag.includes('飛彈') || tag.includes('missile')) {
+    return fx.attackerFaction === 0
+      ? '「全艦飛彈齊射！覆蓋敵陣！」'
+      : '「鎖定敵艦隊，飛彈群一齊發射！」';
+  }
+  if (tag.includes('艦載機') || tag.includes('戰機') || tag.includes('fighter')) {
+    return fx.attackerFaction === 0
+      ? '「王爾古雷中隊出擊！奪取宙域制空權！」'
+      : '「斯巴達尼恩編隊發進，直撲敵艦隊！」';
+  }
+  if ((fx.damage ?? 0) >= 1800) {
+    return fx.attackerFaction === 0
+      ? '「好機會！全艦隊最大火力，一舉擊潰敵軍！」'
+      : '「就是現在！集中砲火突破敵陣正面！」';
+  }
+  return fx.attackerFaction === 0
+    ? '「全艦隊，主砲齊射！向銀河展示帝國之威！」'
+    : '「各艦保持陣形，主砲一齊射擊！」';
+}
+
 function drawVisualEffects(
   ctx: CanvasRenderingContext2D,
   effects: readonly Logh3VisualEffect[],
@@ -445,6 +477,7 @@ function drawVisualEffects(
   viewH: number,
   palette: FactionUiPalette,
   assets?: Logh3AssetLoader,
+  showCutin = true,
 ): void {
   let primaryCutin: Logh3VisualEffect | null = null;
 
@@ -645,15 +678,35 @@ function drawVisualEffects(
     }
   }
 
-  // Combat cut-in banner (top center) using drop-in cutin backdrop + portraits when available
-  if (primaryCutin) {
+  // Cinematic combat cut-in banner (widescreen letterbox, slide-in, Ken Burns pan, portraits & battle cry)
+  if (primaryCutin && showCutin) {
     const t = Math.max(0, Math.min(1, primaryCutin.progress));
-    const alpha = t < 0.8 ? 1 : (1 - t) / 0.2;
     const isFortress = primaryCutin.kind === 'fortress_gun';
-    const bw = Math.min(560, viewW - 36);
-    const bh = 74;
-    const bx = (viewW - bw) / 2;
-    const by = 14;
+    const isHeavy = isFortress || (primaryCutin.damage ?? 0) >= 1500;
+
+    // 3-stage envelope: slide-in (0..0.16), hold (0.16..0.82), fade-out (0.82..1.0)
+    const enterT = Math.min(1, t / 0.16);
+    const easeOut = 1 - Math.pow(1 - enterT, 3);
+    const exitAlpha = t < 0.82 ? 1 : Math.max(0, (1 - t) / 0.18);
+    const alpha = Math.min(1, enterT * 1.4) * exitAlpha;
+
+    const bw = Math.min(780, Math.max(320, viewW - 32));
+    const bh = Math.min(182, Math.max(118, Math.round(viewH * 0.27)));
+    const slideDir = (primaryCutin.attackerFaction ?? 0) === 0 ? -1 : 1;
+    const slideOffset = (1 - easeOut) * 140 * slideDir;
+
+    // Subtle impact shake on fortress cannon or heavy hits
+    let shakeX = 0;
+    let shakeY = 0;
+    if (isHeavy && t >= 0.26 && t <= 0.5) {
+      const decay = 1 - (t - 0.26) / 0.24;
+      const amp = (isFortress ? 6 : 3.5) * decay;
+      shakeX = Math.sin(t * 95) * amp;
+      shakeY = Math.cos(t * 110) * amp * 0.6;
+    }
+
+    const bx = (viewW - bw) / 2 + slideOffset + shakeX;
+    const by = Math.max(16, Math.round(viewH * 0.055)) + shakeY;
 
     const cutinKind = isFortress ? 'fortress_gun' : primaryCutin.defending ? 'defend' : 'attack';
     const cutinFaction: Logh3FactionId = primaryCutin.defending
@@ -661,94 +714,185 @@ function drawVisualEffects(
       : (primaryCutin.attackerFaction ?? 0);
     const cutinImg = assets?.getCutinSprite(cutinKind, cutinFaction);
 
+    const accentColor = isFortress
+      ? '#ff6b6b'
+      : primaryCutin.defending
+        ? '#60d394'
+        : cutinFaction === 0
+          ? '#f5d78e'
+          : '#6bb8ff';
+
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (cutinImg && cutinImg.naturalWidth > 0) {
-      // Draw custom cut-in image cropped to banner aspect ratio + subtle dark overlay for text legibility
-      ctx.save();
+
+    // Outer dark drop-frame
+    ctx.fillStyle = 'rgba(4, 8, 18, 0.72)';
+    ctx.fillRect(bx - 5, by - 5, bw + 10, bh + 10);
+
+    // Clipped artwork with Ken Burns slow zoom + directional pan
+    ctx.save();
+    if (typeof ctx.rect === 'function' && typeof ctx.clip === 'function') {
       ctx.beginPath();
       ctx.rect(bx, by, bw, bh);
       ctx.clip();
+    }
+
+    if (cutinImg && cutinImg.naturalWidth > 0) {
       const imgAspect = cutinImg.naturalWidth / Math.max(1, cutinImg.naturalHeight);
       const boxAspect = bw / bh;
+      const kenBurnsScale = 1.0 + t * 0.075;
       let dw = bw;
       let dh = bh;
       if (imgAspect > boxAspect) {
-        dh = bh;
-        dw = bh * imgAspect;
+        dh = bh * kenBurnsScale;
+        dw = dh * imgAspect;
       } else {
-        dw = bw;
-        dh = bw / imgAspect;
+        dw = bw * kenBurnsScale;
+        dh = dw / imgAspect;
       }
-      ctx.drawImage(cutinImg, bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh);
-      ctx.fillStyle = isFortress ? 'rgba(38, 8, 12, 0.52)' : 'rgba(8, 16, 32, 0.52)';
-      ctx.fillRect(bx, by, bw, bh);
-      ctx.restore();
+      const panX = (t - 0.5) * 26 * (cutinFaction === 0 ? -1 : 1);
+      ctx.drawImage(cutinImg, bx + (bw - dw) / 2 + panX, by + (bh - dh) / 2, dw, dh);
     } else {
-      ctx.fillStyle = isFortress ? 'rgba(62, 14, 18, 0.92)' : 'rgba(13, 24, 44, 0.92)';
+      ctx.fillStyle = isFortress ? 'rgba(62, 14, 18, 0.94)' : 'rgba(13, 24, 44, 0.94)';
       ctx.fillRect(bx, by, bw, bh);
     }
-    ctx.strokeStyle = isFortress ? '#ff6b6b' : palette.selected;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(bx, by, bw, bh);
 
-    // Left portrait/monogram badge (attacker)
+    // Bottom gradient scrim only (keeps upper artwork vivid & unobstructed)
+    if (typeof ctx.createLinearGradient === 'function') {
+      const scrim = ctx.createLinearGradient(bx, by, bx, by + bh);
+      scrim.addColorStop(0, 'rgba(6, 10, 22, 0.12)');
+      scrim.addColorStop(0.48, 'rgba(6, 10, 22, 0.22)');
+      scrim.addColorStop(0.74, 'rgba(6, 10, 22, 0.78)');
+      scrim.addColorStop(1, 'rgba(4, 8, 18, 0.94)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(bx, by, bw, bh);
+    } else {
+      ctx.fillStyle = 'rgba(6, 12, 26, 0.45)';
+      ctx.fillRect(bx, by + bh * 0.55, bw, bh * 0.45);
+    }
+
+    // Diagonal light-sweep flash during entry (t: 0.04..0.28)
+    if (t >= 0.04 && t <= 0.28) {
+      const sweepT = (t - 0.04) / 0.24;
+      const sx = bx - 120 + sweepT * (bw + 240);
+      ctx.save();
+      ctx.globalAlpha = alpha * (1 - Math.abs(sweepT - 0.5) * 2) * 0.55;
+      ctx.fillStyle = isFortress ? '#ffdd99' : '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(sx, by);
+      ctx.lineTo(sx + 68, by);
+      ctx.lineTo(sx + 18, by + bh);
+      ctx.lineTo(sx - 50, by + bh);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Brief crimson/gold impact flash on fortress gun hit
+    if (isFortress && t >= 0.26 && t <= 0.38) {
+      const flashA = 1 - Math.abs((t - 0.32) / 0.06);
+      ctx.fillStyle = `rgba(255, 190, 120, ${Math.max(0, flashA * 0.35)})`;
+      ctx.fillRect(bx, by, bw, bh);
+    }
+
+    ctx.restore();
+
+    // Double metallic frame borders
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(bx, by, bw, bh);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 3, by + 3, bw - 6, bh - 6);
+
+    // Top-left tactical mode tag pill
+    const pillText = isFortress
+      ? '◆ FORTRESS CANNON'
+      : primaryCutin.defending
+        ? '⛨ DEFENSIVE STAND'
+        : `⚔ ${(primaryCutin.weaponTag ?? 'FLEET VOLLEY').toUpperCase()}`;
+    ctx.fillStyle = isFortress ? 'rgba(140, 22, 28, 0.9)' : 'rgba(10, 20, 42, 0.86)';
+    ctx.fillRect(bx + 12, by + 8, 168, 20);
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 12, by + 8, 168, 20);
+    ctx.fillStyle = accentColor;
+    ctx.font = 'bold 10.5px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(pillText, bx + 20, by + 22);
+
+    // Portraits (left = attacker, right = defender)
+    const pSize = Math.min(82, Math.max(58, bh - 56));
+    const py = by + bh - pSize - 12;
+    const pPad = 14;
+
+    // Left portrait (attacker)
     const atkPortrait =
       !isFortress && primaryCutin.attackerAdmiralId !== undefined
         ? assets?.getAdmiralPortrait(primaryCutin.attackerAdmiralId, primaryCutin.attackerFaction ?? 0)
         : null;
-    const pSize = 54;
-    const py = by + (bh - pSize) / 2;
-    ctx.fillStyle = palette.surfaceDark;
-    ctx.fillRect(bx + 10, py, pSize, pSize);
+    ctx.fillStyle = 'rgba(8, 14, 28, 0.92)';
+    ctx.fillRect(bx + pPad, py, pSize, pSize);
     if (atkPortrait && atkPortrait.naturalWidth > 0) {
-      ctx.drawImage(atkPortrait, bx + 10, py, pSize, pSize);
+      ctx.drawImage(atkPortrait, bx + pPad, py, pSize, pSize);
     } else {
       const atkGlyph = isFortress ? '砲' : primaryCutin.attackerName.slice(0, 1) || '攻';
-      ctx.fillStyle = isFortress ? '#ff7a59' : palette.selected;
-      ctx.font = 'bold 24px sans-serif';
+      ctx.fillStyle = isFortress ? '#ff7a59' : accentColor;
+      ctx.font = 'bold 30px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(atkGlyph, bx + 10 + pSize / 2, py + pSize / 2 + 8);
+      ctx.fillText(atkGlyph, bx + pPad + pSize / 2, py + pSize / 2 + 10);
     }
-    ctx.strokeStyle = palette.metal;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(bx + 10, py, pSize, pSize);
+    ctx.strokeStyle = primaryCutin.attackerFaction === 1 ? '#ff9f68' : '#f5d78e';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx + pPad, py, pSize, pSize);
 
-    // Right portrait/monogram badge (defender)
+    // Right portrait (defender)
     const defPortrait =
       primaryCutin.defenderAdmiralId !== undefined
         ? assets?.getAdmiralPortrait(primaryCutin.defenderAdmiralId, primaryCutin.defenderFaction ?? 1)
         : null;
-    ctx.fillStyle = palette.surfaceDark;
-    ctx.fillRect(bx + bw - 10 - pSize, py, pSize, pSize);
+    const rightPx = bx + bw - pPad - pSize;
+    ctx.fillStyle = 'rgba(8, 14, 28, 0.92)';
+    ctx.fillRect(rightPx, py, pSize, pSize);
     if (defPortrait && defPortrait.naturalWidth > 0) {
-      ctx.drawImage(defPortrait, bx + bw - 10 - pSize, py, pSize, pSize);
+      ctx.drawImage(defPortrait, rightPx, py, pSize, pSize);
     } else {
       const defGlyph = (primaryCutin.defenderName ?? '守').slice(0, 1);
       ctx.fillStyle = primaryCutin.defending ? '#a8f9c8' : '#ffb4a2';
-      ctx.font = 'bold 24px sans-serif';
+      ctx.font = 'bold 30px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(defGlyph, bx + bw - 10 - pSize / 2, py + pSize / 2 + 8);
+      ctx.fillText(defGlyph, rightPx + pSize / 2, py + pSize / 2 + 10);
     }
-    ctx.strokeStyle = primaryCutin.defending ? '#60d394' : palette.enemyColor;
-    ctx.strokeRect(bx + bw - 10 - pSize, py, pSize, pSize);
+    ctx.strokeStyle = primaryCutin.defending ? '#60d394' : '#ff6b6b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(rightPx, py, pSize, pSize);
 
-    // Center combat callout text
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 14px sans-serif';
+    // Center caption: Quote + Action + Animated Damage Roll-up
+    const centerX = bx + bw / 2;
+    const quote = pickCutinQuote(primaryCutin);
+    ctx.fillStyle = '#fff8dc';
+    ctx.font = 'bold 14.5px "Noto Serif TC", system-ui, sans-serif';
     ctx.textAlign = 'center';
-    const actionLabel = isFortress
-      ? `◆ ${primaryCutin.attackerName} 發射！`
-      : `${primaryCutin.attackerName} ⚔ ${primaryCutin.weaponTag ?? '光線齊射'}`;
-    ctx.fillText(actionLabel, bx + bw / 2, by + 30);
+    ctx.fillText(quote, centerX, by + bh - 58);
 
-    ctx.fillStyle = primaryCutin.defending ? '#a8f9c8' : '#ffd166';
-    ctx.font = '12px sans-serif';
-    const defNote = primaryCutin.defending ? '（防禦陣勢減傷）' : '';
+    const actionLabel = isFortress
+      ? `◆ ${primaryCutin.attackerName}  ▶  ${primaryCutin.defenderName ?? '敵艦隊'}`
+      : `${primaryCutin.attackerName}  ⚔  ${primaryCutin.defenderName ?? '敵艦隊'}`;
+    ctx.fillStyle = '#dbeafe';
+    ctx.font = 'bold 12.5px sans-serif';
+    ctx.fillText(actionLabel, centerX, by + bh - 36);
+
+    // Animated damage roll-up (0 -> damage during t: 0.24..0.64)
+    const dmgTarget = primaryCutin.damage ?? 0;
+    const rollT = Math.max(0, Math.min(1, (t - 0.22) / 0.4));
+    const shownDmg = Math.round(dmgTarget * (1 - Math.pow(1 - rollT, 2)));
+    const defNote = primaryCutin.defending ? '（防禦減傷）' : '';
+    ctx.fillStyle = isFortress ? '#ff9b85' : primaryCutin.defending ? '#a8f9c8' : '#ffd166';
+    ctx.font = 'bold 13.5px monospace';
     ctx.fillText(
-      `目標：${primaryCutin.defenderName ?? '敵艦隊'}${defNote} ｜ 戰損 -${(primaryCutin.damage ?? 0).toLocaleString()} 艘`,
-      bx + bw / 2,
-      by + 52,
+      `戰損 -${shownDmg.toLocaleString()} 艘 ${defNote}`,
+      centerX,
+      by + bh - 14,
     );
     ctx.restore();
   }
