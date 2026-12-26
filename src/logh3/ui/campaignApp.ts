@@ -76,7 +76,7 @@ export function mountLogh3CampaignView(
   let selectedAdmiralId: number | null = null;
   let selectedFormationIndex = 1;
   let domesticNotice = '';
-  let bgmEnabled = false;
+  let bgmEnabled = true;
   let userMutedBgm = false;
   let cleanupTactical: (() => void) | null = null;
   let inTitleScreen = !options.skipTitle;
@@ -88,6 +88,30 @@ export function mountLogh3CampaignView(
   const assetLoader = new Logh3AssetLoader('');
   const sfx = new Logh3SfxPlayer();
   let customBgmReady = false;
+  const setDeployTrackForFaction = (faction: Logh3FactionId) => {
+    if (!customBgmReady) return;
+    const url =
+      faction === 0
+        ? '/assets/logh3/audio/bgm_strategy_empire.mp3'
+        : '/assets/logh3/audio/bgm_strategy_alliance.mp3';
+    const assetId = 'logh3_custom_deploy';
+    bgmPack.assets = {
+      ...(bgmPack.assets ?? {}),
+      [assetId]: { id: assetId, kind: 'bgm', uri: url, mimeType: 'audio/mpeg' },
+    };
+    bgmPack.presentation = {
+      ...(bgmPack.presentation ?? {}),
+      bgm: { ...(bgmPack.presentation?.bgm ?? {}), deploy: assetId },
+    };
+  };
+  const currentStrategicBgmContext = (): 'menu' | 'deploy' | 'victory' | 'defeat' =>
+    inTitleScreen
+      ? 'menu'
+      : state.ended
+        ? state.winner === viewerFaction
+          ? 'victory'
+          : 'defeat'
+        : 'deploy';
   const activeTrackLabel = (ctxKey: 'menu' | 'deploy' | 'battle' | 'victory' | 'defeat'): string => {
     if (!bgmEnabled) return '靜音';
     const uri = bgm.resolveUri(bgmPack, ctxKey);
@@ -99,17 +123,21 @@ export function mountLogh3CampaignView(
     void applyCustomLogh3BgmOverrides(bgmPack, assetLoader, viewerFaction).then((count) => {
       if (count > 0) customBgmReady = true;
       if (count > 0 && bgmEnabled && !cleanupTactical) {
-        const ctxKey = inTitleScreen
-          ? 'menu'
-          : state.ended
-            ? state.winner === viewerFaction
-              ? 'victory'
-              : 'defeat'
-            : 'deploy';
-        bgm.playForContext(bgmPack, ctxKey);
+        bgm.setMuted(false);
+        bgm.playForContext(bgmPack, currentStrategicBgmContext());
       }
     });
   };
+  // Unlock autoplay on the very first user gesture if browser blocked initial page-load audio
+  const onFirstGestureUnlock = () => {
+    if (!bgmEnabled || cleanupTactical || !customBgmReady) return;
+    bgm.setMuted(false);
+    bgm.playForContext(bgmPack, currentStrategicBgmContext());
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointerdown', onFirstGestureUnlock, { once: true });
+    window.addEventListener('keydown', onFirstGestureUnlock, { once: true });
+  }
   refreshCustomBgm();
   void sfx.preloadCustomSfx(assetLoader);
 
@@ -151,11 +179,12 @@ export function mountLogh3CampaignView(
     if (options.standalone) btnBack.style.display = 'none';
 
     const actionGroup = h('div', { style: 'display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;' });
+    // Hide sandbox/debug buttons (演練會戰 / 切換陣營) during historical campaigns
+    btnSkirmish.style.display = 'none';
+    btnSwitchFaction.style.display = 'none';
     actionGroup.append(
       btnNextMonth,
       btnEnterBattle,
-      btnSkirmish,
-      btnSwitchFaction,
       btnBgm,
       btnTitle,
       btnSave,
@@ -608,7 +637,7 @@ export function mountLogh3CampaignView(
       sidePanel.style.borderLeftColor = '#557eaa';
 
       rebuildScenarioSelect();
-      for (const b of [btnNextMonth, btnEnterBattle, btnSkirmish, btnSwitchFaction, btnBgm, btnTitle, btnSave, btnLoad, btnBack]) {
+      for (const b of [btnNextMonth, btnEnterBattle, btnBgm, btnTitle, btnSave, btnLoad, btnBack]) {
         styleBtn(b as HTMLButtonElement, b === btnNextMonth || (b === btnEnterBattle && pendingEncounter !== null));
       }
       if (options.standalone) btnBack.style.display = 'none';
@@ -931,8 +960,12 @@ export function mountLogh3CampaignView(
           bgmEnabled = true;
           bgm.setMuted(false);
         }
-        refreshCustomBgm();
-        if (bgmEnabled) bgm.playForContext(bgmPack, 'deploy');
+        setDeployTrackForFaction(viewerFaction);
+        if (bgmEnabled && customBgmReady) {
+          bgm.playForContext(bgmPack, 'deploy');
+        } else {
+          refreshCustomBgm();
+        }
         mountStrategicShell();
       },
       onLoadSave: () => {
@@ -949,8 +982,12 @@ export function mountLogh3CampaignView(
           bgmEnabled = true;
           bgm.setMuted(false);
         }
-        refreshCustomBgm();
-        if (bgmEnabled) bgm.playForContext(bgmPack, 'deploy');
+        setDeployTrackForFaction(viewerFaction);
+        if (bgmEnabled && customBgmReady) {
+          bgm.playForContext(bgmPack, 'deploy');
+        } else {
+          refreshCustomBgm();
+        }
         mountStrategicShell();
       },
       onStartSkirmish: (chosenFaction) => {
@@ -1009,6 +1046,10 @@ export function mountLogh3CampaignView(
   }
 
   return () => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', onFirstGestureUnlock);
+      window.removeEventListener('keydown', onFirstGestureUnlock);
+    }
     bgm.stop();
     cleanupTactical?.();
   };

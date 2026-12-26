@@ -252,15 +252,28 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   const btnBack = h('button', { type: 'button' }, options.onExit ? '結束並回寫戰略圖' : '返回 Battle-Forge');
 
   const actionGroup = h('div', { style: 'display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;' });
-  actionGroup.append(
-    btnStepTurn,
-    btnStepPhase,
-    btnSwitchFaction,
-    btnReveal,
-    btnBgm,
-    btnReset,
-    btnBack,
-  );
+  if (options.onExit) {
+    // During campaign battles, hide sandbox buttons (切換視角 / 重新開戰)
+    btnSwitchFaction.style.display = 'none';
+    btnReset.style.display = 'none';
+    actionGroup.append(
+      btnStepTurn,
+      btnStepPhase,
+      btnReveal,
+      btnBgm,
+      btnBack,
+    );
+  } else {
+    actionGroup.append(
+      btnStepTurn,
+      btnStepPhase,
+      btnSwitchFaction,
+      btnReveal,
+      btnBgm,
+      btnReset,
+      btnBack,
+    );
+  }
 
   topBar.append(titleBox, duelBarWrap, actionGroup);
 
@@ -311,6 +324,10 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     sidePanel.style.borderLeftColor = '#557eaa';
     for (const btn of [btnStepTurn, btnStepPhase, btnSwitchFaction, btnReveal, btnBgm, btnReset, btnBack]) {
       styleButton(btn as HTMLButtonElement, btn === btnStepTurn);
+    }
+    if (options.onExit) {
+      btnSwitchFaction.style.display = 'none';
+      btnReset.style.display = 'none';
     }
   };
 
