@@ -1,3 +1,9 @@
+import type { Logh3Pack } from '../logh3/types';
+import type { StrategicCampaignPack, TacticalMode } from '../strategy/pack';
+import type { FlagshipTransferConfig } from '../tactical/flagshipTransfer';
+
+export type { TacticalMode };
+
 export type DomainId = 'naval' | 'land' | 'space';
 
 export type FactionId = 'blue' | 'red';
@@ -272,6 +278,10 @@ export interface DomainRules {
   timePaceScale?: number;
   /** Custom 4-step speed gear presets shown on HUD and mapped to keys 1-4 (e.g. [1, 3, 6, 12] for naval). */
   speedPresets?: number[];
+  /** Tactical engine axis: 'realtime' (default BF 30Hz physics) or 'turn_based_fleet' (LOGH3 5-phase turn-based). */
+  tacticalMode?: TacticalMode;
+  /** Optional flagship transfer rule when a division flagship is destroyed in realtime battles. */
+  flagshipTransfer?: FlagshipTransferConfig;
 }
 
 export interface UnitTemplate {
@@ -520,6 +530,10 @@ export interface DataPack {
   presentation?: PackPresentation;
   /** Optional roster of fleet & division commanders. */
   commanders?: Record<string, CommanderSpec>;
+  /** Optional domain-agnostic grand-strategy campaign payload. */
+  strategic?: StrategicCampaignPack;
+  /** Optional turn-based LOGH3 mode payload; omitted in standard realtime BF packs. */
+  logh3?: Logh3Pack;
 }
 
 export interface Projectile {

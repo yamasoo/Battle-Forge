@@ -109,6 +109,26 @@ export async function fetchNsBookContext(
   };
 }
 
+export async function fetchCsContext(
+  csUrl: string,
+  query = '',
+  collection = '',
+): Promise<{ ok: boolean; context: string; sources: string[]; error?: string }> {
+  const data = await postJson<{
+    ok?: boolean;
+    context?: string;
+    sources?: string[];
+    error?: string;
+  }>('./api/integrations/cs-context', { baseUrl: csUrl, query, collection });
+  if (!data) return { ok: false, context: '', sources: [], error: '未連線至本機工坊伺服器' };
+  return {
+    ok: Boolean(data.ok),
+    context: data.context ?? '',
+    sources: data.sources ?? [],
+    error: data.error,
+  };
+}
+
 export async function fetchVnBooks(
   vnUrl: string,
 ): Promise<{ online: boolean; books: VnBookBrief[]; library: VnLibraryBrief[]; error?: string }> {

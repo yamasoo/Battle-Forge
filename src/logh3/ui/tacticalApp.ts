@@ -1,0 +1,754 @@
+import { BgmPlayer } from '../../audio/bgm';
+import { getFactionPalette, type FactionPaletteId } from '../../render/factionPalette';
+import { h } from '../../ui/dom';
+import { Logh3AssetLoader } from '../assets/loader';
+import { createAdmiralPortraitBadge } from '../assets/portraitBadge';
+import { createLogh3EndingOverlay } from './titleAndResultOverlays';
+import { applyCustomLogh3BgmOverrides, createLogh3BgmPack } from '../audio/logh3Bgm';
+import { Logh3SfxPlayer } from '../audio/logh3Sfx';
+import type { Logh3FactionId, Logh3Pack } from '../types';
+import { runLogh3TacticalAI } from '../tactical/ai';
+import { createDemoLogh3Battle } from '../tactical/demoBattle';
+import {
+  DEFAULT_LOGH3_FORMATIONS,
+  totalFleetShips,
+  totalFleetStrength,
+  type Logh3FleetOrderKind,
+} from '../tactical/fleetOrg';
+import type { Logh3BattleEngine, Logh3BattleEvent } from '../tactical/phaseEngine';
+import {
+  renderLogh3Tactical,
+  screenToWorld,
+  type Logh3ViewportCamera,
+  type Logh3VisualEffect,
+} from '../render/tacticalRenderer';
+
+export interface MountLogh3Options {
+  pack?: Logh3Pack;
+  initialFaction?: Logh3FactionId;
+  /** Optional pre-built battle engine handed off from the strategic campaign map. */
+  engine?: Logh3BattleEngine;
+  /** Optional title override (e.g. region name during campaign battle handoff). */
+  title?: string;
+  /** Callback when exiting back to the strategic campaign map. */
+  onExit?: (engine: Logh3BattleEngine) => void;
+}
+
+const PHASE_LABELS: Record<string, string> = {
+  preparation: '準備階段',
+  spotting: '索敵階段',
+  movement: '移動階段',
+  combat: '交戰階段',
+  cleanup: '結算階段',
+};
+
+const ORDER_LABELS: Record<Logh3FleetOrderKind, string> = {
+  move: '移動',
+  rotate: '回轉',
+  attack: '攻擊',
+  defend: '防禦',
+  scout: '索敵',
+  occupy: '占領',
+  hold: '待命',
+};
+
+/**
+ * Mount the playable Phase 4 LOGH3 turn-based tactical MVP inside `root`.
+ * Accessible via `?mode=logh3` or when a DataPack includes `pack.logh3`.
+ */
+export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Options = {}): () => void {
+  let viewerFaction: Logh3FactionId = options.initialFaction ?? 0;
+  let engine: Logh3BattleEngine = options.engine ?? createDemoLogh3Battle(options.pack);
+  let selectedFleetId: string | null =
+    engine.fleets.find((f) => f.faction === viewerFaction)?.id ?? null;
+  let activeOrderMode: Logh3FleetOrderKind = 'move';
+  let revealEnemies = false;
+  let bgmEnabled = false;
+  let endingOverlayShown = false;
+  const bgm = new BgmPlayer();
+  const bgmPack = createLogh3BgmPack();
+  const assetLoader = new Logh3AssetLoader('');
+  const sfx = new Logh3SfxPlayer();
+  let currentBgmContext: 'battle' | 'climax' | 'victory' | 'defeat' = 'battle';
+  const refreshCustomBgm = () => {
+    void applyCustomLogh3BgmOverrides(bgmPack, assetLoader, viewerFaction).then((count) => {
+      if (count > 0 && bgmEnabled) {
+        bgm.playForContext(bgmPack, currentBgmContext);
+      }
+    });
+  };
+  refreshCustomBgm();
+  void sfx.preloadCustomSfx(assetLoader);
+
+  // Active combat / fortress / formation VFX animation state
+  interface ActiveFx {
+    fx: Logh3VisualEffect;
+    startMs: number;
+    durationMs: number;
+  }
+  let activeEffects: ActiveFx[] = [];
+  let fxRafId: number | null = null;
+  let fxSeq = 0;
+
+  const stopFxLoop = () => {
+    if (fxRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(fxRafId);
+      fxRafId = null;
+    }
+  };
+
+  const spawnEffectsFromEvents = (newEvents: readonly Logh3BattleEvent[]) => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let added = false;
+    let playedFortress = false;
+    let playedBeam = false;
+    let playedExplosion = false;
+    for (const ev of newEvents) {
+      if (ev.kind === 'fortress_gun' && !playedFortress) {
+        sfx.play('fortress_gun');
+        playedFortress = true;
+      } else if (ev.kind === 'volley' && !playedBeam) {
+        sfx.play('beam_volley');
+        playedBeam = true;
+      } else if (ev.kind === 'flagship_transfer' && !playedExplosion) {
+        sfx.play('explosion');
+        playedExplosion = true;
+      }
+      if (ev.kind === 'volley' || ev.kind === 'fortress_gun') {
+        if (ev.fromX === undefined || ev.fromY === undefined || ev.toX === undefined || ev.toY === undefined) {
+          continue;
+        }
+        const atkFleet =
+          engine.fleets.find((f) => f.id === ev.fleetId) ??
+          engine.fleets.find((f) => f.name === ev.attackerName);
+        const defFleet =
+          engine.fleets.find((f) => f.id === ev.targetFleetId) ??
+          engine.fleets.find((f) => f.name === ev.defenderName);
+        if (ev.kind === 'fortress_gun' && bgmEnabled && currentBgmContext === 'battle') {
+          currentBgmContext = 'climax';
+          bgm.playForContext(bgmPack, 'climax');
+        }
+        fxSeq += 1;
+        activeEffects.push({
+          fx: {
+            id: `fx_${fxSeq}`,
+            kind: ev.kind === 'fortress_gun' ? 'fortress_gun' : 'beam_volley',
+            fromX: ev.fromX,
+            fromY: ev.fromY,
+            toX: ev.toX,
+            toY: ev.toY,
+            attackerName: ev.attackerName ?? '攻擊方',
+            defenderName: ev.defenderName,
+            attackerFaction: atkFleet?.faction,
+            defenderFaction: defFleet?.faction,
+            attackerAdmiralId: atkFleet?.admiral.id,
+            defenderAdmiralId: defFleet?.admiral.id,
+            weaponTag: ev.weaponTag,
+            damage: ev.value,
+            defending: ev.defending,
+            progress: 0,
+          },
+          startMs: now,
+          durationMs: ev.kind === 'fortress_gun' ? 1800 : 1400,
+        });
+        added = true;
+      } else if (ev.kind === 'site_captured' || ev.kind === 'reformed' || ev.kind === 'rotated' || ev.kind === 'flagship_transfer') {
+        const tx = ev.toX ?? ev.fromX;
+        const ty = ev.toY ?? ev.fromY;
+        if (tx === undefined || ty === undefined) continue;
+        fxSeq += 1;
+        activeEffects.push({
+          fx: {
+            id: `fx_${fxSeq}`,
+            kind: ev.kind,
+            fromX: tx,
+            fromY: ty,
+            toX: tx,
+            toY: ty,
+            attackerName: ev.attackerName ?? '',
+            defenderName: ev.defenderName,
+            progress: 0,
+          },
+          startMs: now,
+          durationMs: 1100,
+        });
+        added = true;
+      }
+    }
+    if (added && fxRafId === null && typeof requestAnimationFrame === 'function') {
+      const tick = (ts: number) => {
+        const next: ActiveFx[] = [];
+        for (const item of activeEffects) {
+          const p = (ts - item.startMs) / item.durationMs;
+          if (p < 1) {
+            item.fx.progress = Math.max(0, p);
+            next.push(item);
+          }
+        }
+        activeEffects = next;
+        draw();
+        if (activeEffects.length > 0) {
+          fxRafId = requestAnimationFrame(tick);
+        } else {
+          fxRafId = null;
+        }
+      };
+      fxRafId = requestAnimationFrame(tick);
+    }
+  };
+
+  const camera: Logh3ViewportCamera = {
+    centerX: engine.map.worldW / 2,
+    centerY: engine.map.worldH / 2,
+    zoom: 0.48,
+  };
+
+  let dragging = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragCamX = camera.centerX;
+  let dragCamY = camera.centerY;
+
+  const paletteOf = () => getFactionPalette((viewerFaction === 0 ? 'empire' : 'alliance') as FactionPaletteId);
+
+  // Build layout using safe DOM helpers
+  const shell = h('div', { className: 'logh3-shell' });
+  shell.style.cssText =
+    'display:flex;flex-direction:column;width:100vw;height:100vh;overflow:hidden;font-family:system-ui,sans-serif;';
+
+  const topBar = h('div', { className: 'logh3-topbar' });
+  topBar.style.cssText =
+    'display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:2px solid #557eaa;flex-wrap:wrap;';
+
+  const titleBadge = h('strong', {}, options.title ?? 'LOGH3 回合制會戰 MVP');
+  const statusSpan = h('span', {});
+  const btnStepTurn = h('button', { type: 'button' }, '執行本回合（5階段）');
+  const btnStepPhase = h('button', { type: 'button' }, '單步階段');
+  const btnSwitchFaction = h('button', { type: 'button' }, '切換陣營視角');
+  const btnReveal = h('button', { type: 'button' }, '顯示敵軍：關');
+  const btnBgm = h('button', { type: 'button' }, '音樂：關');
+  const btnReset = h('button', { type: 'button' }, '重新開戰');
+  const btnBack = h('button', { type: 'button' }, options.onExit ? '結束並回寫戰略圖' : '返回 Battle-Forge');
+
+  topBar.append(
+    titleBadge,
+    statusSpan,
+    btnStepTurn,
+    btnStepPhase,
+    btnSwitchFaction,
+    btnReveal,
+    btnBgm,
+    btnReset,
+    btnBack,
+  );
+
+  const bodyRow = h('div', { className: 'logh3-body' });
+  bodyRow.style.cssText = 'display:flex;flex:1;min-height:0;position:relative;';
+
+  const canvasWrap = h('div', { className: 'logh3-canvas-wrap' });
+  canvasWrap.style.cssText = 'flex:1;position:relative;min-width:0;min-height:0;';
+
+  const canvas = h('canvas', { className: 'logh3-canvas' }) as HTMLCanvasElement;
+  canvas.style.cssText = 'display:block;width:100%;height:100%;cursor:crosshair;';
+  canvasWrap.appendChild(canvas);
+
+  const sidePanel = h('aside', { className: 'logh3-side' });
+  sidePanel.style.cssText =
+    'width:300px;display:flex;flex-direction:column;gap:10px;padding:12px;border-left:2px solid #557eaa;overflow-y:auto;font-size:13px;';
+
+  const fleetBox = h('div', {});
+  const orderRow = h('div', {});
+  orderRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+  const hintBox = h(
+    'div',
+    {},
+    '操作：左鍵點我方艦隊選取 → 下達移動／回轉／索敵／防禦，點敵艦隊攻擊或點行星要塞占領；下方可變換8種陣形或更換司令；右鍵拖曳、滾輪縮放。',
+  );
+  hintBox.style.cssText = 'font-size:12px;opacity:0.85;line-height:1.4;';
+  const logBox = h('div', {});
+  logBox.style.cssText = 'flex:1;min-height:140px;overflow-y:auto;border-top:1px solid rgba(255,255,255,0.2);padding-top:8px;';
+
+  sidePanel.append(fleetBox, orderRow, hintBox, logBox);
+  bodyRow.append(canvasWrap, sidePanel);
+  shell.append(topBar, bodyRow);
+  root.replaceChildren(shell);
+
+  const styleButton = (btn: HTMLButtonElement, active = false) => {
+    const p = paletteOf();
+    btn.style.cssText =
+      `padding:5px 10px;border:1px solid ${p.metal};border-radius:3px;cursor:pointer;font-size:12px;` +
+      `background:${active ? p.selected : p.button};color:${active ? p.selectedInk : p.ink};font-weight:${active ? '700' : '500'};`;
+  };
+
+  const applyTheme = () => {
+    const p = paletteOf();
+    shell.style.background = p.surfaceDark;
+    shell.style.color = p.ink;
+    topBar.style.background = p.surface;
+    topBar.style.borderBottomColor = p.metal;
+    sidePanel.style.background = p.surface;
+    sidePanel.style.borderLeftColor = p.metal;
+    for (const btn of [btnStepTurn, btnStepPhase, btnSwitchFaction, btnReveal, btnBgm, btnReset, btnBack]) {
+      styleButton(btn as HTMLButtonElement, btn === btnStepTurn);
+    }
+  };
+
+  const draw = () => {
+    const rect = canvasWrap.getBoundingClientRect();
+    const w = Math.max(320, Math.floor(rect.width));
+    const hPx = Math.max(240, Math.floor(rect.height));
+    if (canvas.width !== w || canvas.height !== hPx) {
+      canvas.width = w;
+      canvas.height = hPx;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    renderLogh3Tactical(ctx, engine, w, hPx, {
+      viewerFaction,
+      palette: paletteOf(),
+      camera,
+      selectedFleetId,
+      revealEnemies,
+      effects: activeEffects.map((a) => a.fx),
+      assets: assetLoader,
+    });
+  };
+  assetLoader.setOnAssetLoaded(draw);
+
+  const refreshHud = () => {
+    applyTheme();
+    const p = paletteOf();
+    const factionLabel = viewerFaction === 0 ? '帝國軍' : '同盟軍';
+    const endSuffix = engine.ended
+      ? ` ｜ 勝負已分：${engine.winner === 0 ? '帝國勝' : engine.winner === 1 ? '同盟勝' : '平手'}`
+      : '';
+    statusSpan.textContent = `［${factionLabel} · ${p.name}］ 第 ${engine.turn} 回合 · ${PHASE_LABELS[engine.currentPhase] ?? engine.currentPhase}${endSuffix}`;
+    btnReveal.textContent = `顯示敵軍：${revealEnemies ? '開' : '關'}`;
+    btnBgm.textContent = `音樂：${bgmEnabled ? '開' : '關'}`;
+
+    // Order buttons
+    orderRow.replaceChildren();
+    for (const kind of ['move', 'rotate', 'attack', 'occupy', 'defend', 'scout', 'hold'] as Logh3FleetOrderKind[]) {
+      const b = h('button', { type: 'button' }, ORDER_LABELS[kind]) as HTMLButtonElement;
+      styleButton(b, activeOrderMode === kind);
+      b.addEventListener('click', () => {
+        activeOrderMode = kind;
+        if (selectedFleetId && (kind === 'defend' || kind === 'hold')) {
+          engine.setFleetOrder(selectedFleetId, { kind });
+        }
+        refreshHud();
+        draw();
+      });
+      orderRow.appendChild(b);
+    }
+
+    // Selected fleet details
+    fleetBox.replaceChildren();
+    const sel = engine.fleets.find((f) => f.id === selectedFleetId && f.alive);
+    if (!sel) {
+      fleetBox.appendChild(h('div', {}, '尚未選取我方艦隊（請點畫布上的艦隊）。'));
+    } else {
+      const eff = sel.effectiveStats;
+      const badge = createAdmiralPortraitBadge(sel.admiral.id, sel.admiral.name, sel.faction, p, 54);
+      const adjBadge = sel.adjutant
+        ? createAdmiralPortraitBadge(sel.adjutant.id, sel.adjutant.name, sel.faction, p, 38)
+        : null;
+      const headerRow = h(
+        'div',
+        { style: 'display:flex;gap:8px;align-items:center;margin-bottom:6px;' },
+        badge,
+        ...(adjBadge ? [adjBadge] : []),
+        h(
+          'div',
+          {},
+          h('div', { style: 'font-weight:700;font-size:14px;' }, `${sel.name}（${ORDER_LABELS[sel.order.kind]}）`),
+          h('div', { style: 'font-size:12px;' }, `提督：${sel.admiral.name}${sel.adjutant ? ` ／ 副官：${sel.adjutant.name}` : ''}`),
+          sel.admiral.flagship ? h('div', { style: 'font-size:11px;opacity:0.85;' }, `旗艦：${sel.admiral.flagship}`) : h('span', {}),
+        ),
+      );
+      const deg = Math.round(((sel.headingRad * 180) / Math.PI + 360) % 360);
+      fleetBox.append(
+        headerRow,
+        h('div', {}, `總艦數：${totalFleetShips(sel).toLocaleString()} ｜ 戰力：${totalFleetStrength(sel).toLocaleString()}`),
+        h('div', {}, `移動力：${sel.mobility}% ｜ 士氣：${sel.morale} ｜ 航向：${deg}°`),
+        h(
+          'div',
+          { style: 'margin-top:4px;font-size:12px;opacity:0.9;' },
+          `統率 ${eff.leadership} · 運用 ${eff.operation} · 光線 ${eff.beam} · 飛彈 ${eff.missile} · 防禦 ${eff.defense} · 占領 ${eff.occupation}`,
+        ),
+      );
+
+      // Quick rotation controls (↺ -45° / ↻ +45°) + 8-formation switcher + commander swap
+      const formations =
+        options.pack?.formations && options.pack.formations.length >= 8
+          ? options.pack.formations
+          : DEFAULT_LOGH3_FORMATIONS;
+
+      const btnTurnL = h('button', { type: 'button' }, '↺ 左轉45°') as HTMLButtonElement;
+      const btnTurnR = h('button', { type: 'button' }, '↻ 右轉45°') as HTMLButtonElement;
+      styleButton(btnTurnL);
+      styleButton(btnTurnR);
+      btnTurnL.addEventListener('click', () => {
+        const baseHeading =
+          sel.order.kind === 'rotate' && sel.order.targetHeadingRad !== undefined
+            ? sel.order.targetHeadingRad
+            : sel.headingRad;
+        engine.setFleetOrder(sel.id, { kind: 'rotate', targetHeadingRad: baseHeading - Math.PI / 4 });
+        refreshHud();
+        draw();
+      });
+      btnTurnR.addEventListener('click', () => {
+        const baseHeading =
+          sel.order.kind === 'rotate' && sel.order.targetHeadingRad !== undefined
+            ? sel.order.targetHeadingRad
+            : sel.headingRad;
+        engine.setFleetOrder(sel.id, { kind: 'rotate', targetHeadingRad: baseHeading + Math.PI / 4 });
+        refreshHud();
+        draw();
+      });
+
+      const fmSelect = h('select', {}) as HTMLSelectElement;
+      fmSelect.style.cssText = `padding:3px 6px;border:1px solid ${p.metal};background:${p.surfaceDark};color:${p.ink};font-size:12px;border-radius:3px;`;
+      for (const fm of formations) {
+        const opt = h('option', { value: String(fm.index) }, `陣形：${fm.name}`) as HTMLOptionElement;
+        if (fm.index === sel.formationIndex) opt.selected = true;
+        fmSelect.appendChild(opt);
+      }
+      fmSelect.addEventListener('change', () => {
+        const chosen = formations.find((f) => f.index === Number(fmSelect.value));
+        if (!chosen) return;
+        const prevLen = engine.events.length;
+        engine.reformFleet(sel.id, chosen);
+        spawnEffectsFromEvents(engine.events.slice(prevLen));
+        refreshHud();
+        draw();
+      });
+
+      const controlBar = h(
+        'div',
+        { style: 'display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;align-items:center;' },
+        btnTurnL,
+        btnTurnR,
+        fmSelect,
+      );
+
+      // Swap commander & adjutant if adjutant is aboard, or pick from pack admirals
+      if (sel.adjutant) {
+        const btnSwapAdj = h('button', { type: 'button' }, '正副司令互換') as HTMLButtonElement;
+        styleButton(btnSwapAdj);
+        btnSwapAdj.addEventListener('click', () => {
+          if (!sel.adjutant) return;
+          engine.setFleetCommand(sel.id, sel.adjutant, sel.admiral);
+          refreshHud();
+          draw();
+        });
+        controlBar.appendChild(btnSwapAdj);
+      }
+
+      if (options.pack?.admirals && options.pack.admirals.length > 0) {
+        const sameFaction = options.pack.admirals.filter((a) => a.alive && a.faction === sel.faction);
+        const admSelect = h('select', {}) as HTMLSelectElement;
+        admSelect.style.cssText = `padding:3px 6px;border:1px solid ${p.metal};background:${p.surfaceDark};color:${p.ink};font-size:12px;border-radius:3px;max-width:100%;`;
+        for (const a of sameFaction) {
+          const opt = h('option', { value: String(a.id) }, `司令：${a.name} (統${a.stats.leadership})`) as HTMLOptionElement;
+          if (a.id === sel.admiral.id) opt.selected = true;
+          admSelect.appendChild(opt);
+        }
+        admSelect.addEventListener('change', () => {
+          const nextAdm = sameFaction.find((a) => a.id === Number(admSelect.value));
+          if (!nextAdm) return;
+          const nextAdj = sel.adjutant && sel.adjutant.id !== nextAdm.id ? sel.adjutant : null;
+          engine.setFleetCommand(sel.id, nextAdm, nextAdj);
+          refreshHud();
+          draw();
+        });
+        controlBar.appendChild(admSelect);
+      }
+
+      fleetBox.appendChild(controlBar);
+      const sqList = h('div', { style: 'margin-top:6px;font-size:12px;display:flex;flex-direction:column;gap:2px;' });
+      for (const sq of sel.squadrons) {
+        if (!sq.alive) continue;
+        const spec = engine.shipKinds[sel.faction][sq.shipKind];
+        const tag = sq.isFlagship ? '★旗艦' : `槽${sq.slotIndex}`;
+        sqList.appendChild(
+          h('div', {}, `${tag} [${spec?.code ?? sq.shipKind}] ${spec?.name ?? ''}：${sq.ships.toLocaleString()} 艘 (彈${sq.ammo})`),
+        );
+      }
+      fleetBox.appendChild(sqList);
+    }
+
+    // Recent battle log
+    logBox.replaceChildren(h('div', { style: 'font-weight:700;margin-bottom:4px;' }, '戰報紀錄'));
+    const recent = engine.events.slice(-14).reverse();
+    if (recent.length === 0) {
+      logBox.appendChild(h('div', { style: 'opacity:0.75;' }, '尚無行動紀錄，請下令後點擊「執行本回合」。'));
+    } else {
+      for (const ev of recent) {
+        logBox.appendChild(
+          h('div', { style: 'font-size:12px;margin-bottom:3px;opacity:0.92;' }, `[T${ev.turn} ${PHASE_LABELS[ev.phase] ?? ev.phase}] ${ev.detail}`),
+        );
+      }
+    }
+  };
+
+  const maybeShowTacticalEnding = () => {
+    if (!engine.ended || endingOverlayShown) return;
+    endingOverlayShown = true;
+    const victory = engine.winner === viewerFaction;
+    const empShips = engine.fleets
+      .filter((f) => f.alive && f.faction === 0)
+      .reduce((acc, f) => acc + totalFleetShips(f), 0);
+    const allShips = engine.fleets
+      .filter((f) => f.alive && f.faction === 1)
+      .reduce((acc, f) => acc + totalFleetShips(f), 0);
+    const headline =
+      engine.winner === 0
+        ? victory
+          ? '★ 會戰勝利・帝國軍凱旋'
+          : '會戰敗北・帝國軍獲勝'
+        : engine.winner === 1
+          ? victory
+            ? '★ 會戰勝利・同盟軍凱旋'
+            : '會戰敗北・同盟軍獲勝'
+          : '會戰平局・雙方撤離';
+
+    const overlay = createLogh3EndingOverlay({
+      kind: 'tactical',
+      victory,
+      winnerFaction: engine.winner === 0 || engine.winner === 1 ? engine.winner : null,
+      viewerFaction,
+      headline,
+      subtitle: `${options.title ?? '星域會戰'}於第 ${engine.turn} 回合分出勝負。`,
+      stats: [
+        { label: '經過回合', value: `第 ${engine.turn} 回合` },
+        { label: '勝負歸屬', value: engine.winner === 0 ? '銀河帝國軍' : engine.winner === 1 ? '自由行星同盟軍' : '平手' },
+        { label: '帝國殘存艦艇', value: `${empShips.toLocaleString()} 艘` },
+        { label: '同盟殘存艦艇', value: `${allShips.toLocaleString()} 艘` },
+      ],
+      primaryLabel: options.onExit ? '回寫戰略圖' : '再戰一場',
+      onPrimary: () => {
+        bgm.stop();
+        if (options.onExit) {
+          options.onExit(engine);
+        } else {
+          endingOverlayShown = false;
+          engine = createDemoLogh3Battle(options.pack, Math.floor(Math.random() * 900000) + 10000);
+          selectedFleetId = engine.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
+          refreshHud();
+          draw();
+        }
+      },
+      secondaryLabel: '檢視戰場',
+      onSecondary: () => {},
+    });
+    root.appendChild(overlay);
+  };
+
+  // Button actions
+  btnStepTurn.addEventListener('click', () => {
+    if (engine.ended) return;
+    sfx.play('ui_confirm');
+    const prevLen = engine.events.length;
+    const aiFaction: Logh3FactionId = viewerFaction === 0 ? 1 : 0;
+    runLogh3TacticalAI(engine, aiFaction);
+    engine.stepTurn();
+    spawnEffectsFromEvents(engine.events.slice(prevLen));
+    if (engine.ended && bgmEnabled) {
+      currentBgmContext = engine.winner === viewerFaction ? 'victory' : 'defeat';
+      bgm.playForContext(bgmPack, currentBgmContext);
+    }
+    refreshHud();
+    draw();
+    maybeShowTacticalEnding();
+  });
+
+  btnStepPhase.addEventListener('click', () => {
+    if (engine.ended) return;
+    const prevLen = engine.events.length;
+    if (engine.currentPhase === 'preparation') {
+      const aiFaction: Logh3FactionId = viewerFaction === 0 ? 1 : 0;
+      runLogh3TacticalAI(engine, aiFaction);
+    }
+    engine.stepPhase();
+    spawnEffectsFromEvents(engine.events.slice(prevLen));
+    if (engine.ended && bgmEnabled) {
+      currentBgmContext = engine.winner === viewerFaction ? 'victory' : 'defeat';
+      bgm.playForContext(bgmPack, currentBgmContext);
+    }
+    refreshHud();
+    draw();
+    maybeShowTacticalEnding();
+  });
+
+  btnSwitchFaction.addEventListener('click', () => {
+    viewerFaction = viewerFaction === 0 ? 1 : 0;
+    selectedFleetId = engine.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
+    refreshCustomBgm();
+    refreshHud();
+    draw();
+  });
+
+  btnReveal.addEventListener('click', () => {
+    revealEnemies = !revealEnemies;
+    refreshHud();
+    draw();
+  });
+
+  btnBgm.addEventListener('click', () => {
+    bgmEnabled = !bgmEnabled;
+    if (bgmEnabled) {
+      bgm.setMuted(false);
+      bgm.playForContext(bgmPack, currentBgmContext);
+    } else {
+      bgm.stop();
+    }
+    refreshHud();
+  });
+
+  btnReset.addEventListener('click', () => {
+    engine = createDemoLogh3Battle(options.pack, Math.floor(Math.random() * 900000) + 10000);
+    selectedFleetId = engine.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
+    refreshHud();
+    draw();
+  });
+
+  btnBack.addEventListener('click', () => {
+    bgm.stop();
+    if (options.onExit) {
+      options.onExit(engine);
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete('mode');
+    window.location.href = url.toString();
+  });
+
+  // Canvas interactions
+  const onCanvasClick = (ev: MouseEvent) => {
+    if (ev.button !== 0) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ev.clientX - rect.left;
+    const sy = ev.clientY - rect.top;
+    const world = screenToWorld(sx, sy, camera, canvas.width, canvas.height);
+
+    // Check if clicking a friendly fleet
+    const hitFriendly = engine.fleets.find(
+      (f) => f.alive && f.faction === viewerFaction && Math.hypot(f.x - world.x, f.y - world.y) <= 75,
+    );
+    if (hitFriendly) {
+      selectedFleetId = hitFriendly.id;
+      refreshHud();
+      draw();
+      return;
+    }
+
+    if (!selectedFleetId) return;
+
+    // Rotation mode: point fleet heading toward clicked map coordinates
+    if (activeOrderMode === 'rotate') {
+      const sel = engine.fleets.find((f) => f.id === selectedFleetId && f.alive);
+      if (sel) {
+        const heading = Math.atan2(world.y - sel.y, world.x - sel.x);
+        engine.setFleetOrder(selectedFleetId, {
+          kind: 'rotate',
+          targetHeadingRad: heading,
+        });
+        refreshHud();
+        draw();
+      }
+      return;
+    }
+
+    // Check if clicking a spotted enemy fleet
+    const hitEnemy = engine.fleets.find((f) => {
+      if (!f.alive || f.faction === viewerFaction) return false;
+      const intel = revealEnemies ? 3 : engine.getIntelLevel(viewerFaction, f.id);
+      return intel >= 1 && Math.hypot(f.x - world.x, f.y - world.y) <= 85;
+    });
+
+    // Check if clicking a planet / fortress site to occupy
+    const hitSite = engine.sites.find(
+      (s) => s.owner !== viewerFaction && Math.hypot(s.x - world.x, s.y - world.y) <= 85,
+    );
+
+    if (hitEnemy) {
+      engine.setFleetOrder(selectedFleetId, {
+        kind: 'attack',
+        targetFleetId: hitEnemy.id,
+        targetX: hitEnemy.x,
+        targetY: hitEnemy.y,
+      });
+    } else if (hitSite) {
+      engine.setFleetOrder(selectedFleetId, {
+        kind: 'occupy',
+        targetSiteId: hitSite.id,
+        targetX: hitSite.x,
+        targetY: hitSite.y,
+      });
+    } else {
+      const clamped = engine.map.clampWorld(world.x, world.y);
+      engine.setFleetOrder(selectedFleetId, {
+        kind: activeOrderMode === 'scout' ? 'scout' : 'move',
+        targetX: clamped.x,
+        targetY: clamped.y,
+      });
+    }
+    refreshHud();
+    draw();
+  };
+
+  const onMouseDown = (ev: MouseEvent) => {
+    if (ev.button === 2) {
+      dragging = true;
+      dragStartX = ev.clientX;
+      dragStartY = ev.clientY;
+      dragCamX = camera.centerX;
+      dragCamY = camera.centerY;
+    }
+  };
+
+  const onMouseMove = (ev: MouseEvent) => {
+    if (!dragging) return;
+    camera.centerX = dragCamX - (ev.clientX - dragStartX) / camera.zoom;
+    camera.centerY = dragCamY - (ev.clientY - dragStartY) / camera.zoom;
+    draw();
+  };
+
+  const onMouseUp = () => {
+    dragging = false;
+  };
+
+  const onWheel = (ev: WheelEvent) => {
+    ev.preventDefault();
+    const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+    camera.zoom = Math.max(0.25, Math.min(1.8, camera.zoom * factor));
+    draw();
+  };
+
+  const onContextMenu = (ev: MouseEvent) => ev.preventDefault();
+  const onResize = () => draw();
+
+  canvas.addEventListener('click', onCanvasClick);
+  canvas.addEventListener('mousedown', onMouseDown);
+  canvas.addEventListener('contextmenu', onContextMenu);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('mouseup', onMouseUp);
+  window.addEventListener('resize', onResize);
+
+  refreshHud();
+  draw();
+
+  return () => {
+    stopFxLoop();
+    bgm.stop();
+    canvas.removeEventListener('click', onCanvasClick);
+    canvas.removeEventListener('mousedown', onMouseDown);
+    canvas.removeEventListener('contextmenu', onContextMenu);
+    canvas.removeEventListener('wheel', onWheel);
+    window.removeEventListener('mousemove', onMouseMove);
+    window.removeEventListener('mouseup', onMouseUp);
+    window.removeEventListener('resize', onResize);
+  };
+}

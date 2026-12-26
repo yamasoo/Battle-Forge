@@ -28,6 +28,8 @@ import {
   resolveEntityCommanders,
 } from './commanders';
 import { compareRemainingStrength, evaluateObjectives, updateHoldProgress } from './objectives';
+import { resolveFlagshipTransfer } from '../tactical/flagshipTransfer';
+import { resolveIntelLevel, type IntelLevel } from '../tactical/intelLevel';
 import { separateUnits, startStanceTransition, updateEntityPhysics, type SteeringIntent } from './physics';
 
 export type SimSpeed = number;
@@ -385,6 +387,24 @@ export class BattleSimulation {
     );
   }
 
+  /**
+   * Progressive 0..3 reconnaissance intel level for a unit from the player's
+   * (blue) perspective (`0=none`, `1=contact`, `2=strength`, `3=full`).
+   */
+  public getEnemyIntelLevel(entityId: string): IntelLevel {
+    const entity = this.getEntity(entityId);
+    if (!entity) return 0;
+    if (entity.faction === 'blue') return 3;
+    let best: IntelLevel = 0;
+    for (const b of this.entities) {
+      if (!b.alive || b.faction !== 'blue') continue;
+      const lvl = resolveIntelLevel(dist(b.transform, entity.transform), b.visionRange);
+      if (lvl > best) best = lvl;
+      if (best === 3) break;
+    }
+    return best;
+  }
+
   /** Last position where the player spotted this enemy, or null if never contacted. */
   public getLastKnownEnemy(entityId: string): { x: number; y: number; time: number } | null {
     const known = this.lastKnownEnemies.get(entityId);
@@ -393,17 +413,73 @@ export class BattleSimulation {
 
   /** When a flagship is lost, the next unit in line takes over its route and orders. */
   private updateDivisionLeads(): void {
-    const leads = new Map<string, FormationEntity>();
+    const membersByDivision = new Map<string, FormationEntity[]>();
     for (const e of this.entities) {
       if (!e.alive) continue;
-      const lead = leads.get(e.divisionId);
-      if (!lead || e.divisionRoleIndex < lead.divisionRoleIndex) leads.set(e.divisionId, e);
+      const list = membersByDivision.get(e.divisionId) ?? [];
+      list.push(e);
+      membersByDivision.set(e.divisionId, list);
     }
 
-    for (const [divisionId, lead] of leads) {
+    const transferCfg = this.pack.rules.flagshipTransfer;
+
+    for (const [divisionId, members] of membersByDivision) {
+      members.sort((a, b) => a.divisionRoleIndex - b.divisionRoleIndex);
+      let lead = members[0];
       const previous = this.divisionLeads.get(divisionId);
+
+      if (!previous) {
+        this.divisionLeads.set(divisionId, lead);
+        continue;
+      }
+      if (previous.alive && members.includes(previous)) {
+        this.divisionLeads.set(divisionId, previous);
+        continue;
+      }
+
+      // Previous flagship was lost: optionally apply probabilistic flagship transfer rule
+      if (transferCfg) {
+        const result = resolveFlagshipTransfer(
+          members.map((m) => ({
+            id: m.id,
+            alive: m.alive,
+            count: Math.max(1, Math.round(m.stats.integrity)),
+            eligible: true,
+          })),
+          transferCfg,
+          this.rng.next(),
+        );
+        if (result.transferred && result.newFlagshipId) {
+          lead = members.find((m) => m.id === result.newFlagshipId) ?? lead;
+          if (result.moralePenalty > 0) {
+            for (const m of members) {
+              m.stats.cohesion = Math.max(0, m.stats.cohesion - result.moralePenalty);
+            }
+          }
+        } else {
+          // Flagship transfer failed: command efficiency drops across surviving division members
+          for (const m of members) {
+            m.stats.commandEfficiency = Math.max(0.5, m.stats.commandEfficiency - 0.25);
+          }
+          this.divisionLeads.set(divisionId, lead);
+          this.eventBus.emit({
+            time: this.time,
+            type: 'flagship_succession',
+            faction: lead.faction,
+            entityId: lead.id,
+            targetId: previous.id,
+            severity: 0.75,
+            text: `${lead.faction === 'red' ? '敵 ' : ''}${previous.name} 旗艦移轉失敗，${lead.divisionName} 指揮效率下降！`,
+            focusWeight: 65,
+            x: lead.transform.x,
+            y: lead.transform.y,
+          });
+          continue;
+        }
+      }
+
       this.divisionLeads.set(divisionId, lead);
-      if (!previous || previous === lead) continue;
+      if (previous === lead) continue;
 
       const inherited = previous.orders;
       lead.orders.divisionFormation = inherited.divisionFormation;

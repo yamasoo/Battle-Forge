@@ -1,6 +1,7 @@
 import type { FormationEntity, ImpactEffect, Projectile, TerrainPatch } from '../../types';
 import type { TrailNode } from '../particles';
 import { getDomainPalette } from '../theme';
+import { fleetSlots, visibleShipCount, type FleetSlot } from './fleetLayout';
 
 export function drawSpaceBackground(
   ctx: CanvasRenderingContext2D,
@@ -255,6 +256,81 @@ export function drawSpaceEntity(
     ctx.lineWidth = isSelected ? 2 : 1;
     ctx.stroke();
   }
+
+  ctx.restore();
+}
+
+/** Draws a unit that stands for a whole fleet as a swarm of ships arranged by its current formation. */
+export function drawSpaceFleet(
+  ctx: CanvasRenderingContext2D,
+  ent: FormationEntity,
+  sx: number,
+  sy: number,
+  scale: number,
+  isSelected: boolean,
+): void {
+  const lenPx = Math.max(22, ent.geometry.currentLength * scale);
+  const widPx = Math.max(22, ent.geometry.currentWidth * scale);
+  const palette = getDomainPalette('space');
+  const blue = ent.faction === 'blue';
+
+  const from = fleetSlots(ent.stance.currentId);
+  const to = ent.stance.targetId ? fleetSlots(ent.stance.targetId) : from;
+  const progress = ent.stance.targetId ? Math.min(1, Math.max(0, ent.stance.transitionProgress)) : 0;
+  const count = visibleShipCount(
+    Math.round(from.length + (to.length - from.length) * progress),
+    ent.stats.integrity,
+    ent.stats.maxIntegrity,
+  );
+  const slotAt = (i: number): FleetSlot => {
+    const a = from[Math.min(i, from.length - 1)];
+    const b = to[Math.min(i, to.length - 1)];
+    const jitter = ent.stance.isDisordered ? 0.045 : 0.006;
+    return {
+      x: a.x + (b.x - a.x) * progress + Math.sin(i * 12.9) * jitter,
+      y: a.y + (b.y - a.y) * progress + Math.cos(i * 78.2) * jitter,
+    };
+  };
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(ent.transform.angle);
+  ctx.globalAlpha = ent.alive ? 1 : Math.max(0.15, 1 - ent.sinkingProgress * 0.85);
+
+  const shieldRatio = ent.stats.cohesion / Math.max(1, ent.stats.maxCohesion);
+  if (isSelected || (ent.alive && shieldRatio > 0.1)) {
+    const alpha = 0.12 + Math.min(1, shieldRatio) * 0.28;
+    ctx.strokeStyle = isSelected
+      ? palette.unitOutlineSelected
+      : blue ? `rgba(56, 189, 248, ${alpha})` : `rgba(251, 113, 133, ${alpha})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, lenPx * 0.65, widPx * 0.65, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const shipPx = Math.max(4.5, Math.sqrt(lenPx * widPx) * 0.11);
+  const addShip = (slot: FleetSlot, size: number): void => {
+    const x = slot.x * lenPx;
+    const y = slot.y * widPx;
+    ctx.moveTo(x + size * 0.6, y);
+    ctx.lineTo(x - size * 0.4, y + size * 0.32);
+    ctx.lineTo(x - size * 0.4, y - size * 0.32);
+    ctx.closePath();
+  };
+
+  ctx.fillStyle = blue ? '#38bdf8' : '#f43f5e';
+  ctx.beginPath();
+  for (let i = 1; i < count; i++) if (i % 4 !== 0) addShip(slotAt(i), shipPx);
+  ctx.fill();
+  ctx.fillStyle = blue ? '#bae6fd' : '#fecdd3';
+  ctx.beginPath();
+  for (let i = 4; i < count; i += 4) addShip(slotAt(i), shipPx);
+  ctx.fill();
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  addShip(slotAt(0), shipPx * 1.7);
+  ctx.fill();
 
   ctx.restore();
 }

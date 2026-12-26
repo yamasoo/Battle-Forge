@@ -16,6 +16,7 @@ import {
 import {
   createStudioProject,
   deleteStudioProject,
+  inferProjectKind,
   isBuiltInProjectId,
   listStudioProjects,
   loadActiveProjectId,
@@ -24,6 +25,7 @@ import {
   saveActiveProjectId,
   saveProjectPack,
   type NewProjectPreset,
+  type ProjectKind,
 } from './projectStore';
 import { renderCommandersEditor } from './editors/commandersEditor';
 import { renderCampaignsEditor } from './editors/campaignsEditor';
@@ -33,6 +35,9 @@ import { renderRulesEditor } from './editors/rulesEditor';
 import { renderScenariosEditor } from './editors/scenariosEditor';
 import { renderSetupWizard } from './editors/setupWizard';
 import { renderSharedLibraryEditor } from './editors/sharedLibraryEditor';
+import { renderStrategicEditor, type StrategicSubTab } from './editors/strategicEditor';
+import { findPublicExportViolations } from '../logh3/rules';
+import { findStrategicExportViolations } from '../strategy/pack';
 import { fetchLlmConfig, renderLlmSettingsTab, setActiveLlmApi } from './editors/llmSettingsEditor';
 import { createThemePickerButton } from './themes';
 import { createUpdateBadgeButton, renderUpdateSettingsTab } from './updateCheck';
@@ -116,7 +121,15 @@ function bootstrapStudio(): void {
       savePackOverride(pack.rules.domain, pack);
       syncFromPack();
       refreshProjectPicker();
-      studioToast(`已切換至專案：${pack.rules.title}`);
+      syncNavForCurrentProject();
+      const curRoute = parseStudioHash(window.location.hash);
+      const kind = inferProjectKind(pack);
+      if (kind === 'strategic' && TACTICAL_ONLY_ROUTES.has(curRoute)) {
+        window.location.hash = '#/strategic-map';
+      } else if (kind === 'tactical' && STRATEGIC_ONLY_ROUTES.has(curRoute)) {
+        window.location.hash = '#/overview';
+      }
+      studioToast(`已切換至${kind === 'strategic' ? '大戰略' : '戰術'}專案：${pack.rules.title}`);
       renderCurrentRoute();
     },
   }) as HTMLSelectElement;
@@ -127,9 +140,13 @@ function bootstrapStudio(): void {
   const refreshProjectPicker = () => {
     const projects = listStudioProjects();
     clearChildren(domainSelect);
-    for (const p of projects) {
+    const tacticalProjects = projects.filter((p) => p.projectKind !== 'strategic');
+    const strategicProjects = projects.filter((p) => p.projectKind === 'strategic');
+
+    const tacGroup = h('optgroup', { label: '🎯 戰術戰役專案' });
+    for (const p of tacticalProjects) {
       const prefix = p.builtIn ? '[內建] ' : '★ ';
-      domainSelect.appendChild(
+      tacGroup.appendChild(
         h(
           'option',
           { value: p.id, selected: p.id === activeProjectId ? true : undefined },
@@ -137,6 +154,19 @@ function bootstrapStudio(): void {
         ),
       );
     }
+    const stratGroup = h('optgroup', { label: '🗺️ 大戰略專案' });
+    for (const p of strategicProjects) {
+      const prefix = p.builtIn ? '[內建] ' : '★ ';
+      const detail = p.regionCount ? `${p.regionCount} 領地・${p.scenarioCount} 劇本` : `${p.scenarioCount} 劇本`;
+      stratGroup.appendChild(
+        h(
+          'option',
+          { value: p.id, selected: p.id === activeProjectId ? true : undefined },
+          `${prefix}${p.name}（${detail}）`,
+        ),
+      );
+    }
+    domainSelect.append(tacGroup, stratGroup);
     domainSelect.value = activeProjectId;
 
     clearChildren(projectActionsRow);
@@ -169,6 +199,7 @@ function bootstrapStudio(): void {
                 savePackOverride(pack.rules.domain, pack);
                 syncFromPack();
                 refreshProjectPicker();
+                syncNavForCurrentProject();
                 studioToast(`已刪除專案：${title}`);
                 renderCurrentRoute();
               }
@@ -190,7 +221,8 @@ function bootstrapStudio(): void {
               pack = fresh;
               syncFromPack();
               refreshProjectPicker();
-              studioToast(`已重置內建專案：${pack.rules.title}（${pack.scenarios.length} 戰）`);
+              syncNavForCurrentProject();
+              studioToast(`已重置內建專案：${pack.rules.title}`);
               renderCurrentRoute();
             },
           },
@@ -207,25 +239,40 @@ function bootstrapStudio(): void {
       h('label', null, '新專案名稱'),
       h('input', {
         className: 'input',
-        placeholder: '例如：銀英傳・帝國軍篇',
+        placeholder: '例如：三國北伐／銀英帝國軍篇',
         onInput: (e: Event) => (newProjName = (e.target as HTMLInputElement).value),
       }),
     ),
     h(
       'div',
       { className: 'field', style: { marginTop: '6px' } },
-      h('label', null, '起始範本（底座＋外殼）'),
+      h('label', null, '專案類型與起始範本'),
       h(
         'select',
         {
           className: 'select',
           onChange: (e: Event) => (newProjPreset = (e.target as HTMLSelectElement).value as NewProjectPreset),
         },
-        h('option', { value: 'space_opera_land' }, '宇宙殼×陸戰陣列（銀英傳風格）'),
-        h('option', { value: 'naval' }, '海戰專案（大艦巨砲）'),
-        h('option', { value: 'land' }, '地面會戰專案（步騎砲）'),
-        h('option', { value: 'space' }, '純宇宙戰專案（星海艦隊）'),
-        h('option', { value: 'clone_current' }, '複製目前開啟的專案'),
+        h(
+          'optgroup',
+          { label: '🎯 戰術戰役專案' },
+          h('option', { value: 'space_opera_land' }, '宇宙殼×陸戰陣列（銀英傳風格）'),
+          h('option', { value: 'naval' }, '海戰專案（大艦巨砲）'),
+          h('option', { value: 'land' }, '地面會戰專案（步騎砲）'),
+          h('option', { value: 'space' }, '純宇宙戰專案（星海艦隊）'),
+        ),
+        h(
+          'optgroup',
+          { label: '🗺️ 大戰略專案' },
+          h('option', { value: 'strategic_three_kingdoms' }, '三國式大戰略（多勢力×即時陸戰）'),
+          h('option', { value: 'strategic_logh_turn' }, '銀英式大戰略（雙迴廊×回合艦隊）'),
+          h('option', { value: 'strategic_space_realtime' }, '星海大戰略（即時宇宙會戰）'),
+        ),
+        h(
+          'optgroup',
+          { label: '其他' },
+          h('option', { value: 'clone_current' }, '複製目前開啟的專案'),
+        ),
       ),
     ),
     h(
@@ -237,7 +284,7 @@ function bootstrapStudio(): void {
           className: 'btn btn-primary btn-sm',
           onClick: () => {
             const created = createStudioProject({
-              name: newProjName || '新獨立戰役專案',
+              name: newProjName || '新獨立專案',
               preset: newProjPreset,
               currentPack: pack,
             });
@@ -247,9 +294,19 @@ function bootstrapStudio(): void {
             newProjFormOpen = false;
             newProjFormBox.style.display = 'none';
             refreshProjectPicker();
-            jobs.record('建立獨立專案', 'ok', `${created.meta.name}（${created.meta.scenarioCount} 戰）`);
-            studioToast(`已建立獨立專案：${created.meta.name}，已開啟開戰引導精靈`);
-            window.location.hash = '#/wizard';
+            syncNavForCurrentProject();
+            const isStrat = created.meta.projectKind === 'strategic';
+            jobs.record(
+              isStrat ? '建立大戰略專案' : '建立戰術專案',
+              'ok',
+              `${created.meta.name}（${isStrat ? `${created.meta.regionCount ?? 0} 領地` : `${created.meta.scenarioCount} 戰`}）`,
+            );
+            studioToast(
+              isStrat
+                ? `已建立大戰略專案：${created.meta.name}`
+                : `已建立戰術專案：${created.meta.name}，已開啟開戰引導精靈`,
+            );
+            window.location.hash = isStrat ? '#/strategic-map' : '#/wizard';
             renderCurrentRoute();
           },
         },
@@ -270,52 +327,106 @@ function bootstrapStudio(): void {
   );
   refreshProjectPicker();
 
-  const navGroups: NavGroupSpec[] = [
-    {
-      title: '戰役編排',
-      scope: 'project',
-      accent: 'primary',
-      items: [
-        { id: 'overview', label: '專案總覽', href: '#/overview' },
-        { id: 'wizard', label: '開戰引導精靈', href: '#/wizard', badge: 'STEP 1' },
-        { id: 'scenarios', label: '戰役與劇本', href: '#/scenarios' },
-        { id: 'deploy', label: '視覺化佈陣', href: '#/deploy', badge: 'MAP' },
-        { id: 'campaigns', label: '戰役章節串聯', href: '#/campaigns' },
-        { id: 'preview', label: '內嵌 Runtime 試玩', href: '#/preview', badge: 'Live' },
-      ],
-    },
-    {
-      title: '兵種與視聽',
-      scope: 'project',
-      accent: 'craft',
-      items: [
-        { id: 'commanders', label: '雙層將領', href: '#/commanders' },
-        { id: 'units', label: '單位設計（DIY）', href: '#/units' },
-        { id: 'weapons', label: '武器圖鑑', href: '#/weapons' },
-        { id: 'media', label: '美術與音樂', href: '#/media', badge: 'AV' },
-        { id: 'rules', label: '外殼與物理規則', href: '#/rules' },
-        { id: 'writer', label: 'AI 編劇工坊', href: '#/writer', badge: 'AI' },
-      ],
-    },
-    {
-      title: '檢查與發布',
-      scope: 'project',
-      accent: 'publish',
-      items: [
-        { id: 'export', label: '驗證與打包匯出', href: '#/export' },
-      ],
-    },
-    {
-      title: '跨專案資源與系統',
-      scope: 'global',
-      accent: 'global',
-      items: [
-        { id: 'shared', label: '全區共用素材庫', href: '#/shared', badge: 'LIB' },
-        { id: 'catalog', label: '跨站資料庫（NS／VN／AS）', href: '#/catalog', badge: 'TX' },
-        { id: 'settings', label: '服務連線與設定', href: '#/settings' },
-      ],
-    },
-  ];
+  const TACTICAL_ONLY_ROUTES: Set<StudioRouteId> = new Set([
+    'wizard',
+    'scenarios',
+    'deploy',
+    'campaigns',
+    'commanders',
+    'writer',
+  ]);
+  const STRATEGIC_ONLY_ROUTES: Set<StudioRouteId> = new Set([
+    'strategic',
+    'strategic-map',
+    'strategic-regions',
+    'strategic-commanders',
+    'strategic-scenarios',
+    'strategic-ai',
+  ]);
+
+  const buildNavGroupsForProject = (kind: ProjectKind): NavGroupSpec[] => {
+    const commonPublishAndGlobal: NavGroupSpec[] = [
+      {
+        title: '檢查與發布',
+        scope: 'project',
+        accent: 'publish',
+        items: [{ id: 'export', label: '驗證與打包匯出', href: '#/export' }],
+      },
+      {
+        title: '跨專案資源與系統',
+        scope: 'global',
+        accent: 'global',
+        items: [
+          { id: 'shared', label: '全區共用素材庫', href: '#/shared', badge: 'LIB' },
+          { id: 'catalog', label: '跨站資料庫（NS／VN／AS）', href: '#/catalog', badge: 'TX' },
+          { id: 'settings', label: '服務連線與設定', href: '#/settings' },
+        ],
+      },
+    ];
+
+    if (kind === 'strategic') {
+      return [
+        {
+          title: '大戰略編排',
+          scope: 'project',
+          accent: 'primary',
+          items: [
+            { id: 'overview', label: '專案總覽', href: '#/overview' },
+            { id: 'strategic-map', label: '星圖／戰略地圖', href: '#/strategic-map', badge: 'MAP' },
+            { id: 'strategic-regions', label: '領地與要塞據點', href: '#/strategic-regions' },
+            { id: 'strategic-commanders', label: '戰略將領名冊', href: '#/strategic-commanders' },
+            { id: 'strategic-scenarios', label: '多劇本開局配置', href: '#/strategic-scenarios' },
+            { id: 'strategic-ai', label: 'AI 態勢與知識庫', href: '#/strategic-ai', badge: 'AI' },
+            { id: 'preview', label: '內嵌 Runtime 試玩', href: '#/preview', badge: 'Live' },
+          ],
+        },
+        {
+          title: '會戰兵種與視聽',
+          scope: 'project',
+          accent: 'craft',
+          items: [
+            { id: 'units', label: '單位設計（DIY）', href: '#/units' },
+            { id: 'weapons', label: '武器圖鑑', href: '#/weapons' },
+            { id: 'media', label: '美術與音樂', href: '#/media', badge: 'AV' },
+            { id: 'rules', label: '外殼與物理規則', href: '#/rules' },
+          ],
+        },
+        ...commonPublishAndGlobal,
+      ];
+    }
+
+    return [
+      {
+        title: '戰役編排',
+        scope: 'project',
+        accent: 'primary',
+        items: [
+          { id: 'overview', label: '專案總覽', href: '#/overview' },
+          { id: 'wizard', label: '開戰引導精靈', href: '#/wizard', badge: 'STEP 1' },
+          { id: 'scenarios', label: '戰役與劇本', href: '#/scenarios' },
+          { id: 'deploy', label: '視覺化佈陣', href: '#/deploy', badge: 'MAP' },
+          { id: 'campaigns', label: '戰役章節串聯', href: '#/campaigns' },
+          { id: 'preview', label: '內嵌 Runtime 試玩', href: '#/preview', badge: 'Live' },
+        ],
+      },
+      {
+        title: '兵種與視聽',
+        scope: 'project',
+        accent: 'craft',
+        items: [
+          { id: 'commanders', label: '雙層將領', href: '#/commanders' },
+          { id: 'units', label: '單位設計（DIY）', href: '#/units' },
+          { id: 'weapons', label: '武器圖鑑', href: '#/weapons' },
+          { id: 'media', label: '美術與音樂', href: '#/media', badge: 'AV' },
+          { id: 'rules', label: '外殼與物理規則', href: '#/rules' },
+          { id: 'writer', label: 'AI 編劇工坊', href: '#/writer', badge: 'AI' },
+        ],
+      },
+      ...commonPublishAndGlobal,
+    ];
+  };
+
+  const navGroups: NavGroupSpec[] = buildNavGroupsForProject(inferProjectKind(pack));
 
   const themeBtn = createThemePickerButton((t) => {
     studioToast(`已切換配色主題：${t.name}`);
@@ -385,6 +496,13 @@ function bootstrapStudio(): void {
     ),
   });
 
+  const syncNavForCurrentProject = () => {
+    const kind = inferProjectKind(pack);
+    const label = kind === 'strategic' ? '🗺️ 目前大戰略專案專屬' : '🎯 目前戰術專案專屬';
+    shell.setNavGroups(buildNavGroupsForProject(kind), label);
+  };
+  syncNavForCurrentProject();
+
   const jobs = new StudioJobsPanel(shell.panelEl);
 
   const runValidate = () => {
@@ -423,11 +541,18 @@ function bootstrapStudio(): void {
     studioToast(`平衡快測完成：藍 ${blueWins} / 紅 ${redWins}`);
   };
 
+  const collectExportSafetyViolations = (): string[] => [
+    ...(pack.strategic ? findStrategicExportViolations(pack.strategic) : []),
+    ...(pack.logh3 ? findPublicExportViolations(pack.logh3) : []),
+  ];
+
   const downloadPackJson = () => {
     const { errors } = parseDataPack(pack);
-    if (errors.length > 0) {
-      jobs.record('打包匯出', 'err', `匯出中止：${errors[0]}`);
-      studioToast('驗證未通過，請先修正錯誤');
+    const safety = collectExportSafetyViolations();
+    if (errors.length > 0 || safety.length > 0) {
+      const first = errors[0] ?? safety[0];
+      jobs.record('打包匯出', 'err', `匯出中止：${first}`);
+      studioToast(`匯出中止：${first}`);
       return;
     }
     const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
@@ -443,9 +568,11 @@ function bootstrapStudio(): void {
 
   const exportBfPack = () => {
     const { errors } = parseDataPack(pack);
-    if (errors.length > 0) {
-      jobs.record('匯出 .bfpack', 'err', `匯出中止：${errors[0]}`);
-      studioToast('驗證未通過，請先修正錯誤');
+    const safety = collectExportSafetyViolations();
+    if (errors.length > 0 || safety.length > 0) {
+      const first = errors[0] ?? safety[0];
+      jobs.record('匯出 .bfpack', 'err', `匯出中止：${first}`);
+      studioToast(`匯出中止：${first}`);
       return;
     }
     const { filename, bytes } = downloadBfPack(pack);
@@ -872,6 +999,63 @@ function bootstrapStudio(): void {
   }
 
   function renderPreview(): void {
+    persistPack();
+    if (inferProjectKind(pack) === 'strategic' && pack.strategic) {
+      const strategic = pack.strategic;
+      try {
+        localStorage.setItem('bf.studio.strategic.preview.v1', JSON.stringify(strategic));
+      } catch {
+        // ignore quota errors
+      }
+      const modeUrl =
+        strategic.tacticalMode === 'turn_based_fleet'
+          ? './index.html?mode=logh3'
+          : './index.html?mode=strategy&from=studio';
+      const iframe = h('iframe', {
+        className: 'preview-frame',
+        src: modeUrl,
+        title: '大戰略 Runtime 內嵌試玩',
+      }) as HTMLIFrameElement;
+
+      shell.viewEl.append(
+        h(
+          'div',
+          { className: 'page-head' },
+          h(
+            'div',
+            null,
+            h('h1', { className: 'page-title' }, `內嵌大戰略試玩 — ${strategic.title}`),
+            h(
+              'p',
+              { className: 'page-sub' },
+              `戰術引擎模式：${strategic.tacticalMode === 'turn_based_fleet' ? '銀英回合大艦隊 (turn_based_fleet)' : 'BF 30Hz 即時會戰 (realtime)'} · ${strategic.regions.length} 領地 · ${strategic.factions.length} 勢力`,
+            ),
+          ),
+          h(
+            'div',
+            { style: { display: 'flex', gap: '6px' } },
+            h(
+              'button',
+              {
+                className: 'btn btn-sm',
+                onClick: () => {
+                  iframe.src = `${modeUrl}&t=${Date.now()}`;
+                },
+              },
+              '↻ 重新載入',
+            ),
+            h(
+              'a',
+              { className: 'btn btn-primary btn-sm', href: modeUrl, target: '_blank', rel: 'noopener' },
+              '新分頁全螢幕開啟',
+            ),
+          ),
+        ),
+        iframe,
+      );
+      return;
+    }
+
     const validIds = new Set(pack.scenarios.map((s) => s.id));
     let scenId = validIds.has(previewScenarioId) ? previewScenarioId : (pack.scenarios[0]?.id || '');
     previewScenarioId = scenId;
@@ -1995,6 +2179,12 @@ function bootstrapStudio(): void {
   const ROUTE_TITLES: Record<StudioRouteId, string> = {
     overview: '專案總覽',
     wizard: '開戰引導精靈',
+    strategic: '大戰略劇本工坊',
+    'strategic-map': '星圖／戰略地圖',
+    'strategic-regions': '領地與要塞據點',
+    'strategic-commanders': '戰略將領名冊',
+    'strategic-scenarios': '多劇本開局配置',
+    'strategic-ai': 'AI 態勢與知識庫',
     campaigns: '戰役章節串聯',
     deploy: '視覺化佈陣與目標區',
     scenarios: '戰役與劇本',
@@ -2051,6 +2241,43 @@ function bootstrapStudio(): void {
         onStartJob: (title, detail) => jobs.start(title, detail),
         onToast: studioToast,
       });
+    else if (
+      route === 'strategic' ||
+      route === 'strategic-map' ||
+      route === 'strategic-regions' ||
+      route === 'strategic-commanders' ||
+      route === 'strategic-scenarios' ||
+      route === 'strategic-ai'
+    ) {
+      const subTabMap: Record<string, StrategicSubTab> = {
+        strategic: 'map',
+        'strategic-map': 'map',
+        'strategic-regions': 'regions',
+        'strategic-commanders': 'commanders',
+        'strategic-scenarios': 'scenarios',
+        'strategic-ai': 'ai',
+      };
+      renderStrategicEditor(shell.viewEl, {
+        pack,
+        endpoints,
+        aiProviderId,
+        initialSubTab: subTabMap[route] ?? 'map',
+        onSubTabChange: (tab) => {
+          const nextHash = `#/strategic-${tab}`;
+          if (window.location.hash !== nextHash) {
+            window.location.hash = nextHash;
+          } else {
+            renderCurrentRoute();
+          }
+        },
+        onPersist: () => {
+          persistPack();
+          refreshProjectPicker();
+        },
+        onToast: studioToast,
+        onJob: (title, status, detail) => jobs.record(title, status, detail),
+      });
+    }
     else if (route === 'campaigns')
       renderCampaignsEditor(shell.viewEl, { pack, onCommit: commitEditorPack, onToast: studioToast });
     else if (route === 'deploy')

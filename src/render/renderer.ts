@@ -26,6 +26,7 @@ import {
 import {
   drawSpaceBackground,
   drawSpaceEntity,
+  drawSpaceFleet,
   drawSpaceImpact,
   drawSpaceProjectile,
   drawSpaceTrail,
@@ -350,6 +351,9 @@ export class TacticalRenderer {
         drawNavalEntity(ctx, ent, p.x, p.y, scale, isSel, sim.time);
       } else if (visualDomain === 'land') {
         drawLandEntity(ctx, ent, p.x, p.y, scale, isSel);
+      } else if (domain === 'land') {
+        // Land formations under the space skin: each unit is a whole fleet, not one ship.
+        drawSpaceFleet(ctx, ent, p.x, p.y, scale, isSel);
       } else {
         drawSpaceEntity(ctx, ent, p.x, p.y, scale, isSel);
       }

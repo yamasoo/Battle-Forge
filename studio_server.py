@@ -86,6 +86,12 @@ class NsBookContextRequest(BaseModel):
     bookId: str
 
 
+class CsContextRequest(BaseModel):
+    baseUrl: str
+    query: str = ""
+    collection: str = ""
+
+
 class LocalLlmRequest(BaseModel):
     providerId: str | None = None
     baseUrl: str | None = None
@@ -642,6 +648,76 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
             )
         return JSONResponse({"ok": True, "context": combined, "sources": sources, "error": ""})
 
+    @app.post("/api/integrations/cs-context")
+    def api_integrations_cs_context(req: CsContextRequest) -> JSONResponse:
+        clean_base = validate_loopback_url(req.baseUrl)
+        query = req.query.strip()
+        collection = req.collection.strip()
+        sections: list[str] = []
+        sources: list[str] = []
+
+        def _extract_cs_text(obj: Any, depth: int = 0) -> list[str]:
+            if depth > 4 or obj is None:
+                return []
+            if isinstance(obj, str):
+                s = obj.strip()
+                return [s] if len(s) >= 8 else []
+            if isinstance(obj, list):
+                out: list[str] = []
+                for item in obj[:25]:
+                    out.extend(_extract_cs_text(item, depth + 1))
+                return out
+            if isinstance(obj, dict):
+                out: list[str] = []
+                for k, v in obj.items():
+                    if k in {
+                        "content", "text", "body", "summary", "snippet", "description",
+                        "title", "name", "markdown", "knowledge", "kb", "items",
+                        "results", "documents", "docs", "entries", "collections",
+                    }:
+                        if isinstance(v, str) and v.strip():
+                            out.append(f"[{k}] {v.strip()}")
+                        else:
+                            out.extend(_extract_cs_text(v, depth + 1))
+                return out
+            return []
+
+        q_enc = urllib.parse.quote(query, safe="")
+        c_enc = urllib.parse.quote(collection, safe="")
+        candidate_paths = []
+        if query:
+            candidate_paths.append(("CS 知識庫檢索", f"/api/kb/search?q={q_enc}" + (f"&collection={c_enc}" if c_enc else "")))
+            candidate_paths.append(("CS 知識查詢", f"/api/knowledge/search?q={q_enc}"))
+        candidate_paths.extend(
+            [
+                ("CS 知識庫清單", "/api/kb"),
+                ("CS 知識文件", "/api/knowledge"),
+                ("CS 專案資料", "/api/projects"),
+            ]
+        )
+
+        for label, path in candidate_paths:
+            ok, data, _ = _http_get_json_loopback(clean_base, path, 2.5)
+            if ok and data is not None:
+                chunks = _extract_cs_text(data)
+                if chunks:
+                    sources.append(f"{label} ({path})")
+                    sections.append(f"### {label}\n" + "\n".join(chunks[:30]))
+                    if len("\n\n".join(sections)) >= 4500:
+                        break
+
+        combined = "\n\n".join(sections)[:6000]
+        if not combined:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "context": "",
+                    "sources": [],
+                    "error": "未從 CS 服務讀取到知識庫內容（請確認 CS 已啟動於 :8020 或改掛載 NS 書庫／貼入本地知識庫）。",
+                }
+            )
+        return JSONResponse({"ok": True, "context": combined, "sources": sources, "error": ""})
+
     @app.post("/api/integrations/vn-books")
     def api_integrations_vn_books(req: SingleServiceRequest) -> JSONResponse:
         ok, data, err = _http_get_json_loopback(req.baseUrl, "/api/books", 2.5)
@@ -832,6 +908,14 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
             "<p>請在專案根目錄執行 <code>npm.cmd run build</code>，或使用 <code>start-studio.bat --build</code> 啟動。</p>"
             "</body></html>",
             status_code=503,
+        )
+
+    public_logh3_dir = ROOT_DIR / "public" / "assets" / "logh3"
+    if public_logh3_dir.is_dir():
+        app.mount(
+            "/assets/logh3",
+            StaticFiles(directory=str(public_logh3_dir)),
+            name="public_logh3_assets",
         )
 
     if DIST_DIR.is_dir():

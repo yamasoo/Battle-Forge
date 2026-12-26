@@ -3,6 +3,12 @@ import type { DomainId } from '../types';
 export type StudioRouteId =
   | 'overview'
   | 'wizard'
+  | 'strategic'
+  | 'strategic-map'
+  | 'strategic-regions'
+  | 'strategic-commanders'
+  | 'strategic-scenarios'
+  | 'strategic-ai'
   | 'campaigns'
   | 'scenarios'
   | 'deploy'
@@ -74,6 +80,18 @@ export function parseStudioHash(hash: string): StudioRouteId {
       return 'overview';
     case 'wizard':
       return 'wizard';
+    case 'strategic':
+      return 'strategic-map';
+    case 'strategic-map':
+      return 'strategic-map';
+    case 'strategic-regions':
+      return 'strategic-regions';
+    case 'strategic-commanders':
+      return 'strategic-commanders';
+    case 'strategic-scenarios':
+      return 'strategic-scenarios';
+    case 'strategic-ai':
+      return 'strategic-ai';
     case 'campaigns':
       return 'campaigns';
     case 'scenarios':
