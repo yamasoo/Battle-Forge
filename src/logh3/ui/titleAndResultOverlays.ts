@@ -176,7 +176,7 @@ export interface Logh3TitleScreenOptions {
   bgmEnabled: boolean;
   standalone?: boolean;
   onToggleBgm: () => boolean;
-  onStartCampaign: (faction: Logh3FactionId, scenarioId: string) => void;
+  onStartCampaign: (faction: Logh3FactionId, scenarioId: string, ironman: boolean) => void;
   onLoadSave: () => void;
   onStartSkirmish: (faction: Logh3FactionId) => void;
   onBackToBf?: () => void;
@@ -199,6 +199,7 @@ export function mountLogh3TitleScreen(
   let faction: Logh3FactionId = opts.initialFaction;
   let scenarioId = opts.initialScenarioId;
   let bgmOn = opts.bgmEnabled;
+  let ironmanMode = false;
 
   const shell = h('div', { className: 'logh3-title-shell' });
   shell.style.cssText =
@@ -259,7 +260,7 @@ export function mountLogh3TitleScreen(
   btnStart.style.cssText =
     'padding:10px 24px;border-radius:5px;border:1px solid #f5d78e;background:linear-gradient(180deg,#d9a441,#a6721a);' +
     'color:#111;font-weight:800;font-size:15px;cursor:pointer;letter-spacing:1px;';
-  btnStart.addEventListener('click', () => opts.onStartCampaign(faction, scenarioId));
+  btnStart.addEventListener('click', () => opts.onStartCampaign(faction, scenarioId, ironmanMode));
 
   const btnLoad = h('button', { type: 'button' }, '📂 讀取本機存檔');
   btnLoad.style.cssText =
@@ -350,6 +351,41 @@ export function mountLogh3TitleScreen(
       });
       factionCol.appendChild(card);
     }
+
+    // HOI-style Ironman Mode toggle card
+    const ironmanCard = h(
+      'label',
+      {
+        style:
+          `display:flex;align-items:flex-start;gap:9px;padding:10px 12px;border-radius:7px;cursor:pointer;margin-top:4px;` +
+          `border:1px solid ${ironmanMode ? '#f87171' : 'rgba(130,170,220,0.35)'};` +
+          `background:${ironmanMode ? 'rgba(127,29,29,0.38)' : 'rgba(14,24,44,0.72)'};`,
+      },
+      h('input', {
+        type: 'checkbox',
+        checked: ironmanMode ? true : undefined,
+        style: 'margin-top:3px;cursor:pointer;',
+        onChange: (ev: Event) => {
+          ironmanMode = (ev.target as HTMLInputElement).checked;
+          render();
+        },
+      }),
+      h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:2px;' },
+        h(
+          'div',
+          { style: `font-weight:800;font-size:13px;color:${ironmanMode ? '#fecaca' : '#f5d78e'};` },
+          '🛡 鐵人模式（Ironman）',
+        ),
+        h(
+          'div',
+          { style: 'font-size:11px;opacity:0.84;line-height:1.4;' },
+          '單一專屬自動存檔槽；每月推進與會戰結束自動覆蓋，禁止手動存檔與戰役中回溯 S/L。',
+        ),
+      ),
+    );
+    factionCol.appendChild(ironmanCard);
 
     // Scenario cards
     scenarioCol.replaceChildren(h('div', { style: 'font-weight:700;font-size:14px;color:#f5d78e;' }, '2. 選擇歷史劇本'));

@@ -45,6 +45,10 @@ export interface Logh3RenderOptions {
   assets?: Logh3AssetLoader;
   /** Whether to display the cinematic combat cut-in banner (default: true). */
   showCutin?: boolean;
+  /** Optional explicit cut-in driven by a sequential queue (`null` suppresses cut-in). */
+  activeCutin?: Logh3VisualEffect | null;
+  /** Optional queue counter label (e.g. "1 / 4 · Esc 略過") rendered at top-right of cut-in. */
+  cutinQueueLabel?: string;
 }
 
 export function worldToScreen(
@@ -218,8 +222,19 @@ export function renderLogh3Tactical(
   }
 
   // 5b. Active combat / defense / fortress-gun animations + cut-in banner
-  if (opts.effects && opts.effects.length > 0) {
-    drawVisualEffects(ctx, opts.effects, camera, viewW, viewH, palette, opts.assets, opts.showCutin !== false);
+  if ((opts.effects && opts.effects.length > 0) || opts.activeCutin) {
+    drawVisualEffects(
+      ctx,
+      opts.effects ?? [],
+      camera,
+      viewW,
+      viewH,
+      palette,
+      opts.assets,
+      opts.showCutin !== false,
+      opts.activeCutin,
+      opts.cutinQueueLabel,
+    );
   }
 
   // 6. 128x128 tactical minimap (bottom-right)
@@ -478,6 +493,8 @@ function drawVisualEffects(
   palette: FactionUiPalette,
   assets?: Logh3AssetLoader,
   showCutin = true,
+  explicitCutin?: Logh3VisualEffect | null,
+  cutinQueueLabel?: string,
 ): void {
   let primaryCutin: Logh3VisualEffect | null = null;
 
@@ -679,7 +696,9 @@ function drawVisualEffects(
   }
 
   // Cinematic combat cut-in banner (widescreen letterbox, slide-in, Ken Burns pan, portraits & battle cry)
-  if (primaryCutin && showCutin) {
+  const cutinToDraw = explicitCutin !== undefined ? explicitCutin : primaryCutin;
+  if (cutinToDraw && showCutin) {
+    primaryCutin = cutinToDraw;
     const t = Math.max(0, Math.min(1, primaryCutin.progress));
     const isFortress = primaryCutin.kind === 'fortress_gun';
     const isHeavy = isFortress || (primaryCutin.damage ?? 0) >= 1500;
@@ -820,6 +839,19 @@ function drawVisualEffects(
     ctx.font = 'bold 10.5px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(pillText, bx + 20, by + 22);
+
+    // Optional top-right queue counter badge (when Cut-In mode is 'all')
+    if (cutinQueueLabel) {
+      ctx.fillStyle = 'rgba(10, 20, 42, 0.84)';
+      ctx.fillRect(bx + bw - 134, by + 8, 122, 20);
+      ctx.strokeStyle = 'rgba(245, 215, 142, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + bw - 134, by + 8, 122, 20);
+      ctx.fillStyle = '#fde68a';
+      ctx.font = 'bold 10.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(cutinQueueLabel, bx + bw - 73, by + 22);
+    }
 
     // Portraits (left = attacker, right = defender)
     const pSize = Math.min(82, Math.max(58, bh - 56));

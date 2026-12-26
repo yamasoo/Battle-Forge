@@ -4,6 +4,13 @@ import { h } from '../../ui/dom';
 import { Logh3AssetLoader } from '../assets/loader';
 import { createAdmiralPortraitBadge } from '../assets/portraitBadge';
 import { createLogh3EndingOverlay } from './titleAndResultOverlays';
+import {
+  loadLogh3Settings,
+  openLogh3OptionsModal,
+  saveLogh3Settings,
+  type Logh3CutinMode,
+  type Logh3UserSettings,
+} from './settingsAndSaves';
 import { applyCustomLogh3BgmOverrides, createLogh3BgmPack } from '../audio/logh3Bgm';
 import { Logh3SfxPlayer } from '../audio/logh3Sfx';
 import type { Logh3FactionId, Logh3Pack } from '../types';
@@ -34,6 +41,12 @@ export interface MountLogh3Options {
   onExit?: (engine: Logh3BattleEngine) => void;
   /** Carry over BGM toggle state from the strategic campaign view. */
   initialBgmEnabled?: boolean;
+  /** Carry over Cut-In animation mode ('all' | 'important' | 'off'). */
+  initialCutinMode?: Logh3CutinMode;
+  /** Whether the parent campaign is running in HOI-style Ironman mode. */
+  ironman?: boolean;
+  /** Notify parent campaign when user updates Options (BGM / Cut-In mode). */
+  onSettingsChange?: (next: Logh3UserSettings) => void;
 }
 
 const PHASE_LABELS: Record<string, string> = {
@@ -65,9 +78,10 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   let selectedFleetId: string | null =
     engine.fleets.find((f) => f.faction === viewerFaction)?.id ?? null;
   let activeOrderMode: Logh3FleetOrderKind = 'move';
+  const savedSettings = loadLogh3Settings();
   let revealEnemies = false;
-  let showCutin = true;
-  let bgmEnabled = Boolean(options.initialBgmEnabled);
+  let cutinMode: Logh3CutinMode = options.initialCutinMode ?? savedSettings.cutinMode;
+  let bgmEnabled = options.initialBgmEnabled ?? savedSettings.bgmEnabled;
   let endingOverlayShown = false;
   const bgm = new BgmPlayer();
   const bgmPack = createLogh3BgmPack();
@@ -102,13 +116,17 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   };
   void sfx.preloadCustomSfx(assetLoader);
 
-  // Active combat / fortress / formation VFX animation state
+  // Active combat / fortress / formation VFX animation state + sequential Cut-In queue
   interface ActiveFx {
     fx: Logh3VisualEffect;
     startMs: number;
     durationMs: number;
   }
   let activeEffects: ActiveFx[] = [];
+  let cutinQueue: Array<{ fx: Logh3VisualEffect; durationMs: number }> = [];
+  let cutinQueueTotal = 0;
+  let cutinQueueIndex = 0;
+  let currentCutin: ActiveFx | null = null;
   let fxRafId: number | null = null;
   let fxSeq = 0;
 
@@ -119,12 +137,29 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     }
   };
 
+  const advanceCutinQueue = (now: number) => {
+    if (cutinQueue.length === 0) {
+      currentCutin = null;
+      cutinQueueTotal = 0;
+      cutinQueueIndex = 0;
+      return;
+    }
+    const nextItem = cutinQueue.shift()!;
+    cutinQueueIndex += 1;
+    currentCutin = {
+      fx: { ...nextItem.fx, progress: 0 },
+      startMs: now,
+      durationMs: nextItem.durationMs,
+    };
+  };
+
   const spawnEffectsFromEvents = (newEvents: readonly Logh3BattleEvent[]) => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let added = false;
     let playedFortress = false;
     let playedBeam = false;
     let playedExplosion = false;
+    const combatCandidates: Array<{ fx: Logh3VisualEffect; durationMs: number }> = [];
     for (const ev of newEvents) {
       if (ev.kind === 'fortress_gun' && !playedFortress) {
         sfx.play('fortress_gun');
@@ -171,27 +206,39 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
           bgm.playForContext(bgmPack, 'climax');
         }
         fxSeq += 1;
+        const fxObj: Logh3VisualEffect = {
+          id: `fx_${fxSeq}`,
+          kind: ev.kind === 'fortress_gun' ? 'fortress_gun' : 'beam_volley',
+          fromX: ev.fromX,
+          fromY: ev.fromY,
+          toX: ev.toX,
+          toY: ev.toY,
+          attackerName: ev.attackerName ?? '攻擊方',
+          defenderName: ev.defenderName,
+          attackerFaction: resolvedAtkFaction,
+          defenderFaction: resolvedDefFaction,
+          attackerAdmiralId: atkFleet?.admiral.id,
+          defenderAdmiralId: defFleet?.admiral.id,
+          weaponTag: ev.weaponTag,
+          damage: ev.value,
+          defending: ev.defending,
+          progress: 0,
+        };
         activeEffects.push({
-          fx: {
-            id: `fx_${fxSeq}`,
-            kind: ev.kind === 'fortress_gun' ? 'fortress_gun' : 'beam_volley',
-            fromX: ev.fromX,
-            fromY: ev.fromY,
-            toX: ev.toX,
-            toY: ev.toY,
-            attackerName: ev.attackerName ?? '攻擊方',
-            defenderName: ev.defenderName,
-            attackerFaction: resolvedAtkFaction,
-            defenderFaction: resolvedDefFaction,
-            attackerAdmiralId: atkFleet?.admiral.id,
-            defenderAdmiralId: defFleet?.admiral.id,
-            weaponTag: ev.weaponTag,
-            damage: ev.value,
-            defending: ev.defending,
-            progress: 0,
-          },
+          fx: fxObj,
           startMs: now,
-          durationMs: ev.kind === 'fortress_gun' ? 2600 : 2100,
+          durationMs: ev.kind === 'fortress_gun' ? 2400 : 1800,
+        });
+        combatCandidates.push({
+          fx: fxObj,
+          durationMs:
+            cutinMode === 'all'
+              ? ev.kind === 'fortress_gun'
+                ? 2100
+                : 1550
+              : ev.kind === 'fortress_gun'
+                ? 2600
+                : 2100,
         });
         added = true;
       } else if (ev.kind === 'site_captured' || ev.kind === 'reformed' || ev.kind === 'rotated' || ev.kind === 'flagship_transfer') {
@@ -217,6 +264,27 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
         added = true;
       }
     }
+
+    // Populate Cut-In queue based on user's Cut-In mode ('all' | 'important' | 'off')
+    if (cutinMode !== 'off' && combatCandidates.length > 0) {
+      if (cutinMode === 'all') {
+        cutinQueue = [...combatCandidates];
+      } else {
+        // 'important': pick fortress_gun first, otherwise highest damage volley
+        const best = combatCandidates.slice().sort((a, b) => {
+          const fa = a.fx.kind === 'fortress_gun' ? 1 : 0;
+          const fb = b.fx.kind === 'fortress_gun' ? 1 : 0;
+          if (fb !== fa) return fb - fa;
+          return (b.fx.damage ?? 0) - (a.fx.damage ?? 0);
+        })[0];
+        cutinQueue = [best];
+      }
+      cutinQueueTotal = cutinQueue.length;
+      cutinQueueIndex = 0;
+      advanceCutinQueue(now);
+      added = true;
+    }
+
     if (added && fxRafId === null && typeof requestAnimationFrame === 'function') {
       const tick = (ts: number) => {
         const next: ActiveFx[] = [];
@@ -228,8 +296,18 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
           }
         }
         activeEffects = next;
+
+        if (currentCutin) {
+          const cp = (ts - currentCutin.startMs) / currentCutin.durationMs;
+          if (cp < 1) {
+            currentCutin.fx.progress = Math.max(0, cp);
+          } else {
+            advanceCutinQueue(ts);
+          }
+        }
+
         draw();
-        if (activeEffects.length > 0) {
+        if (activeEffects.length > 0 || currentCutin !== null) {
           fxRafId = requestAnimationFrame(tick);
         } else {
           fxRafId = null;
@@ -277,8 +355,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   const btnStepPhase = h('button', { type: 'button' }, '單步階段');
   const btnSwitchFaction = h('button', { type: 'button' }, '切換視角');
   const btnReveal = h('button', { type: 'button' }, '顯示敵軍：關');
-  const btnCutin = h('button', { type: 'button' }, '🎬 過場：開');
-  const btnBgm = h('button', { type: 'button' }, '🎵 音樂');
+  const btnOptions = h('button', { type: 'button' }, '⚙ 選項');
   const btnReset = h('button', { type: 'button' }, '重新開戰');
   const btnBack = h('button', { type: 'button' }, options.onExit ? '結束並回寫戰略圖' : '返回 Battle-Forge');
 
@@ -291,8 +368,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     actionGroup.append(
       btnStepTurn,
       btnStepPhase,
-      btnCutin,
-      btnBgm,
+      btnOptions,
       btnBack,
     );
   } else {
@@ -301,8 +377,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
       btnStepPhase,
       btnSwitchFaction,
       btnReveal,
-      btnCutin,
-      btnBgm,
+      btnOptions,
       btnReset,
       btnBack,
     );
@@ -422,7 +497,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     shell.style.color = '#eef4ff';
     sidePanel.style.background = 'linear-gradient(180deg, rgba(14,24,44,0.96), rgba(8,14,28,0.98))';
     sidePanel.style.borderLeftColor = '#557eaa';
-    for (const btn of [btnStepTurn, btnStepPhase, btnSwitchFaction, btnReveal, btnCutin, btnBgm, btnReset, btnBack]) {
+    for (const btn of [btnStepTurn, btnStepPhase, btnSwitchFaction, btnReveal, btnOptions, btnReset, btnBack]) {
       styleButton(btn as HTMLButtonElement, btn === btnStepTurn);
     }
     if (options.onExit) {
@@ -450,7 +525,10 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
       revealEnemies,
       effects: activeEffects.map((a) => a.fx),
       assets: assetLoader,
-      showCutin,
+      showCutin: cutinMode !== 'off',
+      activeCutin: currentCutin ? currentCutin.fx : null,
+      cutinQueueLabel:
+        cutinQueueTotal > 1 ? `${cutinQueueIndex} / ${cutinQueueTotal} · Esc 略過` : undefined,
     });
   };
   assetLoader.setOnAssetLoaded(draw);
@@ -466,8 +544,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
       : '';
     statusSpan.textContent = `［${factionLabel}］ 第 ${engine.turn} / ${engine.maxTurns} 回合 · ${PHASE_LABELS[engine.currentPhase] ?? engine.currentPhase}${endSuffix}`;
     btnReveal.textContent = `顯示敵軍：${revealEnemies ? '開' : '關'}`;
-    btnCutin.textContent = showCutin ? '🎬 過場：開' : '🎬 過場：關';
-    btnBgm.textContent = bgmEnabled ? `🎵 音樂：開${activeTrackTag()}` : '🔇 音樂：關';
+    btnOptions.textContent = '⚙ 選項';
 
     // Fleet strength duel bar (Empire vs Alliance)
     const empShips = engine.fleets
@@ -860,21 +937,32 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     draw();
   });
 
-  btnCutin.addEventListener('click', () => {
-    showCutin = !showCutin;
-    refreshHud();
-    draw();
-  });
-
-  btnBgm.addEventListener('click', () => {
-    bgmEnabled = !bgmEnabled;
-    if (bgmEnabled) {
-      bgm.setMuted(false);
-      bgm.playForContext(bgmPack, currentBgmContext);
-    } else {
-      bgm.stop();
-    }
-    refreshHud();
+  btnOptions.addEventListener('click', () => {
+    openLogh3OptionsModal({
+      settings: { cutinMode, bgmEnabled },
+      activeTrackLabel: activeTrackTag(),
+      ironman: options.ironman,
+      onChange: (next) => {
+        cutinMode = next.cutinMode;
+        if (cutinMode === 'off') {
+          cutinQueue = [];
+          currentCutin = null;
+        }
+        if (next.bgmEnabled !== bgmEnabled) {
+          bgmEnabled = next.bgmEnabled;
+          if (bgmEnabled) {
+            bgm.setMuted(false);
+            bgm.playForContext(bgmPack, currentBgmContext);
+          } else {
+            bgm.stop();
+          }
+        }
+        saveLogh3Settings(next);
+        options.onSettingsChange?.(next);
+        refreshHud();
+        draw();
+      },
+    });
   });
 
   btnReset.addEventListener('click', () => {
@@ -1050,9 +1138,13 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   const onKeyDown = (ev: KeyboardEvent) => {
     const tag = (ev.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-    if (ev.key === 'Escape' && activeEffects.length > 0) {
+    if (ev.key === 'Escape' && (activeEffects.length > 0 || currentCutin !== null)) {
       ev.preventDefault();
       activeEffects = [];
+      cutinQueue = [];
+      currentCutin = null;
+      cutinQueueTotal = 0;
+      cutinQueueIndex = 0;
       stopFxLoop();
       draw();
       return;

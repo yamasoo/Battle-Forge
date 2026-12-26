@@ -61,6 +61,10 @@ export interface Logh3CampaignState {
   admirals: Logh3Admiral[];
   ended: boolean;
   winner: Logh3FactionId | null;
+  /** HOI-style Ironman mode: single auto-overwritten save slot, no manual save/load S/L. */
+  ironman?: boolean;
+  /** Dedicated save slot id when running an Ironman campaign. */
+  ironmanSlotId?: string;
   /**
    * Saved tactical fleet positions per region when a monthly battle ends
    * without a decisive winner (e.g. 30-turn monthly limit) so fighting resumes

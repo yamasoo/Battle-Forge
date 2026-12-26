@@ -117,11 +117,24 @@ export class Logh3AssetLoader {
     kind: 'attack' | 'defend' | 'fortress_gun',
     faction: Logh3FactionId,
   ): HTMLImageElement | null {
-    if (kind === 'fortress_gun') {
-      return this.getImage('/assets/logh3/cutin/cutin_fortress_gun.png');
+    const stem =
+      kind === 'fortress_gun'
+        ? '/assets/logh3/cutin/cutin_fortress_gun'
+        : `/assets/logh3/cutin/cutin_${kind}_${faction === 0 ? 'empire' : 'alliance'}`;
+    // Prefer high-res .jpg if available; fall back to .png only if .jpg is missing
+    const jpgUrl = this.resolveUrl(`${stem}.jpg`);
+    const jpgStatus = this.status.get(jpgUrl);
+    if (jpgStatus === 'loaded') {
+      return this.images.get(jpgUrl) ?? null;
     }
-    const side = faction === 0 ? 'empire' : 'alliance';
-    return this.getImage(`/assets/logh3/cutin/cutin_${kind}_${side}.png`);
+    if (jpgStatus !== 'missing') {
+      // Trigger .jpg load (or wait while loading)
+      const img = this.getImage(`${stem}.jpg`);
+      if (img) return img;
+      // If headless/sync missing after getImage(), fall through to .png
+      if (this.status.get(jpgUrl) !== 'missing') return null;
+    }
+    return this.getImage(`${stem}.png`);
   }
 
   public getVfxSprite(kind: Logh3VfxKind): HTMLImageElement | null {
