@@ -253,13 +253,13 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   const actionGroup = h('div', { style: 'display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;' });
   if (options.onExit) {
-    // During campaign battles, hide sandbox buttons (切換視角 / 重新開戰)
+    // During campaign battles, hide sandbox/debug buttons (顯示敵軍 / 切換視角 / 重新開戰)
+    btnReveal.style.display = 'none';
     btnSwitchFaction.style.display = 'none';
     btnReset.style.display = 'none';
     actionGroup.append(
       btnStepTurn,
       btnStepPhase,
-      btnReveal,
       btnBgm,
       btnBack,
     );
@@ -291,19 +291,23 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   sidePanel.style.cssText =
     'width:300px;display:flex;flex-direction:column;gap:10px;padding:12px;border-left:2px solid #557eaa;overflow-y:auto;font-size:13px;';
 
+  const myFleetListBox = h('div', {});
+  myFleetListBox.style.cssText =
+    'display:flex;flex-direction:column;gap:4px;max-height:165px;overflow-y:auto;' +
+    'padding-bottom:6px;border-bottom:1px solid rgba(130,170,220,0.28);';
   const fleetBox = h('div', {});
   const orderRow = h('div', {});
   orderRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
   const hintBox = h(
     'div',
     {},
-    '操作：左鍵點我方艦隊選取 → 下達移動／回轉／索敵／防禦，點敵艦隊攻擊或點行星要塞占領；下方可變換8種陣形或更換司令；右鍵拖曳、滾輪縮放。',
+    '操作：點上方我軍清單或按 Tab 快速定位艦隊（Space 回焦）→ 下達移動／回轉／索敵／防禦，點敵艦隊攻擊或點行星要塞占領；右鍵拖曳、滾輪縮放。',
   );
   hintBox.style.cssText = 'font-size:12px;opacity:0.85;line-height:1.4;';
   const logBox = h('div', {});
-  logBox.style.cssText = 'flex:1;min-height:140px;overflow-y:auto;border-top:1px solid rgba(255,255,255,0.2);padding-top:8px;';
+  logBox.style.cssText = 'flex:1;min-height:120px;overflow-y:auto;border-top:1px solid rgba(255,255,255,0.2);padding-top:8px;';
 
-  sidePanel.append(fleetBox, orderRow, hintBox, logBox);
+  sidePanel.append(myFleetListBox, fleetBox, orderRow, hintBox, logBox);
   bodyRow.append(canvasWrap, sidePanel);
   shell.append(topBar, bodyRow);
   root.replaceChildren(shell);
@@ -326,6 +330,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
       styleButton(btn as HTMLButtonElement, btn === btnStepTurn);
     }
     if (options.onExit) {
+      btnReveal.style.display = 'none';
       btnSwitchFaction.style.display = 'none';
       btnReset.style.display = 'none';
     }
@@ -403,6 +408,58 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
         draw();
       });
       orderRow.appendChild(b);
+    }
+
+    // Friendly fleet quick-jump roster (click to select & center camera; Tab cycles)
+    const myAliveFleets = engine.fleets.filter((f) => f.alive && f.faction === viewerFaction);
+    myFleetListBox.replaceChildren(
+      h(
+        'div',
+        { style: 'font-size:11.5px;font-weight:700;color:#f5d78e;display:flex;justify-content:space-between;' },
+        h('span', {}, `我軍艦隊（${myAliveFleets.length}）`),
+        h('span', { style: 'opacity:0.7;font-weight:400;' }, '點擊定位 / Tab切換'),
+      ),
+    );
+    for (const fl of myAliveFleets) {
+      const isSel = fl.id === selectedFleetId;
+      const ships = totalFleetShips(fl);
+      const orderTag = ORDER_LABELS[fl.order.kind] ?? fl.order.kind;
+      const thumb = createAdmiralPortraitBadge(fl.admiral.id, fl.admiral.name, fl.faction, p, 24);
+      const itemBtn = h(
+        'button',
+        { type: 'button' },
+        h(
+          'div',
+          { style: 'display:flex;align-items:center;gap:6px;width:100%;' },
+          thumb,
+          h(
+            'div',
+            { style: 'flex:1;min-width:0;text-align:left;line-height:1.2;' },
+            h(
+              'div',
+              { style: 'font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' },
+              `${fl.name} · ${fl.admiral.name}`,
+            ),
+            h(
+              'div',
+              { style: 'font-size:10.5px;opacity:0.82;' },
+              `${ships.toLocaleString()} 艘 ｜ [${orderTag}]`,
+            ),
+          ),
+        ),
+      ) as HTMLButtonElement;
+      itemBtn.style.cssText =
+        `width:100%;padding:4px 6px;border-radius:4px;cursor:pointer;` +
+        `border:1px solid ${isSel ? '#f5d78e' : 'rgba(130,170,220,0.3)'};` +
+        `background:${isSel ? 'rgba(54,88,144,0.9)' : 'rgba(12,22,42,0.72)'};color:#eef4ff;`;
+      itemBtn.addEventListener('click', () => {
+        selectedFleetId = fl.id;
+        camera.centerX = fl.x;
+        camera.centerY = fl.y;
+        refreshHud();
+        draw();
+      });
+      myFleetListBox.appendChild(itemBtn);
     }
 
     // Selected fleet details
@@ -804,6 +861,30 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   const onContextMenu = (ev: MouseEvent) => ev.preventDefault();
   const onResize = () => draw();
+  const onKeyDown = (ev: KeyboardEvent) => {
+    const tag = (ev.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const myAlive = engine.fleets.filter((f) => f.alive && f.faction === viewerFaction);
+    if (myAlive.length === 0) return;
+    if (ev.key === 'Tab') {
+      ev.preventDefault();
+      const idx = myAlive.findIndex((f) => f.id === selectedFleetId);
+      const next = myAlive[(idx + 1) % myAlive.length];
+      selectedFleetId = next.id;
+      camera.centerX = next.x;
+      camera.centerY = next.y;
+      refreshHud();
+      draw();
+    } else if (ev.key === ' ') {
+      ev.preventDefault();
+      const cur = myAlive.find((f) => f.id === selectedFleetId) ?? myAlive[0];
+      selectedFleetId = cur.id;
+      camera.centerX = cur.x;
+      camera.centerY = cur.y;
+      refreshHud();
+      draw();
+    }
+  };
 
   canvas.addEventListener('click', onCanvasClick);
   canvas.addEventListener('mousedown', onMouseDown);
@@ -812,6 +893,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('resize', onResize);
+  window.addEventListener('keydown', onKeyDown);
 
   refreshHud();
   draw();
@@ -827,5 +909,6 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     window.removeEventListener('mousemove', onMouseMove);
     window.removeEventListener('mouseup', onMouseUp);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('keydown', onKeyDown);
   };
 }
