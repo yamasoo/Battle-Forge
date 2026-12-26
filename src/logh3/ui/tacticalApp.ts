@@ -32,6 +32,8 @@ export interface MountLogh3Options {
   title?: string;
   /** Callback when exiting back to the strategic campaign map. */
   onExit?: (engine: Logh3BattleEngine) => void;
+  /** Carry over BGM toggle state from the strategic campaign view. */
+  initialBgmEnabled?: boolean;
 }
 
 const PHASE_LABELS: Record<string, string> = {
@@ -63,21 +65,31 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     engine.fleets.find((f) => f.faction === viewerFaction)?.id ?? null;
   let activeOrderMode: Logh3FleetOrderKind = 'move';
   let revealEnemies = false;
-  let bgmEnabled = false;
+  let bgmEnabled = Boolean(options.initialBgmEnabled);
   let endingOverlayShown = false;
   const bgm = new BgmPlayer();
   const bgmPack = createLogh3BgmPack();
   const assetLoader = new Logh3AssetLoader('');
   const sfx = new Logh3SfxPlayer();
   let currentBgmContext: 'battle' | 'climax' | 'victory' | 'defeat' = 'battle';
+  let customBgmReady = false;
+  const activeTrackTag = (): string => {
+    if (!bgmEnabled || !customBgmReady) return '';
+    const uri = bgm.resolveUri(bgmPack, currentBgmContext);
+    if (!uri) return '';
+    const file = decodeURIComponent(uri.split('/').pop() ?? '').replace(/\.mp3$/i, '');
+    return file ? ` (${file})` : '';
+  };
   const refreshCustomBgm = () => {
     void applyCustomLogh3BgmOverrides(bgmPack, assetLoader, viewerFaction).then((count) => {
-      if (count > 0 && bgmEnabled) {
+      if (count > 0) customBgmReady = true;
+      if (bgmEnabled) {
+        bgm.setMuted(false);
         bgm.playForContext(bgmPack, currentBgmContext);
       }
+      if (typeof refreshHud === 'function') refreshHud();
     });
   };
-  refreshCustomBgm();
   void sfx.preloadCustomSfx(assetLoader);
 
   // Active combat / fortress / formation VFX animation state
@@ -218,21 +230,29 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   const topBar = h('div', { className: 'logh3-topbar' });
   topBar.style.cssText =
-    'display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:2px solid #557eaa;flex-wrap:wrap;';
+    'display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:2px solid #c9a14a;' +
+    'background:linear-gradient(180deg, rgba(14,26,48,0.97), rgba(8,15,30,0.95));flex-wrap:wrap;' +
+    'box-shadow:0 4px 16px rgba(0,0,0,0.45);z-index:5;';
 
-  const titleBadge = h('strong', {}, options.title ?? 'LOGH3 回合制會戰 MVP');
-  const statusSpan = h('span', {});
-  const btnStepTurn = h('button', { type: 'button' }, '執行本回合（5階段）');
+  const titleBox = h('div', { style: 'display:flex;flex-direction:column;gap:2px;' });
+  const titleBadge = h('strong', { style: 'font-size:13.5px;color:#f5d78e;' }, options.title ?? 'LOGH3 星域艦隊會戰');
+  const statusSpan = h('span', { style: 'font-size:11.5px;color:#b8d4f4;' });
+  titleBox.append(titleBadge, statusSpan);
+
+  const duelBarWrap = h('div', {
+    style: 'display:flex;align-items:center;gap:8px;min-width:220px;flex:1;max-width:360px;',
+  });
+
+  const btnStepTurn = h('button', { type: 'button' }, '▶ 執行本回合（5階段）');
   const btnStepPhase = h('button', { type: 'button' }, '單步階段');
-  const btnSwitchFaction = h('button', { type: 'button' }, '切換陣營視角');
+  const btnSwitchFaction = h('button', { type: 'button' }, '切換視角');
   const btnReveal = h('button', { type: 'button' }, '顯示敵軍：關');
-  const btnBgm = h('button', { type: 'button' }, '音樂：關');
+  const btnBgm = h('button', { type: 'button' }, '🎵 音樂');
   const btnReset = h('button', { type: 'button' }, '重新開戰');
   const btnBack = h('button', { type: 'button' }, options.onExit ? '結束並回寫戰略圖' : '返回 Battle-Forge');
 
-  topBar.append(
-    titleBadge,
-    statusSpan,
+  const actionGroup = h('div', { style: 'display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;' });
+  actionGroup.append(
     btnStepTurn,
     btnStepPhase,
     btnSwitchFaction,
@@ -241,6 +261,8 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     btnReset,
     btnBack,
   );
+
+  topBar.append(titleBox, duelBarWrap, actionGroup);
 
   const bodyRow = h('div', { className: 'logh3-body' });
   bodyRow.style.cssText = 'display:flex;flex:1;min-height:0;position:relative;';
@@ -275,19 +297,18 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   const styleButton = (btn: HTMLButtonElement, active = false) => {
     const p = paletteOf();
-    btn.style.cssText =
-      `padding:5px 10px;border:1px solid ${p.metal};border-radius:3px;cursor:pointer;font-size:12px;` +
-      `background:${active ? p.selected : p.button};color:${active ? p.selectedInk : p.ink};font-weight:${active ? '700' : '500'};`;
+    btn.style.cssText = active
+      ? 'padding:5px 11px;border:1px solid #f5d78e;border-radius:4px;cursor:pointer;font-size:12px;' +
+        'background:linear-gradient(180deg,#d9a441,#a6721a);color:#111;font-weight:800;'
+      : `padding:5px 10px;border:1px solid ${p.metal};border-radius:4px;cursor:pointer;font-size:12px;` +
+        `background:rgba(20,36,64,0.88);color:#eef4ff;font-weight:500;`;
   };
 
   const applyTheme = () => {
-    const p = paletteOf();
-    shell.style.background = p.surfaceDark;
-    shell.style.color = p.ink;
-    topBar.style.background = p.surface;
-    topBar.style.borderBottomColor = p.metal;
-    sidePanel.style.background = p.surface;
-    sidePanel.style.borderLeftColor = p.metal;
+    shell.style.background = '#070c18';
+    shell.style.color = '#eef4ff';
+    sidePanel.style.background = 'linear-gradient(180deg, rgba(14,24,44,0.96), rgba(8,14,28,0.98))';
+    sidePanel.style.borderLeftColor = '#557eaa';
     for (const btn of [btnStepTurn, btnStepPhase, btnSwitchFaction, btnReveal, btnBgm, btnReset, btnBack]) {
       styleButton(btn as HTMLButtonElement, btn === btnStepTurn);
     }
@@ -322,9 +343,32 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
     const endSuffix = engine.ended
       ? ` ｜ 勝負已分：${engine.winner === 0 ? '帝國勝' : engine.winner === 1 ? '同盟勝' : '平手'}`
       : '';
-    statusSpan.textContent = `［${factionLabel} · ${p.name}］ 第 ${engine.turn} 回合 · ${PHASE_LABELS[engine.currentPhase] ?? engine.currentPhase}${endSuffix}`;
+    statusSpan.textContent = `［${factionLabel}］ 第 ${engine.turn} 回合 · ${PHASE_LABELS[engine.currentPhase] ?? engine.currentPhase}${endSuffix}`;
     btnReveal.textContent = `顯示敵軍：${revealEnemies ? '開' : '關'}`;
-    btnBgm.textContent = `音樂：${bgmEnabled ? '開' : '關'}`;
+    btnBgm.textContent = bgmEnabled ? `🎵 音樂：開${activeTrackTag()}` : '🔇 音樂：關';
+
+    // Fleet strength duel bar (Empire vs Alliance)
+    const empShips = engine.fleets
+      .filter((f) => f.alive && f.faction === 0)
+      .reduce((acc, f) => acc + totalFleetShips(f), 0);
+    const allShips = engine.fleets
+      .filter((f) => f.alive && f.faction === 1)
+      .reduce((acc, f) => acc + totalFleetShips(f), 0);
+    const totalShips = Math.max(1, empShips + allShips);
+    const empPct = Math.round((empShips / totalShips) * 100);
+    duelBarWrap.replaceChildren(
+      h('span', { style: 'font-size:11.5px;font-weight:700;color:#6bb8ff;white-space:nowrap;' }, `帝 ${empShips.toLocaleString()}`),
+      h(
+        'div',
+        {
+          style:
+            'flex:1;height:8px;border-radius:4px;overflow:hidden;display:flex;background:rgba(255,255,255,0.12);border:1px solid rgba(150,185,230,0.3);',
+        },
+        h('div', { style: `width:${empPct}%;background:linear-gradient(90deg,#2d7dd2,#5eb8ff);` }),
+        h('div', { style: `flex:1;background:linear-gradient(90deg,#ff9f68,#e85d3f);` }),
+      ),
+      h('span', { style: 'font-size:11.5px;font-weight:700;color:#ff9472;white-space:nowrap;' }, `同 ${allShips.toLocaleString()}`),
+    );
 
     // Order buttons
     orderRow.replaceChildren();
@@ -739,6 +783,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
 
   refreshHud();
   draw();
+  refreshCustomBgm();
 
   return () => {
     stopFxLoop();

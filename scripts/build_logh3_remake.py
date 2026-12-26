@@ -126,8 +126,8 @@ def build() -> int:
         return 1
 
     www_dir = OUT_DIR / "www"
-    if OUT_DIR.exists():
-        shutil.rmtree(OUT_DIR)
+    if www_dir.exists():
+        shutil.rmtree(www_dir, ignore_errors=True)
     www_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Copy and patch index.html to boot directly into LOGH3 Remake standalone mode
@@ -139,8 +139,11 @@ def build() -> int:
         count=1,
         flags=re.DOTALL,
     )
-    standalone_hook = "<script>window.__LOGH3_STANDALONE__ = true;</script>\n  </head>"
-    patched_html = patched_html.replace("</head>", standalone_hook, 1)
+    standalone_hook = "<script>window.__LOGH3_STANDALONE__ = true;</script>\n  <script type=\"module\""
+    if '<script type="module"' in patched_html:
+        patched_html = patched_html.replace('<script type="module"', standalone_hook, 1)
+    else:
+        patched_html = patched_html.replace("</head>", "<script>window.__LOGH3_STANDALONE__ = true;</script>\n  </head>", 1)
     (www_dir / "index.html").write_text(patched_html, encoding="utf-8")
 
     # 2. Copy Vite-built JS/CSS assets referenced by dist/assets/
@@ -150,8 +153,8 @@ def build() -> int:
     bundle_count = 0
     for item in dist_assets.iterdir():
         if item.is_file():
-            # Skip studio-only bundles to keep remake lean
-            if item.name.startswith("studio-") or item.name.startswith("threeKingdoms"):
+            # Skip studio-only bundles (referenced only by studio.html)
+            if item.name.startswith("studio-"):
                 continue
             shutil.copy2(item, www_assets / item.name)
             bundle_count += 1

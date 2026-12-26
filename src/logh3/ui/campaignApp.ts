@@ -77,6 +77,7 @@ export function mountLogh3CampaignView(
   let selectedFormationIndex = 1;
   let domesticNotice = '';
   let bgmEnabled = false;
+  let userMutedBgm = false;
   let cleanupTactical: (() => void) | null = null;
   let inTitleScreen = !options.skipTitle;
   let titleHandle: Logh3TitleScreenHandle | null = null;
@@ -86,8 +87,17 @@ export function mountLogh3CampaignView(
   const bgmPack = createLogh3BgmPack();
   const assetLoader = new Logh3AssetLoader('');
   const sfx = new Logh3SfxPlayer();
+  let customBgmReady = false;
+  const activeTrackLabel = (ctxKey: 'menu' | 'deploy' | 'battle' | 'victory' | 'defeat'): string => {
+    if (!bgmEnabled) return '靜音';
+    const uri = bgm.resolveUri(bgmPack, ctxKey);
+    if (!uri) return '交響合成';
+    const file = uri.split('/').pop() ?? uri;
+    return decodeURIComponent(file);
+  };
   const refreshCustomBgm = () => {
     void applyCustomLogh3BgmOverrides(bgmPack, assetLoader, viewerFaction).then((count) => {
+      if (count > 0) customBgmReady = true;
       if (count > 0 && bgmEnabled && !cleanupTactical) {
         const ctxKey = inTitleScreen
           ? 'menu'
@@ -116,26 +126,32 @@ export function mountLogh3CampaignView(
 
     const topBar = h('div', { className: 'logh3-topbar' });
     topBar.style.cssText =
-      'display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:2px solid #557eaa;flex-wrap:wrap;';
+      'display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:2px solid #c9a14a;' +
+      'background:linear-gradient(180deg, rgba(14,26,48,0.97), rgba(8,15,30,0.95));flex-wrap:wrap;' +
+      'box-shadow:0 4px 16px rgba(0,0,0,0.45);z-index:5;';
 
-    const titleBadge = h('strong', {}, 'LOGH3 銀河戰略');
+    const leaderSlot = h('div', { style: 'display:flex;align-items:center;gap:8px;' });
     const scenarioSelect = h('select', {}) as HTMLSelectElement;
-    const statusSpan = h('span', { style: 'font-size:13px;' });
-    const btnNextMonth = h('button', { type: 'button' }, '推進一個月');
-    const btnEnterBattle = h('button', { type: 'button' }, '進入會戰！');
+    const statusBox = h('div', { style: 'display:flex;flex-direction:column;gap:3px;min-width:210px;' });
+    const statusSpan = h('span', { style: 'font-size:12.5px;font-weight:600;color:#eef4ff;' });
+    const controlBarWrap = h('div', {
+      style: 'display:flex;align-items:center;gap:6px;font-size:11px;color:#b8cde6;',
+    });
+    statusBox.append(statusSpan, controlBarWrap);
+
+    const btnNextMonth = h('button', { type: 'button' }, '▶ 推進一個月');
+    const btnEnterBattle = h('button', { type: 'button' }, '⚔ 進入會戰！');
     const btnSkirmish = h('button', { type: 'button' }, '演練會戰');
     const btnSwitchFaction = h('button', { type: 'button' }, '切換陣營');
-    const btnBgm = h('button', { type: 'button' }, '音樂：關');
+    const btnBgm = h('button', { type: 'button' }, '🎵 音樂');
     const btnTitle = h('button', { type: 'button' }, '標題頁');
     const btnSave = h('button', { type: 'button' }, '存進度');
     const btnLoad = h('button', { type: 'button' }, '取進度');
     const btnBack = h('button', { type: 'button' }, '返回 BF');
     if (options.standalone) btnBack.style.display = 'none';
 
-    topBar.append(
-      titleBadge,
-      scenarioSelect,
-      statusSpan,
+    const actionGroup = h('div', { style: 'display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;' });
+    actionGroup.append(
       btnNextMonth,
       btnEnterBattle,
       btnSkirmish,
@@ -146,6 +162,8 @@ export function mountLogh3CampaignView(
       btnLoad,
       btnBack,
     );
+
+    topBar.append(leaderSlot, scenarioSelect, statusBox, actionGroup);
 
     const bodyRow = h('div', {});
     bodyRow.style.cssText = 'display:flex;flex:1;min-height:0;position:relative;';
@@ -174,9 +192,11 @@ export function mountLogh3CampaignView(
 
     const styleBtn = (btn: HTMLButtonElement, highlight = false) => {
       const p = paletteOf();
-      btn.style.cssText =
-        `padding:4px 9px;border:1px solid ${p.metal};border-radius:3px;cursor:pointer;font-size:12px;` +
-        `background:${highlight ? p.selected : p.button};color:${highlight ? p.selectedInk : p.ink};font-weight:${highlight ? '700' : '500'};`;
+      btn.style.cssText = highlight
+        ? 'padding:5px 11px;border:1px solid #f5d78e;border-radius:4px;cursor:pointer;font-size:12px;' +
+          'background:linear-gradient(180deg,#d9a441,#a6721a);color:#111;font-weight:800;'
+        : `padding:5px 10px;border:1px solid ${p.metal};border-radius:4px;cursor:pointer;font-size:12px;` +
+          `background:rgba(20,36,64,0.88);color:#eef4ff;font-weight:500;`;
     };
 
     const draw = () => {
@@ -198,6 +218,14 @@ export function mountLogh3CampaignView(
         specialNodes: LOGH3_SPECIAL_REGIONS,
         fleets: state.fleets,
         backgroundImage: assetLoader.getStrategyBackground(),
+        getNodeSprite: (node) =>
+          assetLoader.getSiteSprite(
+            node.special === 'fortress',
+            (node.owner === 0 || node.owner === 1 ? node.owner : 2),
+            node.name,
+          ),
+        getFleetSprite: (fl) =>
+          assetLoader.getShipSprite(fl.faction === 0 ? 0 : 1, 'B'),
       });
     };
     assetLoader.setOnAssetLoaded(draw);
@@ -240,16 +268,51 @@ export function mountLogh3CampaignView(
         const regionPlanets = state.planets.filter((pl) => pl.regionId === reg.index);
         if (regionPlanets.length > 0) {
           tabContent.appendChild(
-            h('div', { style: 'font-weight:700;margin-top:4px;' }, `星域內行星／要塞（${regionPlanets.length}）`),
+            h('div', { style: 'font-weight:700;margin-top:4px;color:#f5d78e;' }, `星域內行星／要塞（${regionPlanets.length}）`),
           );
           for (const pl of regionPlanets) {
             const tag = pl.isFortress ? '◆要塞' : '●行星';
             const plOwner = pl.owner === 0 ? '帝' : pl.owner === 1 ? '同' : '中';
+            const iconPath = pl.isFortress
+              ? pl.name.includes('禿鷹')
+                ? '/assets/logh3/battle/fortress_geiersburg.png'
+                : '/assets/logh3/battle/fortress_iserlohn.png'
+              : pl.owner === 0
+                ? '/assets/logh3/battle/planet_empire.png'
+                : pl.owner === 1
+                  ? '/assets/logh3/battle/planet_alliance.png'
+                  : '/assets/logh3/battle/planet_neutral.png';
+            const iconImg = h('img', { src: iconPath, alt: pl.name }) as HTMLImageElement;
+            iconImg.style.cssText = 'width:28px;height:28px;object-fit:contain;flex:0 0 28px;';
+            iconImg.onerror = () => {
+              iconImg.style.display = 'none';
+            };
+            const defPct = pl.maxDefence > 0 ? Math.min(100, Math.round((pl.defence / pl.maxDefence) * 100)) : 0;
+            const bar = h(
+              'div',
+              { style: 'height:4px;background:rgba(255,255,255,0.14);border-radius:2px;overflow:hidden;margin-top:3px;' },
+              h('div', { style: `height:100%;width:${defPct}%;background:${pl.isFortress ? '#ff9f68' : '#64dfdf'};` }),
+            );
             tabContent.appendChild(
               h(
                 'div',
-                { style: 'font-size:12px;padding:4px 6px;border:1px solid rgba(255,255,255,0.16);border-radius:3px;' },
-                `${tag} [${plOwner}] ${pl.name}｜經 ${pl.economy.toLocaleString()}｜防 ${pl.defence}/${pl.maxDefence} (+${pl.recoveryRate}%)｜彈 ${pl.missiles.toLocaleString()}`,
+                {
+                  style:
+                    'display:flex;align-items:center;gap:8px;font-size:12px;padding:6px 8px;' +
+                    'border:1px solid rgba(130,170,220,0.28);border-radius:5px;background:rgba(10,18,34,0.68);',
+                },
+                iconImg,
+                h(
+                  'div',
+                  { style: 'flex:1;min-width:0;' },
+                  h('div', { style: 'font-weight:700;' }, `${tag} [${plOwner}] ${pl.name}`),
+                  h(
+                    'div',
+                    { style: 'font-size:11px;opacity:0.84;' },
+                    `經 ${pl.economy.toLocaleString()}｜防 ${pl.defence}/${pl.maxDefence} (+${pl.recoveryRate}%)｜彈 ${pl.missiles.toLocaleString()}`,
+                  ),
+                  bar,
+                ),
               ),
             );
           }
@@ -407,10 +470,28 @@ export function mountLogh3CampaignView(
           setFactionBuildPlan(state, viewerFaction, item.kind, cur + 1);
           refreshHud();
         });
+        const sidePrefix = viewerFaction === 0 ? 'emp' : 'all';
+        const shipIcon = h('img', {
+          src: `/assets/logh3/ships/ship_${sidePrefix}_${item.code}.png`,
+          alt: item.name,
+        }) as HTMLImageElement;
+        shipIcon.style.cssText = 'width:24px;height:24px;object-fit:contain;flex:0 0 24px;';
+        shipIcon.onerror = () => {
+          shipIcon.style.display = 'none';
+        };
         const row = h(
           'div',
-          { style: 'display:flex;align-items:center;justify-content:space-between;font-size:12px;' },
-          h('span', {}, `[${item.code}] ${item.name} (${GROUP_BUILD_COST[item.kind]}/組)`),
+          {
+            style:
+              'display:flex;align-items:center;justify-content:space-between;font-size:12px;' +
+              'padding:5px 7px;border-radius:4px;background:rgba(10,18,34,0.62);border:1px solid rgba(130,170,220,0.2);',
+          },
+          h(
+            'span',
+            { style: 'display:flex;align-items:center;gap:6px;' },
+            shipIcon,
+            h('span', {}, `[${item.code}] ${item.name} (${GROUP_BUILD_COST[item.kind]}/組)`),
+          ),
           h('span', { style: 'display:flex;align-items:center;gap:6px;' }, btnDec, h('strong', {}, `${cur} 組`), btnInc),
         );
         tabContent.appendChild(row);
@@ -521,12 +602,10 @@ export function mountLogh3CampaignView(
 
     const refreshHud = () => {
       const p = paletteOf();
-      shell.style.background = p.surfaceDark;
-      shell.style.color = p.ink;
-      topBar.style.background = p.surface;
-      topBar.style.borderBottomColor = p.metal;
-      sidePanel.style.background = p.surface;
-      sidePanel.style.borderLeftColor = p.metal;
+      shell.style.background = '#070c18';
+      shell.style.color = '#eef4ff';
+      sidePanel.style.background = 'linear-gradient(180deg, rgba(14,24,44,0.96), rgba(8,14,28,0.98))';
+      sidePanel.style.borderLeftColor = '#557eaa';
 
       rebuildScenarioSelect();
       for (const b of [btnNextMonth, btnEnterBattle, btnSkirmish, btnSwitchFaction, btnBgm, btnTitle, btnSave, btnLoad, btnBack]) {
@@ -534,12 +613,46 @@ export function mountLogh3CampaignView(
       }
       if (options.standalone) btnBack.style.display = 'none';
 
+      // Commander badge in top bridge bar
+      const leaderId = viewerFaction === 0 ? 0 : 52;
+      const leaderName = viewerFaction === 0 ? '萊因哈特' : '楊威利';
+      const factionLabel = viewerFaction === 0 ? '銀河帝國軍' : '自由行星同盟軍';
+      leaderSlot.replaceChildren(
+        createAdmiralPortraitBadge(leaderId, leaderName, viewerFaction, p, 36),
+        h(
+          'div',
+          { style: 'display:flex;flex-direction:column;line-height:1.2;' },
+          h('strong', { style: 'font-size:13px;color:#f5d78e;letter-spacing:0.5px;' }, '銀英 III · REMAKE'),
+          h('span', { style: 'font-size:11px;color:#9cc5f8;' }, factionLabel),
+        ),
+      );
+
+      // Galaxy territory control progress bar
+      const totalReg = Math.max(1, state.regions.length);
+      const empReg = state.regions.filter((r) => r.owner === 0).length;
+      const allReg = state.regions.filter((r) => r.owner === 1).length;
+      const empPct = Math.round((empReg / totalReg) * 100);
+      const allPct = Math.round((allReg / totalReg) * 100);
+      controlBarWrap.replaceChildren(
+        h('span', { style: 'color:#6bb8ff;font-weight:700;' }, `帝 ${empReg}`),
+        h(
+          'div',
+          {
+            style:
+              'flex:1;height:7px;background:rgba(150,166,186,0.3);border-radius:4px;overflow:hidden;display:flex;min-width:110px;',
+          },
+          h('div', { style: `width:${empPct}%;background:linear-gradient(90deg,#2d7dd2,#5eb8ff);` }),
+          h('div', { style: `margin-left:auto;width:${allPct}%;background:linear-gradient(90deg,#ff9f68,#e85d3f);` }),
+        ),
+        h('span', { style: 'color:#ff9472;font-weight:700;' }, `同 ${allReg}`),
+      );
+
       btnEnterBattle.style.display = pendingEncounter ? 'inline-block' : 'none';
-      btnBgm.textContent = `音樂：${bgmEnabled ? '開' : '關'}`;
-      const factionLabel = viewerFaction === 0 ? '帝國軍' : '同盟軍';
-      const dataTag = activePack ? '（本機完整資料：82將/81星）' : '（Clean-room 預設）';
+      const ctxNow = state.ended ? (state.winner === viewerFaction ? 'victory' : 'defeat') : 'deploy';
+      const trackTag = customBgmReady && bgmEnabled ? ` (${activeTrackLabel(ctxNow).replace(/\.mp3$/i, '')})` : '';
+      btnBgm.textContent = bgmEnabled ? `🎵 音樂：開${trackTag}` : '🔇 音樂：關';
       const winText = state.ended ? ` ｜ 勝負：${state.winner === 0 ? '帝國勝' : '同盟勝'}` : '';
-      statusSpan.textContent = `${state.year}/${state.month} ｜ ${factionLabel} 軍費 ${state.treasury[viewerFaction].toLocaleString()} ${dataTag}${winText}`;
+      statusSpan.textContent = `宇宙曆 ${state.year}/${state.month} ｜ 軍費 ${state.treasury[viewerFaction].toLocaleString()}${winText}`;
 
       // Tabs
       tabBar.replaceChildren();
@@ -588,11 +701,12 @@ export function mountLogh3CampaignView(
         state.year * 100 + state.month * 10 + enc.regionId,
       );
       window.removeEventListener('resize', draw);
-      if (bgmEnabled) bgm.playForContext(bgmPack, 'battle');
+      bgm.stop();
       cleanupTactical = mountLogh3TacticalView(root, {
         pack: activePack,
         initialFaction: viewerFaction,
         engine: battleEngine,
+        initialBgmEnabled: bgmEnabled,
         title: `${regionName}星域會戰（${state.year}/${state.month}）`,
         onExit: (finishedEngine) => {
           commitTacticalBattleToCampaign(state, enc.regionId, finishedEngine);
@@ -647,10 +761,11 @@ export function mountLogh3CampaignView(
 
     btnSkirmish.addEventListener('click', () => {
       window.removeEventListener('resize', draw);
-      if (bgmEnabled) bgm.playForContext(bgmPack, 'battle');
+      bgm.stop();
       cleanupTactical = mountLogh3TacticalView(root, {
         pack: activePack,
         initialFaction: viewerFaction,
+        initialBgmEnabled: bgmEnabled,
         title: 'LOGH3 單場演練會戰',
         onExit: () => {
           if (bgmEnabled) bgm.playForContext(bgmPack, 'deploy');
@@ -670,6 +785,7 @@ export function mountLogh3CampaignView(
 
     btnBgm.addEventListener('click', () => {
       bgmEnabled = !bgmEnabled;
+      userMutedBgm = !bgmEnabled;
       if (bgmEnabled) {
         bgm.setMuted(false);
         const ctxKey = state.ended ? (state.winner === viewerFaction ? 'victory' : 'defeat') : 'deploy';
@@ -791,6 +907,7 @@ export function mountLogh3CampaignView(
       standalone: options.standalone,
       onToggleBgm: () => {
         bgmEnabled = !bgmEnabled;
+        userMutedBgm = !bgmEnabled;
         if (bgmEnabled) {
           bgm.setMuted(false);
           bgm.playForContext(bgmPack, 'menu');
@@ -810,6 +927,10 @@ export function mountLogh3CampaignView(
         selectedAdmiralId = null;
         pendingEncounter = null;
         endingShown = false;
+        if (!userMutedBgm) {
+          bgmEnabled = true;
+          bgm.setMuted(false);
+        }
         refreshCustomBgm();
         if (bgmEnabled) bgm.playForContext(bgmPack, 'deploy');
         mountStrategicShell();
@@ -824,6 +945,11 @@ export function mountLogh3CampaignView(
         pendingEncounter = null;
         endingShown = false;
         selectedFleetId = state.fleets.find((f) => f.alive && f.faction === viewerFaction)?.id ?? null;
+        if (!userMutedBgm) {
+          bgmEnabled = true;
+          bgm.setMuted(false);
+        }
+        refreshCustomBgm();
         if (bgmEnabled) bgm.playForContext(bgmPack, 'deploy');
         mountStrategicShell();
       },
@@ -832,10 +958,15 @@ export function mountLogh3CampaignView(
         inTitleScreen = false;
         titleHandle = null;
         viewerFaction = chosenFaction;
-        if (bgmEnabled) bgm.playForContext(bgmPack, 'battle');
+        if (!userMutedBgm) {
+          bgmEnabled = true;
+          bgm.setMuted(false);
+        }
+        bgm.stop();
         cleanupTactical = mountLogh3TacticalView(root, {
           pack: activePack,
           initialFaction: viewerFaction,
+          initialBgmEnabled: bgmEnabled,
           title: 'LOGH3 單場演練會戰',
           onExit: () => {
             mountTitle();
