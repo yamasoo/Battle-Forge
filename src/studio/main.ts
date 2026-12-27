@@ -1,95 +1,67 @@
-import './studio.css';
+import {
+    CURRENT_PACK_FORMAT_VERSION,
+    parseDataPack,
+    savePackOverride,
+} from '../engine/forgeStore';
+import { BattleSimulation } from '../engine/simulation';
+import { findPublicExportViolations } from '../logh3/rules';
+import { findStrategicExportViolations } from '../strategy/pack';
+import type { DataPack, DomainId } from '../types';
+import { clearChildren, h } from '../ui/dom';
 import { installApiTimeouts } from './apiTimeout';
-import { openForkDialog } from './forkDialog';
-import { writeStudioPreviewAudio } from '../app/previewAudio';
-import { getDataPack } from '../data';
-import { ERA_CATALOG, importEraIntoPack } from '../data/eraCatalog';
-import { isChapterUnlocked, loadCampaignProgress } from '../app/campaignProgress';
-import {
-  AI_WRITER_MAX_REPAIR_ROUNDS,
-  computePackDiff,
-  generateOfflineScenarioDraft,
-  runAiDraftWithRepair,
-  type AiDraftResult,
-} from './aiWriter';
-import {
-  CAMPAIGN_SKILL_MARKDOWN,
-  runCampaignQualityAudit,
-} from './campaignSkill';
-import {
-  createStudioProject,
-  deleteStudioProject,
-  inferProjectKind,
-  isBuiltInProjectId,
-  listStudioProjects,
-  loadActiveProjectId,
-  loadProjectPack,
-  resetBuiltInProject,
-  saveActiveProjectId,
-  migrateLegacyBuiltInSaves,
-  saveProjectPack,
-  type NewProjectPreset,
-  type ProjectKind,
-} from './projectStore';
-import { renderCommandersEditor } from './editors/commandersEditor';
 import { renderCampaignsEditor } from './editors/campaignsEditor';
+import { renderCommandersEditor } from './editors/commandersEditor';
 import { renderDeploymentEditor } from './editors/deploymentEditor';
+import { fetchLlmConfig, setActiveLlmApi } from './editors/llmSettingsEditor';
 import { renderMediaEditor } from './editors/mediaEditor';
 import { renderRulesEditor } from './editors/rulesEditor';
 import { renderScenariosEditor } from './editors/scenariosEditor';
 import { renderSetupWizard } from './editors/setupWizard';
 import { renderSharedLibraryEditor } from './editors/sharedLibraryEditor';
-import {
-  fetchDiskSharedAssets,
-  hydratePackWithDiskSharedAssets,
-  type DiskSharedAssetRecord,
-} from './sharedLibrary';
 import { renderStrategicEditor, type StrategicSubTab } from './editors/strategicEditor';
-import { findPublicExportViolations } from '../logh3/rules';
-import { findStrategicExportViolations } from '../strategy/pack';
-import { fetchLlmConfig, renderLlmSettingsTab, setActiveLlmApi } from './editors/llmSettingsEditor';
-import { createThemePickerButton } from './themes';
-import { createUpdateBadgeButton, renderUpdateSettingsTab } from './updateCheck';
+import { openForkDialog } from './forkDialog';
 import {
-  clearPackOverride,
-  cloneDataPack,
-  computeTemplateCost,
-  CURRENT_PACK_FORMAT_VERSION,
-  parseDataPack,
-  savePackOverride,
-  upsertUnitTemplate,
-  upsertWeaponSpec,
-} from '../engine/forgeStore';
-import { isZipBytes, readBfPackArchive } from '../engine/bfpack';
-import {
-  BGM_SLOT_LABELS,
-  bindAsSongToPack,
-  fetchAsSongs,
-  fetchNsBooks,
-  fetchSuiteStatus,
-  fetchVnBooks,
-  registerNsBookTermPack,
-  registerVnAssetRef,
-  type AsSongBrief,
-  type BgmSlot,
-  type NsBookBrief,
-  type SuiteStatusResponse,
-  type VnBookBrief,
-  type VnLibraryBrief,
+    fetchSuiteStatus,
 } from './integrations';
-import { describePreflightProblems, downloadBfPack, downloadServerExport, fetchExportPreflight, formatBytes } from './packager';
-import { BattleSimulation } from '../engine/simulation';
-import type { DataPack, DomainId, UnitTemplate, WeaponMount, WeaponSpec } from '../types';
-import { clearChildren, h } from '../ui/dom';
 import { StudioJobsPanel } from './jobsPanel';
+import { describePreflightProblems, downloadBfPack, downloadServerExport, fetchExportPreflight, formatBytes } from './packager';
+import { renderCatalog } from './pages/catalog';
+import type { StudioPageContext } from './pages/context';
+import { renderExport } from './pages/export';
+import { renderPreview } from './pages/preview';
+import { renderSettings } from './pages/settings';
+import { renderUnits } from './pages/units';
+import { renderWeapons } from './pages/weapons';
+import { renderWriter } from './pages/writer';
 import {
-  buildRuntimePreviewUrl,
-  loadServiceEndpoints,
-  parseStudioHash,
-  saveServiceEndpoints,
-  type StudioRouteId,
+    createStudioProject,
+    deleteStudioProject,
+    inferProjectKind,
+    isBuiltInProjectId,
+    listStudioProjects,
+    loadActiveProjectId,
+    loadProjectPack,
+    migrateLegacyBuiltInSaves,
+    resetBuiltInProject,
+    saveActiveProjectId,
+    saveProjectPack,
+    type NewProjectPreset,
+    type ProjectKind,
+} from './projectStore';
+import {
+    loadServiceEndpoints,
+    parseStudioHash,
+    type StudioRouteId,
 } from './services';
+import {
+    fetchDiskSharedAssets,
+    hydratePackWithDiskSharedAssets,
+    type DiskSharedAssetRecord,
+} from './sharedLibrary';
 import { mountStudioShell, type NavGroupSpec } from './shell';
+import './studio.css';
+import { createThemePickerButton } from './themes';
+import { createUpdateBadgeButton } from './updateCheck';
 
 function studioToast(msg: string): void {
   const el = h('div', { className: 'studio-toast' }, msg);
@@ -1047,1500 +1019,7 @@ function bootstrapStudio(): void {
       ),
     );
   }
-
-  function renderUnits(): void {
-    const tpls = Object.values(pack.templates);
-    const current = pack.templates[editingUnitId] ?? tpls[0];
-    if (!current) return;
-    const draft: UnitTemplate = JSON.parse(JSON.stringify(current)) as UnitTemplate;
-    const weapons = Object.values(pack.weapons);
-
-    const num = (label: string, val: number, step: number, onChange: (n: number) => void) =>
-      h(
-        'div',
-        { className: 'field' },
-        h('label', null, label),
-        h('input', {
-          className: 'input',
-          type: 'number',
-          step,
-          value: val,
-          onChange: (e: Event) => onChange(Number((e.target as HTMLInputElement).value) || 0),
-        }),
-      );
-
-    const weaponSelect = (label: string, selectedId: string, allowNone: boolean, onChange: (id: string) => void) =>
-      h(
-        'div',
-        { className: 'field' },
-        h('label', null, label),
-        h(
-          'select',
-          { className: 'select', onChange: (e: Event) => onChange((e.target as HTMLSelectElement).value) },
-          allowNone ? h('option', { value: '', selected: selectedId === '' ? true : undefined }, '（無）') : null,
-          ...weapons.map((w) =>
-            h('option', { value: w.id, selected: w.id === selectedId ? true : undefined }, `${w.name}（射程 ${w.range}）`),
-          ),
-        ),
-      );
-
-    const listCard = h(
-      'div',
-      { className: 'card' },
-      h('strong', null, '單位模板清單'),
-      ...tpls.map((t) =>
-        h(
-          'button',
-          {
-            className: `nav-item ${t.templateId === current.templateId ? 'active' : ''}`,
-            onClick: () => {
-              editingUnitId = t.templateId;
-              renderCurrentRoute();
-            },
-          },
-          h('span', null, t.classLabel),
-          h('span', { className: 'chip' }, `${computeTemplateCost(pack, t)} pt`),
-        ),
-      ),
-      h(
-        'button',
-        {
-          className: 'btn btn-sm',
-          onClick: () => {
-            const copy: UnitTemplate = JSON.parse(JSON.stringify(current)) as UnitTemplate;
-            copy.templateId = `${current.templateId}_diy_${Date.now().toString(36).slice(-4)}`;
-            copy.classLabel = `${current.classLabel}（改）`;
-            upsertUnitTemplate(pack, copy);
-            persistPack();
-            editingUnitId = copy.templateId;
-            jobs.record('建立 DIY 模板', 'ok', `已建立 ${copy.classLabel}`);
-            studioToast(`已建立 ${copy.classLabel}`);
-            renderCurrentRoute();
-          },
-        },
-        '+ 複製為新模板',
-      ),
-    );
-
-    const formCard = h(
-      'div',
-      { className: 'card' },
-      h(
-        'div',
-        { className: 'job-head' },
-        h('strong', null, `編輯：${draft.classLabel}（${draft.templateId}）`),
-        h('span', { className: 'chip chip-accent' }, `估算戰力 ${computeTemplateCost(pack, draft)} pt`),
-      ),
-      h(
-        'div',
-        { className: 'form-grid' },
-        h(
-          'div',
-          { className: 'field' },
-          h('label', null, '顯示名稱'),
-          h('input', {
-            className: 'input',
-            value: draft.classLabel,
-            onChange: (e: Event) => {
-              draft.classLabel = (e.target as HTMLInputElement).value;
-            },
-          }),
-        ),
-        num('結構耐久（maxIntegrity）', draft.stats.maxIntegrity, 10, (n) => (draft.stats.maxIntegrity = Math.max(10, n))),
-        num('士氣／護盾（maxCohesion）', draft.stats.maxCohesion, 5, (n) => (draft.stats.maxCohesion = Math.max(10, n))),
-        num('最大速度（m/s）', draft.physics.maxSpeed, 1, (n) => (draft.physics.maxSpeed = Math.max(1, n))),
-        num('轉向速率（rad/s）', draft.physics.turnRate, 0.05, (n) => (draft.physics.turnRate = Math.max(0.05, n))),
-        num('正面裝甲（front）', draft.stats.defenseArcs.front, 2, (n) => (draft.stats.defenseArcs.front = Math.max(1, n))),
-        num('側面裝甲（flank）', draft.stats.defenseArcs.flank, 2, (n) => (draft.stats.defenseArcs.flank = Math.max(1, n))),
-        num('後方裝甲（rear）', draft.stats.defenseArcs.rear, 2, (n) => (draft.stats.defenseArcs.rear = Math.max(1, n))),
-        num('寬度（baseWidth）', draft.geometry.baseWidth, 4, (n) => (draft.geometry.baseWidth = Math.max(8, n))),
-        num('長度（baseLength）', draft.geometry.baseLength, 10, (n) => (draft.geometry.baseLength = Math.max(10, n))),
-        weaponSelect('主武裝', draft.weapons[0]?.weaponId ?? '', false, (id) => {
-          const arc: WeaponMount['mountArc'] = pack.rules.domain === 'naval' ? 'broadside' : 'front';
-          if (draft.weapons[0]) draft.weapons[0].weaponId = id;
-          else draft.weapons.push({ weaponId: id, mountArc: arc });
-        }),
-        weaponSelect('副武裝', draft.weapons[1]?.weaponId ?? '', true, (id) => {
-          if (!id) draft.weapons = draft.weapons.slice(0, 1);
-          else if (draft.weapons[1]) draft.weapons[1].weaponId = id;
-          else draft.weapons.push({ weaponId: id, mountArc: 'all' });
-        }),
-      ),
-      h(
-        'div',
-        { style: { display: 'flex', gap: '8px' } },
-        h(
-          'button',
-          {
-            className: 'btn btn-primary',
-            onClick: () => {
-              const res = upsertUnitTemplate(pack, draft);
-              if (!res.ok) {
-                studioToast(res.errors.join('；'));
-                return;
-              }
-              persistPack();
-              jobs.record('儲存單位模板', 'ok', `${draft.classLabel}（${computeTemplateCost(pack, draft)} pt）`);
-              studioToast(`已儲存：${draft.classLabel}`);
-              renderCurrentRoute();
-            },
-          },
-          '儲存變更（套用至本機資料包）',
-        ),
-      ),
-    );
-
-    const matchingEras = ERA_CATALOG.filter((e) => e.domain === pack.rules.domain);
-    const otherEras = ERA_CATALOG.filter((e) => e.domain !== pack.rules.domain);
-    const orderedEras = [...matchingEras, ...otherEras];
-    let selectedEraId = orderedEras[0]?.id ?? '';
-    const eraSummaryEl = h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)', marginTop: '6px' } }, orderedEras[0]?.summary ?? '');
-
-    const eraImportCard = h(
-      'div',
-      { className: 'studio-card', style: { marginBottom: '12px' } },
-      h('strong', null, '📚 歷史時期與宇宙艦種模板庫（海戰 6 時期・陸戰 10 時期・宇宙／銀英擴充）'),
-      h(
-        'div',
-        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '8px' } },
-        h(
-          'select',
-          {
-            className: 'select',
-            style: { flex: '1', minWidth: '280px' },
-            onChange: (e: Event) => {
-              selectedEraId = (e.target as HTMLSelectElement).value;
-              const found = ERA_CATALOG.find((x) => x.id === selectedEraId);
-              eraSummaryEl.textContent = found?.summary ?? '';
-            },
-          },
-          ...orderedEras.map((e) =>
-            h(
-              'option',
-              { value: e.id, selected: e.id === selectedEraId ? true : undefined },
-              `${e.domain === pack.rules.domain ? '★ ' : '[跨領域] '}${e.title}（${Object.keys(e.templates).length} 單位）`,
-            ),
-          ),
-        ),
-        h(
-          'button',
-          {
-            className: 'btn btn-primary btn-sm',
-            onClick: () => {
-              const res = importEraIntoPack(pack, selectedEraId);
-              if (!res) return;
-              const firstAdded = Object.keys(ERA_CATALOG.find((e) => e.id === selectedEraId)?.templates ?? {})[0];
-              if (firstAdded) editingUnitId = firstAdded;
-              persistPack();
-              jobs.record('匯入歷史時期單位庫', 'ok', `${res.title}（+${res.addedTemplates} 單位 / +${res.addedWeapons} 武器）`);
-              studioToast(`已匯入「${res.title}」全套單位與武器！`);
-              renderCurrentRoute();
-            },
-          },
-          '⬇ 一鍵匯入該時期全套單位與武器',
-        ),
-      ),
-      eraSummaryEl,
-    );
-
-    shell.viewEl.append(
-      h('div', { className: 'page-head' }, h('h1', { className: 'page-title' }, '單位設計與建造（DIY）')),
-      eraImportCard,
-      h('div', { className: 'split-editor' }, listCard, formCard),
-    );
-  }
-
-  function renderWeapons(): void {
-    const list = Object.values(pack.weapons);
-    const current = pack.weapons[editingWeaponId] ?? list[0];
-    if (!current) return;
-    const draft: WeaponSpec = JSON.parse(JSON.stringify(current)) as WeaponSpec;
-
-    const num = (label: string, val: number, step: number, onChange: (n: number) => void) =>
-      h(
-        'div',
-        { className: 'field' },
-        h('label', null, label),
-        h('input', {
-          className: 'input',
-          type: 'number',
-          step,
-          value: val,
-          onChange: (e: Event) => onChange(Number((e.target as HTMLInputElement).value) || 0),
-        }),
-      );
-
-    const listCard = h(
-      'div',
-      { className: 'card' },
-      h('strong', null, '武器清單'),
-      ...list.map((w) =>
-        h(
-          'button',
-          {
-            className: `nav-item ${w.id === current.id ? 'active' : ''}`,
-            onClick: () => {
-              editingWeaponId = w.id;
-              renderCurrentRoute();
-            },
-          },
-          h('span', null, w.name),
-          h('span', { className: 'chip' }, w.kind),
-        ),
-      ),
-      h(
-        'button',
-        {
-          className: 'btn btn-sm',
-          onClick: () => {
-            const copy: WeaponSpec = JSON.parse(JSON.stringify(current)) as WeaponSpec;
-            copy.id = `${current.id}_diy_${Date.now().toString(36).slice(-4)}`;
-            copy.name = `${current.name}（改）`;
-            upsertWeaponSpec(pack, copy);
-            persistPack();
-            editingWeaponId = copy.id;
-            jobs.record('建立 DIY 武器', 'ok', `已建立 ${copy.name}`);
-            studioToast(`已建立 ${copy.name}`);
-            renderCurrentRoute();
-          },
-        },
-        '+ 複製為新武器',
-      ),
-    );
-
-    const formCard = h(
-      'div',
-      { className: 'card' },
-      h('strong', null, `${draft.name}（${draft.id} · ${draft.kind}）`),
-      h(
-        'div',
-        { className: 'form-grid' },
-        h(
-          'div',
-          { className: 'field' },
-          h('label', null, '武器名稱'),
-          h('input', {
-            className: 'input',
-            value: draft.name,
-            onChange: (e: Event) => {
-              draft.name = (e.target as HTMLInputElement).value;
-            },
-          }),
-        ),
-        num('射程（range）', draft.range, 50, (n) => (draft.range = Math.max(20, n))),
-        num('裝填時間（秒）', draft.reloadTime, 0.5, (n) => (draft.reloadTime = Math.max(0.5, n))),
-        num('單發傷害（damage）', draft.damage, 1, (n) => (draft.damage = Math.max(0, n))),
-        num('士氣打擊（cohesionDamage）', draft.cohesionDamage, 1, (n) => (draft.cohesionDamage = Math.max(0, n))),
-        num('心理震撼（shockMorale）', draft.shockMorale ?? 0, 2, (n) => (draft.shockMorale = Math.max(0, n))),
-        num('穿甲力（penetration）', draft.penetration, 2, (n) => (draft.penetration = Math.max(1, n))),
-        num('齊射數（salvoCount）', draft.salvoCount, 1, (n) => (draft.salvoCount = Math.max(1, Math.round(n)))),
-      ),
-      h(
-        'div',
-        { style: { display: 'flex', gap: '8px' } },
-        h(
-          'button',
-          {
-            className: 'btn btn-primary',
-            onClick: () => {
-              const res = upsertWeaponSpec(pack, draft);
-              if (!res.ok) {
-                studioToast(res.errors.join('；'));
-                return;
-              }
-              persistPack();
-              jobs.record('儲存武器參數', 'ok', `${draft.name}（射程 ${draft.range}）`);
-              studioToast(`已更新武器：${draft.name}`);
-              renderCurrentRoute();
-            },
-          },
-          '儲存武器參數',
-        ),
-      ),
-    );
-
-    shell.viewEl.append(
-      h('div', { className: 'page-head' }, h('h1', { className: 'page-title' }, '武器圖鑑與數值工坊')),
-      h('div', { className: 'split-editor' }, listCard, formCard),
-    );
-  }
-
-  function renderPreview(): void {
-    persistPack();
-    if (inferProjectKind(pack) === 'strategic' && pack.strategic) {
-      const strategic = pack.strategic;
-      try {
-        localStorage.setItem('bf.studio.strategic.preview.v1', JSON.stringify(strategic));
-      } catch {
-        // ignore quota errors
-      }
-      writeStudioPreviewAudio(pack);
-      const modeUrl = './index.html?mode=strategy&from=studio';
-      const iframe = h('iframe', {
-        className: 'preview-frame',
-        src: modeUrl,
-        title: '大戰略 Runtime 內嵌試玩',
-      }) as HTMLIFrameElement;
-
-      shell.viewEl.append(
-        h(
-          'div',
-          { className: 'page-head' },
-          h(
-            'div',
-            null,
-            h('h1', { className: 'page-title' }, `內嵌大戰略試玩 — ${strategic.title}`),
-            h(
-              'p',
-              { className: 'page-sub' },
-              `戰術引擎模式：${strategic.tacticalMode === 'turn_based_fleet' ? '銀英回合大艦隊 (turn_based_fleet)' : 'BF 30Hz 即時會戰 (realtime)'} · ${strategic.regions.length} 領地 · ${strategic.factions.length} 勢力`,
-            ),
-          ),
-          h(
-            'div',
-            { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-            h(
-              'button',
-              {
-                className: 'btn btn-sm',
-                onClick: () => {
-                  iframe.src = `${modeUrl}&t=${Date.now()}`;
-                },
-              },
-              '↻ 重新載入',
-            ),
-            h(
-              'a',
-              { className: 'btn btn-primary btn-sm', href: modeUrl, target: '_blank', rel: 'noopener' },
-              '新分頁全螢幕開啟',
-            ),
-          ),
-        ),
-        iframe,
-      );
-      return;
-    }
-
-    const validIds = new Set(pack.scenarios.map((s) => s.id));
-    let scenId = validIds.has(previewScenarioId) ? previewScenarioId : (pack.scenarios[0]?.id || '');
-    previewScenarioId = scenId;
-    // Ensure Runtime iframe always reads the currently active project's latest pack from localStorage
-    persistPack();
-
-    let currentSeed = 2026;
-    const makeUrl = (id: string, seed: number) => buildRuntimePreviewUrl(pack.rules.domain, id, seed);
-    const src = makeUrl(scenId, currentSeed);
-    const iframe = h('iframe', {
-      className: 'preview-frame',
-      src,
-      title: 'Battle-Forge Runtime 內嵌試玩',
-    }) as HTMLIFrameElement;
-
-    const openNewTabLink = h(
-      'a',
-      { className: 'btn btn-primary btn-sm', href: src, target: '_blank', rel: 'noopener' },
-      '新分頁全螢幕開啟',
-    ) as HTMLAnchorElement;
-
-    const scenarioSelect = h(
-      'select',
-      {
-        className: 'select',
-        style: { flex: '1', minWidth: '240px', maxWidth: '520px' },
-        onChange: (e: Event) => {
-          const nextId = (e.target as HTMLSelectElement).value;
-          switchPreviewScenario(nextId);
-        },
-      },
-      ...pack.scenarios.map((s, idx) =>
-        h(
-          'option',
-          { value: s.id, selected: s.id === scenId ? true : undefined },
-          `${idx + 1}. ${s.name}${s.era ? `（${s.era}）` : ''}`,
-        ),
-      ),
-    ) as HTMLSelectElement;
-
-    const switchPreviewScenario = (nextId: string, newSeed?: number) => {
-      if (!nextId) return;
-      scenId = nextId;
-      previewScenarioId = nextId;
-      currentSeed = newSeed ?? 2026;
-      scenarioSelect.value = nextId;
-      persistPack();
-      const nextUrl = makeUrl(nextId, currentSeed);
-      iframe.src = nextUrl;
-      openNewTabLink.href = nextUrl;
-      const sc = pack.scenarios.find((s) => s.id === nextId);
-      if (sc) studioToast(`已切換內嵌試玩：${sc.name}`);
-    };
-
-    const stepScenario = (delta: number) => {
-      if (pack.scenarios.length <= 1) return;
-      const curIdx = Math.max(0, pack.scenarios.findIndex((s) => s.id === scenId));
-      const nextIdx = (curIdx + delta + pack.scenarios.length) % pack.scenarios.length;
-      switchPreviewScenario(pack.scenarios[nextIdx].id);
-    };
-
-    shell.viewEl.append(
-      h(
-        'div',
-        { className: 'page-head' },
-        h(
-          'div',
-          null,
-          h('h1', { className: 'page-title' }, '內嵌 Runtime 試玩預覽'),
-          h('p', { className: 'page-sub' }, `共 ${pack.scenarios.length} 場戰役可自由切換試玩，與正式發布包共用同一份 Runtime build。`),
-        ),
-        h(
-          'div',
-          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-          h(
-            'button',
-            {
-              className: 'btn btn-sm',
-              onClick: () => {
-                switchPreviewScenario(scenId, Math.floor(Date.now() % 100000));
-              },
-            },
-            '↻ 重載試玩（新 Seed）',
-          ),
-          openNewTabLink,
-        ),
-      ),
-      h(
-        'div',
-        {
-          style: {
-            display: 'flex',
-            gap: '8px',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            marginBottom: '10px',
-            padding: '8px 10px',
-            borderRadius: '8px',
-            background: 'var(--bg-sunken)',
-            border: '1px solid var(--line)',
-          },
-        },
-        h('strong', { style: { fontSize: '12.5px' } }, '🎯 試玩戰役：'),
-        h('button', { className: 'btn btn-sm', onClick: () => stepScenario(-1) }, '◀ 上一場'),
-        scenarioSelect,
-        h('button', { className: 'btn btn-sm', onClick: () => stepScenario(1) }, '下一場 ▶'),
-      ),
-      iframe,
-    );
-  }
-
-  function renderExport(): void {
-    const area = h('textarea', {
-      className: 'textarea',
-      value: JSON.stringify(pack, null, 2),
-    }) as HTMLTextAreaElement;
-
-    const fileInput = h('input', {
-      type: 'file',
-      accept: '.bfpack,.zip,.json',
-      style: { display: 'none' },
-      onChange: async () => {
-        const file = fileInput.files?.[0];
-        fileInput.value = '';
-        if (!file) return;
-        try {
-          const buf = new Uint8Array(await file.arrayBuffer());
-          let parsedPack: DataPack | null = null;
-          let errors: string[] = [];
-          if (isZipBytes(buf) || file.name.toLowerCase().endsWith('.bfpack')) {
-            const res = readBfPackArchive(buf);
-            parsedPack = res.pack;
-            errors = res.errors;
-          } else {
-            const text = new TextDecoder('utf-8').decode(buf);
-            const res = parseDataPack(JSON.parse(text));
-            parsedPack = res.pack;
-            errors = res.errors;
-          }
-          if (!parsedPack || errors.length > 0) {
-            jobs.record('匯入資料包檔', 'err', errors.join('；') || '資料包無效');
-            studioToast(`匯入失敗：${errors[0] ?? '資料包無效'}`);
-            return;
-          }
-          pack = parsedPack;
-          currentDomain = pack.rules.domain;
-          domainSelect.value = currentDomain;
-          persistPack();
-          jobs.record('匯入資料包檔', 'ok', `已載入 ${file.name}（${pack.rules.title}）`);
-          studioToast(`已成功載入 ${file.name}`);
-          renderCurrentRoute();
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          jobs.record('匯入資料包檔', 'err', msg);
-          studioToast(`讀取失敗：${msg}`);
-        }
-      },
-    }) as HTMLInputElement;
-
-    const formatVer = pack.formatVersion ?? `${CURRENT_PACK_FORMAT_VERSION}（匯出時自動補齊）`;
-    const campaignCount = pack.campaigns?.length ?? 0;
-    const assetCount = Object.keys(pack.assets ?? {}).length;
-    const termPackCount = Object.keys(pack.termPacks ?? {}).length;
-
-    shell.viewEl.append(
-      h('div', { className: 'page-head' }, h('h1', { className: 'page-title' }, '資料驗證與打包匯出')),
-      h(
-        'div',
-        { className: 'card' },
-        h('div', { className: 'card-title' }, '打包規格與離線發布（純 Runtime，不含工坊與金鑰）'),
-        h(
-          'div',
-          { className: 'kv-grid', style: { marginBottom: '12px' } },
-          h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '封包格式版本'), h('span', { className: 'kv-val' }, formatVer)),
-          h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '連續戰役數'), h('span', { className: 'kv-val' }, `${campaignCount} 個`)),
-          h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '名詞包／資產'), h('span', { className: 'kv-val' }, `${termPackCount} / ${assetCount}`)),
-          h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, 'Skin 樣式'), h('span', { className: 'kv-val' }, pack.presentation?.skin ?? 'default')),
-        ),
-        fileInput,
-        h(
-          'div',
-          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-          h('button', { className: 'btn btn-sm', onClick: runValidate }, '✓ 執行契約驗證'),
-          h('button', { className: 'btn btn-primary btn-sm', onClick: exportBfPack }, '⬇ 匯出 .bfpack'),
-          h('button', { className: 'btn btn-primary btn-sm', onClick: () => void exportOfflinePackage('single-html') }, '⬇ 單檔離線 HTML（雙擊即玩）'),
-          h('button', { className: 'btn btn-primary btn-sm', onClick: () => void exportOfflinePackage('portable-zip') }, '⬇ 可攜資料夾版 ZIP（含啟動器・大型專案推薦）'),
-          h('button', { className: 'btn btn-sm', onClick: () => void exportOfflinePackage('offline-zip') }, '⬇ 靜態離線 ZIP（純 Runtime）'),
-          h('button', { className: 'btn btn-sm', onClick: downloadPackJson }, '⬇ 下載純 JSON'),
-          h('button', { className: 'btn btn-sm', onClick: () => fileInput.click() }, '⬆ 匯入 .bfpack / .json 檔'),
-          h(
-            'button',
-            {
-              className: 'btn btn-sm',
-              onClick: () => {
-                let raw: unknown;
-                try {
-                  raw = JSON.parse(area.value);
-                } catch (err) {
-                  const msg = err instanceof Error ? err.message : String(err);
-                  jobs.record('匯入 JSON', 'err', msg);
-                  studioToast(`JSON 格式錯誤：${msg}`);
-                  return;
-                }
-                const parsed = parseDataPack(raw);
-                if (!parsed.pack || parsed.errors.length > 0) {
-                  jobs.record('匯入 JSON', 'err', parsed.errors.join('；'));
-                  studioToast(`匯入失敗：${parsed.errors[0] ?? '資料包無效'}`);
-                  return;
-                }
-                pack = parsed.pack;
-                currentDomain = pack.rules.domain;
-                domainSelect.value = currentDomain;
-                persistPack();
-                jobs.record('匯入 JSON', 'ok', `已套用 ${pack.rules.title}`);
-                studioToast('已成功匯入並儲存資料包');
-                renderCurrentRoute();
-              },
-            },
-            '⬆ 套用下方 JSON',
-          ),
-          h(
-            'button',
-            {
-              className: 'btn btn-sm',
-              onClick: () => {
-                if (!window.confirm('確定要還原目前領域的預設資料包嗎？（本機 DIY 編輯將被覆蓋）')) return;
-                clearPackOverride(currentDomain);
-                pack = cloneDataPack(getDataPack(currentDomain));
-                jobs.record('還原預設資料', 'warn', `已還原 ${pack.rules.title}`);
-                studioToast('已還原預設資料包');
-                renderCurrentRoute();
-              },
-            },
-            '還原預設資料包',
-          ),
-        ),
-        area,
-      ),
-    );
-  }
-
-  let suiteStatusCache: SuiteStatusResponse | null = null;
-  let nsBooksCache: NsBookBrief[] = [];
-  let vnBooksCache: VnBookBrief[] = [];
-  let vnLibraryCache: VnLibraryBrief[] = [];
-  let asSongsCache: AsSongBrief[] = [];
-  let selectedBgmSlot: BgmSlot = 'battle';
-
-  function renderCatalog(): void {
-    const statusBox = h('div', { className: 'kv-grid' });
-    const nsBox = h('div', null);
-    const vnBox = h('div', null);
-    const asBox = h('div', null);
-
-    const paintStatus = () => {
-      clearChildren(statusBox);
-      const defs: Array<{ key: 'portal' | 'ns' | 'vn' | 'as' | 'cs'; label: string; url: string }> = [
-        { key: 'portal', label: 'TX Portal', url: endpoints.portalUrl },
-        { key: 'ns', label: 'Novel Studio', url: endpoints.nsUrl },
-        { key: 'vn', label: 'T2VN', url: endpoints.vnUrl },
-        { key: 'as', label: 'Audio Studio', url: endpoints.asUrl },
-        { key: 'cs', label: 'Chat Studio', url: endpoints.csUrl },
-      ];
-      for (const d of defs) {
-        const st = suiteStatusCache?.services?.[d.key];
-        const stateText = st
-          ? st.online
-            ? `● 在線${st.count > 0 ? `（${st.count} 項）` : ''}`
-            : '○ 離線（已優雅降級）'
-          : '尚未偵測';
-        statusBox.appendChild(
-          h(
-            'div',
-            { className: 'kv' },
-            h('span', { className: 'kv-label' }, d.label),
-            h('span', { className: 'kv-val' }, stateText),
-            h('a', { href: d.url, target: '_blank', rel: 'noopener', style: { fontSize: '12px' } }, d.url),
-          ),
-        );
-      }
-    };
-
-    const paintNs = () => {
-      clearChildren(nsBox);
-      if (nsBooksCache.length === 0) {
-        nsBox.appendChild(
-          h('p', { className: 'page-sub' }, '目前無 Novel Studio 書目（服務離線或書庫為空，不影響本機專案運作）。'),
-        );
-        return;
-      }
-      const list = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
-      for (const b of nsBooksCache) {
-        list.appendChild(
-          h(
-            'div',
-            {
-              style: {
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px',
-                padding: '8px 10px',
-                border: '1px solid var(--line)',
-                borderRadius: '8px',
-              },
-            },
-            h(
-              'div',
-              null,
-              h('strong', null, b.name),
-              h(
-                'div',
-                { style: { fontSize: '12px', color: 'var(--fg-muted)' } },
-                `章節 ${b.chaptersWritten}/${b.chaptersPlanned} · ${b.chars.toLocaleString()} 字 · ${b.lang}`,
-              ),
-            ),
-            h(
-              'div',
-              { style: { display: 'flex', gap: '6px' } },
-              h(
-                'a',
-                {
-                  className: 'btn btn-ghost btn-sm',
-                  href: `${endpoints.nsUrl}/#/b/${encodeURIComponent(b.id)}`,
-                  target: '_blank',
-                  rel: 'noopener',
-                },
-                '開啟 NS ↗',
-              ),
-              h(
-                'button',
-                {
-                  className: 'btn btn-sm',
-                  onClick: () => {
-                    const tpId = registerNsBookTermPack(pack, b.id, b.name);
-                    persistPack();
-                    jobs.record('NS 名詞包參考', 'ok', `已建立 ${tpId} 並設為作用中名詞包`);
-                    studioToast(`已建立名詞包參考：${b.name}`);
-                    renderCurrentRoute();
-                  },
-                },
-                '建立名詞包參考',
-              ),
-            ),
-          ),
-        );
-      }
-      nsBox.appendChild(list);
-    };
-
-    const paintVn = () => {
-      clearChildren(vnBox);
-      if (vnBooksCache.length === 0 && vnLibraryCache.length === 0) {
-        vnBox.appendChild(
-          h('p', { className: 'page-sub' }, '目前無 T2VN 作品或視覺卡資料（服務離線時自動降級）。'),
-        );
-        return;
-      }
-      const list = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
-      for (const b of vnBooksCache) {
-        const lib = vnLibraryCache.find((l) => l.dirName === b.sourceDir);
-        list.appendChild(
-          h(
-            'div',
-            {
-              style: {
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px',
-                padding: '8px 10px',
-                border: '1px solid var(--line)',
-                borderRadius: '8px',
-              },
-            },
-            h(
-              'div',
-              null,
-              h('strong', null, b.displayName),
-              h(
-                'div',
-                { style: { fontSize: '12px', color: 'var(--fg-muted)' } },
-                `章節 ${b.chapters} · 已校對 ${b.reviewed}${lib ? ` · 視覺卡 ${lib.visualCards} 張` : ''}`,
-              ),
-            ),
-            h(
-              'button',
-              {
-                className: 'btn btn-sm',
-                onClick: () => {
-                  const ref = registerVnAssetRef(pack, b.bookId, b.displayName);
-                  persistPack();
-                  jobs.record('登記 VN 素材參考', 'ok', `已加入資產 ${ref.id}`);
-                  studioToast(`已登記 VN 素材：${b.displayName}`);
-                  renderCurrentRoute();
-                },
-              },
-              '登記為資產參考',
-            ),
-          ),
-        );
-      }
-      vnBox.appendChild(list);
-    };
-
-    const paintAs = () => {
-      clearChildren(asBox);
-      const currentBgm = pack.presentation?.bgm ?? {};
-      const bgmSummary = h(
-        'div',
-        { className: 'kv-grid', style: { marginBottom: '12px' } },
-        ...(['deploy', 'battle', 'climax', 'victory', 'defeat'] as BgmSlot[]).map((slot) => {
-          const aid = currentBgm[slot];
-          const label = aid ? (pack.assets?.[aid]?.label ?? aid) : '（未綁定）';
-          return h(
-            'div',
-            { className: 'kv' },
-            h('span', { className: 'kv-label' }, BGM_SLOT_LABELS[slot]),
-            h('span', { className: 'kv-val' }, label),
-          );
-        }),
-      );
-      asBox.appendChild(bgmSummary);
-
-      if (asSongsCache.length === 0) {
-        asBox.appendChild(
-          h('p', { className: 'page-sub' }, '目前無 Audio Studio 曲目（請確認 AS :8030 已啟動並點擊「同步全部資料庫」）。'),
-        );
-        return;
-      }
-
-      const slotSelect = h(
-        'select',
-        {
-          className: 'select',
-          style: { maxWidth: '220px', marginBottom: '10px' },
-          onChange: (e: Event) => {
-            selectedBgmSlot = (e.target as HTMLSelectElement).value as BgmSlot;
-          },
-        },
-        ...(['deploy', 'battle', 'climax', 'victory', 'defeat', 'menu'] as BgmSlot[]).map((slot) =>
-          h('option', { value: slot, selected: slot === selectedBgmSlot }, `綁定情境：${BGM_SLOT_LABELS[slot]}`),
-        ),
-      ) as HTMLSelectElement;
-      slotSelect.value = selectedBgmSlot;
-      asBox.appendChild(slotSelect);
-
-      const list = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
-      for (const song of asSongsCache) {
-        list.appendChild(
-          h(
-            'div',
-            {
-              style: {
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px',
-                padding: '8px 10px',
-                border: '1px solid var(--line)',
-                borderRadius: '8px',
-              },
-            },
-            h(
-              'div',
-              null,
-              h('strong', null, song.title),
-              h(
-                'div',
-                { style: { fontSize: '12px', color: 'var(--fg-muted)' } },
-                `${song.duration > 0 ? `${Math.round(song.duration)}s` : '長度未知'}${song.tags.length ? ` · ${song.tags.join(', ')}` : ''}`,
-              ),
-            ),
-            h(
-              'div',
-              { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-              song.proxyAudioUrl
-                ? h('audio', { controls: true, preload: 'none', src: song.proxyAudioUrl, style: { height: '32px' } })
-                : null,
-              h(
-                'button',
-                {
-                  className: 'btn btn-primary btn-sm',
-                  onClick: () => {
-                    const ref = bindAsSongToPack(pack, song, selectedBgmSlot);
-                    persistPack();
-                    jobs.record('綁定劇本 BGM', 'ok', `${BGM_SLOT_LABELS[selectedBgmSlot]} → ${ref.label}`);
-                    studioToast(`已綁定「${song.title}」至${BGM_SLOT_LABELS[selectedBgmSlot]}`);
-                    paintAs();
-                  },
-                },
-                '綁定至目前情境',
-              ),
-            ),
-          ),
-        );
-      }
-      asBox.appendChild(list);
-    };
-
-    const syncAll = async () => {
-      studioToast('正在偵測 TX Suite 服務並同步資料庫…');
-      const [st, ns, vn, as] = await Promise.all([
-        fetchSuiteStatus(endpoints),
-        fetchNsBooks(endpoints.nsUrl),
-        fetchVnBooks(endpoints.vnUrl),
-        fetchAsSongs(endpoints.asUrl),
-      ]);
-      suiteStatusCache = st;
-      nsBooksCache = ns.books;
-      vnBooksCache = vn.books;
-      vnLibraryCache = vn.library;
-      asSongsCache = as.songs;
-      paintStatus();
-      paintNs();
-      paintVn();
-      paintAs();
-      const onlineCount = st
-        ? Object.values(st.services).filter((s) => s.online).length
-        : 0;
-      jobs.record(
-        '跨站資料庫同步',
-        onlineCount > 0 ? 'ok' : 'warn',
-        `在線服務 ${onlineCount}/5 · NS ${ns.books.length} 書 · VN ${vn.books.length} 作 · AS ${as.songs.length} 曲`,
-      );
-      studioToast(`同步完成：${onlineCount}/5 個服務在線`);
-    };
-
-    paintStatus();
-    paintNs();
-    paintVn();
-    paintAs();
-
-    shell.viewEl.append(
-      h(
-        'div',
-        { className: 'page-head' },
-        h(
-          'div',
-          null,
-          h('h1', { className: 'page-title' }, '跨站資料庫（TX Suite：NS／VN／AS）'),
-          h('p', { className: 'page-sub' }, '唯讀檢索 Novel Studio 書庫、T2VN 素材與 Audio Studio 曲庫，離線時自動降級不影響本機資料包。'),
-        ),
-        h(
-          'div',
-          { style: { display: 'flex', gap: '8px' } },
-          h('button', { className: 'btn btn-primary btn-sm', onClick: () => void syncAll() }, '↻ 偵測並同步全部資料庫'),
-          h('a', { className: 'btn btn-sm', href: endpoints.portalUrl, target: '_blank', rel: 'noopener' }, '開啟 TX Portal ↗'),
-        ),
-      ),
-      h('div', { className: 'card' }, h('div', { className: 'card-title' }, 'TX Suite 本機服務狀態'), statusBox),
-      h(
-        'div',
-        { className: 'card' },
-        h('div', { className: 'card-title' }, '單獨使用 Battle-Forge？選配 t2x-suite 生態系指南'),
-        h(
-          'p',
-          { className: 'page-sub', style: { marginBottom: '8px' } },
-          'Battle-Forge 可 100% 獨立運行（所有戰術模擬、DIY 編輯、AI 草稿與離線打包均不依賴外部服務）。若你希望打造完整的長篇戰役宇宙，搭配安裝本機套件 t2x-suite 可一次解鎖：',
-        ),
-        h(
-          'div',
-          { className: 'kv-grid' },
-          h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, 'Novel Studio (:8765)'), h('span', { className: 'kv-val' }, '匯入小說世界觀與名詞包')),
-          h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, 'T2VN (:7866)'), h('span', { className: 'kv-val' }, '複用角色立繪與視覺卡')),
-          h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, 'Audio Studio (:8030)'), h('span', { className: 'kv-val' }, '試聽並綁定原創戰場 OST')),
-          h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, 'Chat Studio (:8020)'), h('span', { className: 'kv-val' }, '本機 GGUF 驅動 AI 編劇')),
-        ),
-        h(
-          'p',
-          { className: 'page-sub', style: { marginTop: '8px' } },
-          '已安裝 t2x-suite 時，直接執行 t2x-suite 的 start.bat 即可一併自動拉起全部服務與 Battle-Forge Studio (:8780)；未安裝時亦可安心以單機模式繼續創作。',
-        ),
-      ),
-      h('div', { className: 'card' }, h('div', { className: 'card-title' }, 'Audio Studio 曲庫試聽與情境 BGM 綁定'), asBox),
-      h('div', { className: 'card' }, h('div', { className: 'card-title' }, 'Novel Studio 書庫與名詞包參考（唯讀）'), nsBox),
-      h('div', { className: 'card' }, h('div', { className: 'card-title' }, 'T2VN 作品與視覺卡素材參考（唯讀）'), vnBox),
-    );
-  }
-
-  let settingsSubTab: 'llm' | 'services' | 'update' = 'llm';
-
-  function renderSettings(): void {
-    const tabBar = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' } });
-    const tabBody = h('div');
-
-    const paintSettingsTab = () => {
-      clearChildren(tabBar);
-      clearChildren(tabBody);
-      tabBar.append(
-        h(
-          'button',
-          {
-            className: `btn btn-sm ${settingsSubTab === 'llm' ? 'btn-primary' : ''}`,
-            onClick: () => {
-              settingsSubTab = 'llm';
-              paintSettingsTab();
-            },
-          },
-          '🤖 LLM 供應商設定與連線測試（雲端／本機）',
-        ),
-        h(
-          'button',
-          {
-            className: `btn btn-sm ${settingsSubTab === 'services' ? 'btn-primary' : ''}`,
-            onClick: () => {
-              settingsSubTab = 'services';
-              paintSettingsTab();
-            },
-          },
-          '🔗 跨站服務端點（TX Suite）',
-        ),
-        h(
-          'button',
-          {
-            className: `btn btn-sm ${settingsSubTab === 'update' ? 'btn-primary' : ''}`,
-            onClick: () => {
-              settingsSubTab = 'update';
-              paintSettingsTab();
-            },
-          },
-          '🔄 版本與更新檢查',
-        ),
-      );
-
-      if (settingsSubTab === 'llm') {
-        renderLlmSettingsTab(tabBody, {
-          onToast: studioToast,
-          onJob: (title, status, detail) => jobs.record(title, status, detail),
-        });
-        return;
-      }
-
-      if (settingsSubTab === 'update') {
-        renderUpdateSettingsTab(tabBody, {
-          onToast: studioToast,
-          onJob: (title, status, detail) => jobs.record(title, status, detail),
-        });
-        return;
-      }
-
-      const draft = { ...endpoints };
-      tabBody.append(
-        h(
-          'div',
-          { className: 'card' },
-          h('strong', null, 'TX Suite 本機服務端點（嚴格 loopback，對齊 t2x-suite 契約）'),
-          h(
-            'div',
-            { className: 'form-grid' },
-            h(
-              'div',
-              { className: 'field' },
-              h('label', null, 'TX Portal 位址（總覽／本地 Wiki）'),
-              h('input', { className: 'input', value: draft.portalUrl, onChange: (e: Event) => (draft.portalUrl = (e.target as HTMLInputElement).value.trim()) }),
-            ),
-            h(
-              'div',
-              { className: 'field' },
-              h('label', null, 'NS 服務位址（Novel Studio 書庫／視覺卡）'),
-              h('input', { className: 'input', value: draft.nsUrl, onChange: (e: Event) => (draft.nsUrl = (e.target as HTMLInputElement).value.trim()) }),
-            ),
-            h(
-              'div',
-              { className: 'field' },
-              h('label', null, 'VN 服務位址（T2VN 美術／語音）'),
-              h('input', { className: 'input', value: draft.vnUrl, onChange: (e: Event) => (draft.vnUrl = (e.target as HTMLInputElement).value.trim()) }),
-            ),
-            h(
-              'div',
-              { className: 'field' },
-              h('label', null, 'AS 服務位址（Audio Studio BGM／OST）'),
-              h('input', { className: 'input', value: draft.asUrl, onChange: (e: Event) => (draft.asUrl = (e.target as HTMLInputElement).value.trim()) }),
-            ),
-            h(
-              'div',
-              { className: 'field' },
-              h('label', null, 'CS 服務位址（Chat Studio 模型／知識庫）'),
-              h('input', { className: 'input', value: draft.csUrl, onChange: (e: Event) => (draft.csUrl = (e.target as HTMLInputElement).value.trim()) }),
-            ),
-          ),
-          h(
-            'div',
-            { style: { display: 'flex', gap: '8px' } },
-            h(
-              'button',
-              {
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  endpoints = { ...draft };
-                  saveServiceEndpoints(endpoints);
-                  jobs.record('更新服務設定', 'ok', '已儲存 TX Suite 本機端點設定');
-                  studioToast('已儲存服務端點');
-                },
-              },
-              '儲存端點設定',
-            ),
-            h(
-              'a',
-              { className: 'btn btn-sm', href: '#/catalog' },
-              '前往跨站資料庫測試連線 →',
-            ),
-          ),
-        ),
-      );
-    };
-
-    paintSettingsTab();
-
-    shell.viewEl.append(
-      h(
-        'div',
-        { className: 'page-head' },
-        h(
-          'div',
-          null,
-          h('h1', { className: 'page-title' }, '服務連線與 LLM 設定'),
-          h('p', { className: 'page-sub' }, '設定雲端 LLM（Gemini / OpenAI / Claude / DeepSeek / OpenRouter）與本機 LLM，並測試連線狀態。'),
-        ),
-      ),
-      tabBar,
-      tabBody,
-    );
-  }
-
-  let lastAiDraft: AiDraftResult | null = null;
-  let aiTitle = '星海邊境反擊戰';
-  let aiBrief = '設計一場由前哨遭遇戰延伸至旗艦決戰的連續戰役，強調分隊側翼包抄與陣型轉換。';
-  let aiChapters = 2;
-  let aiContext = '';
   let aiProviderId = '';
-
-  function renderWriter(): void {
-    const draftPreviewBox = h('div', null);
-
-    const paintDraftPreview = () => {
-      clearChildren(draftPreviewBox);
-      if (!lastAiDraft) {
-        draftPreviewBox.appendChild(
-          h('p', { className: 'page-sub' }, '尚未產生草稿。AI 草稿皆會經過 DataPack 契約驗證並顯示 Diff，須由你手動點擊「套用至目前資料包」才會寫入。'),
-        );
-        return;
-      }
-      if (!lastAiDraft.ok || !lastAiDraft.candidatePack || !lastAiDraft.diff) {
-        draftPreviewBox.appendChild(
-          h(
-            'div',
-            { className: 'card', style: { borderColor: 'var(--err)' } },
-            h('strong', null, `草稿驗證未通過（已修復 ${lastAiDraft.rounds} 輪）`),
-            h('ul', null, ...lastAiDraft.errors.map((e) => h('li', null, e))),
-          ),
-        );
-        return;
-      }
-
-      const d = lastAiDraft.diff;
-      draftPreviewBox.appendChild(
-        h(
-          'div',
-          { className: 'card' },
-          h(
-            'div',
-            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-            h('strong', null, `草稿驗證通過（${lastAiDraft.mode === 'llm' ? `LLM 第 ${lastAiDraft.rounds} 輪` : '離線結構化生成'}）`),
-            h(
-              'button',
-              {
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  if (!lastAiDraft?.candidatePack) return;
-                  pack = cloneDataPack(lastAiDraft.candidatePack);
-                  previewScenarioId = pack.scenarios[0]?.id ?? '';
-                  persistPack();
-                  jobs.record('套用 AI 劇本草稿', 'ok', `新增 ${d.addedScenarios.length} 個劇本、${d.addedCampaigns.length} 條戰役`);
-                  studioToast('已套用草稿至目前資料包！可前往內嵌試玩驗證');
-                  lastAiDraft = null;
-                  renderCurrentRoute();
-                },
-              },
-              '✓ 手動套用此草稿至資料包',
-            ),
-          ),
-          h(
-            'div',
-            { className: 'kv-grid', style: { marginTop: '10px' } },
-            h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '新增劇本'), h('span', { className: 'kv-val' }, d.addedScenarios.join('、') || '無')),
-            h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '新增戰役'), h('span', { className: 'kv-val' }, d.addedCampaigns.join('、') || '無')),
-            h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '套用後劇本總數'), h('span', { className: 'kv-val' }, String(d.totalScenariosAfter))),
-            h('div', { className: 'kv' }, h('span', { className: 'kv-label' }, '套用後戰役總數'), h('span', { className: 'kv-val' }, String(d.totalCampaignsAfter))),
-          ),
-        ),
-      );
-    };
-
-    paintDraftPreview();
-
-    const campaignListBox = h('div', { className: 'card' }, h('div', { className: 'card-title' }, '目前資料包的連續戰役章節狀態'));
-    if (!pack.campaigns || pack.campaigns.length === 0) {
-      campaignListBox.appendChild(h('p', { className: 'page-sub' }, '目前尚未定義連續戰役。可於下方生成，或在專案總覽一鍵載入「星海同盟遠征軍」3 章示範包。'));
-    } else {
-      for (const camp of pack.campaigns) {
-        const prog = loadCampaignProgress(camp.id);
-        campaignListBox.appendChild(
-          h(
-            'div',
-            { style: { marginBottom: '10px' } },
-            h('strong', null, `${camp.title}${camp.subtitle ? ` — ${camp.subtitle}` : ''}`),
-            h(
-              'ul',
-              { style: { margin: '6px 0 0 18px', fontSize: '13px' } },
-              ...camp.chapters.map((ch) => {
-                const unlocked = isChapterUnlocked(camp, ch.id, prog);
-                const rec = prog.completed[ch.id];
-                const badge = rec ? `★ ${rec.bestStars}/3（已通關 ${rec.wins} 次）` : unlocked ? '已解鎖' : '待解鎖';
-                return h('li', null, `${ch.title}（${ch.scenarioId}）— ${badge}`);
-              }),
-            ),
-          ),
-        );
-      }
-    }
-
-    shell.viewEl.append(
-      h(
-        'div',
-        { className: 'page-head' },
-        h(
-          'div',
-          null,
-          h('h1', { className: 'page-title' }, 'AI 編劇與戰役草稿工坊'),
-          h('p', { className: 'page-sub' }, `支援本機 OpenAI-compatible LLM（最多 ${AI_WRITER_MAX_REPAIR_ROUNDS} 輪驗證修復）與離線結構化生成；必經契約驗證與 Diff 確認後才寫入。`),
-        ),
-      ),
-      h(
-        'div',
-        { className: 'card' },
-        h(
-          'div',
-          { className: 'form-grid' },
-          h(
-            'div',
-            { className: 'field' },
-            h('label', null, '戰役標題'),
-            h('input', { className: 'input', value: aiTitle, onChange: (e: Event) => (aiTitle = (e.target as HTMLInputElement).value.trim()) }),
-          ),
-          h(
-            'div',
-            { className: 'field' },
-            h('label', null, '章節數量（1–5）'),
-            h('input', {
-              className: 'input',
-              type: 'number',
-              min: '1',
-              max: '5',
-              value: String(aiChapters),
-              onChange: (e: Event) => (aiChapters = Math.max(1, Math.min(5, Number((e.target as HTMLInputElement).value) || 2))),
-            }),
-          ),
-          h(
-            'div',
-            { className: 'field' },
-            h('label', null, '使用 LLM 供應商（雲端／本機）'),
-            (() => {
-              const sel = h('select', {
-                className: 'select',
-                onChange: (e: Event) => (aiProviderId = (e.target as HTMLSelectElement).value),
-              }) as HTMLSelectElement;
-              sel.append(h('option', { value: '' }, '（使用預設 LLM）'));
-              void fetchLlmConfig().then((cfg) => {
-                if (!cfg) return;
-                clearChildren(sel);
-                for (const p of cfg.providers) {
-                  const chosen = (aiProviderId || cfg.activeId) === p.id;
-                  sel.append(h('option', { value: p.id, selected: chosen ? true : undefined }, `${p.name} · ${p.model || '預設'}`));
-                }
-                if (!aiProviderId) aiProviderId = cfg.activeId;
-              });
-              return h(
-                'div',
-                { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
-                sel,
-                h('a', { className: 'btn btn-sm', href: '#/settings', style: { whiteSpace: 'nowrap' } }, '⚙ 管理／測試'),
-              );
-            })(),
-          ),
-        ),
-        h(
-          'div',
-          { className: 'field', style: { marginTop: '8px' } },
-          h('label', null, '戰役需求說明'),
-          h('textarea', { className: 'textarea', style: { minHeight: '72px' }, value: aiBrief, onChange: (e: Event) => (aiBrief = (e.target as HTMLTextAreaElement).value) }),
-        ),
-        h(
-          'div',
-          { className: 'field', style: { marginTop: '8px' } },
-          h('label', null, '選填：世界觀／NS Wiki 設定參考'),
-          h('textarea', {
-            className: 'textarea',
-            style: { minHeight: '56px' },
-            placeholder: '可貼上從 NS 或 TX Wiki 擷取的勢力、角色與地名背景…',
-            value: aiContext,
-            onChange: (e: Event) => (aiContext = (e.target as HTMLTextAreaElement).value),
-          }),
-        ),
-        h(
-          'div',
-          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' } },
-          h(
-            'button',
-            {
-              className: 'btn btn-primary btn-sm',
-              onClick: () => {
-                const candidate = generateOfflineScenarioDraft(pack, {
-                  title: aiTitle || '自訂連續戰役',
-                  brief: aiBrief || '多階段戰術會戰',
-                  chapterCount: aiChapters,
-                  contextNote: aiContext,
-                });
-                const validated = parseDataPack(candidate);
-                lastAiDraft = {
-                  ok: Boolean(validated.pack && validated.errors.length === 0),
-                  candidatePack: validated.pack,
-                  rounds: 1,
-                  errors: validated.errors,
-                  diff: validated.pack ? computePackDiff(pack, validated.pack) : null,
-                  mode: 'offline',
-                };
-                jobs.record('離線生成戰役草稿', lastAiDraft.ok ? 'ok' : 'err', lastAiDraft.ok ? `產生 ${aiChapters} 章草稿，待人工確認套用` : validated.errors[0]);
-                studioToast(lastAiDraft.ok ? '已生成草稿並通過驗證，請檢視 Diff 後決定是否套用' : '草稿驗證失敗');
-                paintDraftPreview();
-              },
-            },
-            '⚡ 離線快速生成草稿（免 LLM）',
-          ),
-          h(
-            'button',
-            {
-              className: 'btn btn-sm',
-              onClick: async () => {
-                studioToast('正在呼叫本機 LLM 並執行最多 3 輪契約驗證修復…');
-                lastAiDraft = await runAiDraftWithRepair(
-                  pack,
-                  {
-                    title: aiTitle || '自訂連續戰役',
-                    brief: aiBrief || '多階段戰術會戰',
-                    chapterCount: aiChapters,
-                    contextNote: aiContext,
-                  },
-                  async (prompt, previousErrors) => {
-                    const res = await fetch('./api/ai/llm-complete', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        providerId: aiProviderId || undefined,
-                        prompt,
-                        previousErrors,
-                      }),
-                    });
-                    const data = (await res.json()) as { ok?: boolean; content?: string; error?: string };
-                    if (!res.ok || !data.ok) {
-                      throw new Error(data.error || `LLM 呼叫失敗（HTTP ${res.status}）`);
-                    }
-                    return data.content ?? '';
-                  },
-                );
-                jobs.record(
-                  'LLM 編劇草稿',
-                  lastAiDraft.ok ? 'ok' : 'err',
-                  lastAiDraft.ok
-                    ? `第 ${lastAiDraft.rounds} 輪驗證通過，待人工套用`
-                    : `失敗：${lastAiDraft.errors[0] ?? '未知錯誤'}`,
-                );
-                studioToast(lastAiDraft.ok ? 'LLM 草稿通過驗證！請檢視 Diff' : `LLM 生成失敗：${lastAiDraft.errors[0] ?? '請至設定頁測試 LLM 連線'}`);
-                paintDraftPreview();
-              },
-            },
-            '🤖 呼叫已選 LLM 生成（3 輪 Skill 自動修復）',
-          ),
-        ),
-      ),
-      draftPreviewBox,
-      campaignListBox,
-      (() => {
-        const auditBox = h('div', { style: { marginTop: '10px' } });
-        let skillExpanded = false;
-        const skillPre = h(
-          'pre',
-          {
-            style: {
-              display: 'none',
-              marginTop: '10px',
-              padding: '12px',
-              borderRadius: '8px',
-              background: 'var(--bg-sunken, rgba(0,0,0,0.06))',
-              border: '1px solid var(--line)',
-              fontSize: '11.5px',
-              lineHeight: '1.55',
-              whiteSpace: 'pre-wrap',
-              maxHeight: '360px',
-              overflowY: 'auto',
-              fontFamily: 'var(--font-mono)',
-            },
-          },
-          CAMPAIGN_SKILL_MARKDOWN,
-        );
-
-        const paintAudit = () => {
-          clearChildren(auditBox);
-          const report = runCampaignQualityAudit(pack);
-          auditBox.appendChild(
-            h(
-              'div',
-              {
-                style: {
-                  fontSize: '12.5px',
-                  fontWeight: '700',
-                  marginBottom: '6px',
-                  color: report.failures > 0 ? 'var(--err)' : report.warnings > 0 ? 'var(--warn)' : 'var(--ok)',
-                },
-              },
-              `品質稽核分數：${report.score} / 100（通過 ${report.passed} · 警告 ${report.warnings} · 失敗 ${report.failures}）`,
-            ),
-          );
-          for (const item of report.items) {
-            const icon = item.level === 'ok' ? '✅' : item.level === 'warn' ? '⚠️' : '❌';
-            auditBox.appendChild(
-              h(
-                'div',
-                { style: { fontSize: '12px', padding: '4px 0', borderBottom: '1px dashed var(--line)' } },
-                h('strong', null, `${icon} [${item.category}] `),
-                item.message,
-              ),
-            );
-          }
-          jobs.record(
-            '戰役 Skill 品質稽核',
-            report.failures > 0 ? 'err' : 'ok',
-            `${report.score} 分（通過 ${report.passed} / 警告 ${report.warnings} / 失敗 ${report.failures}）`,
-          );
-        };
-
-        const toggleBtn = h(
-          'button',
-          {
-            className: 'btn btn-sm',
-            onClick: () => {
-              skillExpanded = !skillExpanded;
-              skillPre.style.display = skillExpanded ? 'block' : 'none';
-              toggleBtn.textContent = skillExpanded ? '▲ 收合 SKILL.md 內容' : '📖 檢視完整 SKILL.md';
-            },
-          },
-          '📖 檢視完整 SKILL.md',
-        );
-
-        return h(
-          'div',
-          { className: 'studio-card', style: { marginTop: '12px' } },
-          h('h3', null, '📚 AI Harness 建置 Skill 規範與戰役品質稽核'),
-          h(
-            'div',
-            { className: 'studio-muted', style: { fontSize: '12px', marginBottom: '10px' } },
-            '已內建並自動注入至本機 LLM 編劇提示詞（原始檔：skills/battle-forge-campaign-builder/SKILL.md）。可直接複製或下載提供給 Claude Code、Codex、Antigravity 等外部 AI Harness 使用。',
-          ),
-          h(
-            'div',
-            { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-            h(
-              'button',
-              {
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  paintAudit();
-                  studioToast('已完成當前資料包的 Skill 品質稽核');
-                },
-              },
-              '🔍 執行 Skill 品質稽核',
-            ),
-            h(
-              'button',
-              {
-                className: 'btn btn-sm',
-                onClick: () => {
-                  if (navigator.clipboard?.writeText) {
-                    navigator.clipboard.writeText(CAMPAIGN_SKILL_MARKDOWN).then(
-                      () => studioToast('已複製完整 SKILL.md，可直接貼入 AI Harness'),
-                      () => studioToast('無法存取剪貼簿，請改用「下載 SKILL.md」'),
-                    );
-                  } else {
-                    studioToast('此瀏覽器不支援剪貼簿，請改用「下載 SKILL.md」');
-                  }
-                },
-              },
-              '📋 複製 SKILL.md 給外部 AI Harness',
-            ),
-            h(
-              'button',
-              {
-                className: 'btn btn-sm',
-                onClick: () => {
-                  const blob = new Blob([CAMPAIGN_SKILL_MARKDOWN], { type: 'text/markdown;charset=utf-8' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = 'SKILL.md';
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  studioToast('已下載 battle-forge-campaign-builder/SKILL.md');
-                },
-              },
-              '⬇ 下載 SKILL.md',
-            ),
-            toggleBtn,
-          ),
-          auditBox,
-          skillPre,
-        );
-      })(),
-    );
-  }
 
   const ROUTE_TITLES: Record<StudioRouteId, string> = {
     overview: '專案總覽',
@@ -2587,6 +1066,83 @@ function bootstrapStudio(): void {
       ]);
     }
   };
+  // State and actions shared with the page modules in ./pages (getters keep values live).
+  const pageCtx: StudioPageContext = {
+    get aiProviderId() {
+      return aiProviderId;
+    },
+    set aiProviderId(v) {
+      aiProviderId = v;
+    },
+    get currentDomain() {
+      return currentDomain;
+    },
+    set currentDomain(v) {
+      currentDomain = v;
+    },
+    get domainSelect() {
+      return domainSelect;
+    },
+    get downloadPackJson() {
+      return downloadPackJson;
+    },
+    get editingUnitId() {
+      return editingUnitId;
+    },
+    set editingUnitId(v) {
+      editingUnitId = v;
+    },
+    get editingWeaponId() {
+      return editingWeaponId;
+    },
+    set editingWeaponId(v) {
+      editingWeaponId = v;
+    },
+    get endpoints() {
+      return endpoints;
+    },
+    set endpoints(v) {
+      endpoints = v;
+    },
+    get exportBfPack() {
+      return exportBfPack;
+    },
+    get exportOfflinePackage() {
+      return exportOfflinePackage;
+    },
+    get jobs() {
+      return jobs;
+    },
+    get pack() {
+      return pack;
+    },
+    set pack(v) {
+      pack = v;
+    },
+    get persistPack() {
+      return persistPack;
+    },
+    get previewScenarioId() {
+      return previewScenarioId;
+    },
+    set previewScenarioId(v) {
+      previewScenarioId = v;
+    },
+    get renderCurrentRoute() {
+      return renderCurrentRoute;
+    },
+    get runValidate() {
+      return runValidate;
+    },
+    get shell() {
+      return shell;
+    },
+    get studioToast() {
+      return studioToast;
+    },
+  };
+
+
 
   function renderCurrentRoute(): void {
     const route = parseStudioHash(window.location.hash);
@@ -2703,15 +1259,15 @@ function bootstrapStudio(): void {
         },
         onToast: studioToast,
       });
-    else if (route === 'units') renderUnits();
-    else if (route === 'weapons') renderWeapons();
-    else if (route === 'writer') renderWriter();
+    else if (route === 'units') renderUnits(pageCtx);
+    else if (route === 'weapons') renderWeapons(pageCtx);
+    else if (route === 'writer') renderWriter(pageCtx);
     else if (route === 'shared')
       renderSharedLibraryEditor(shell.viewEl, { pack, endpoints, onCommit: commitEditorPack, onToast: studioToast });
-    else if (route === 'catalog') renderCatalog();
-    else if (route === 'preview') renderPreview();
-    else if (route === 'export') renderExport();
-    else renderSettings();
+    else if (route === 'catalog') renderCatalog(pageCtx);
+    else if (route === 'preview') renderPreview(pageCtx);
+    else if (route === 'export') renderExport(pageCtx);
+    else renderSettings(pageCtx);
   }
 
   window.addEventListener('hashchange', renderCurrentRoute);
