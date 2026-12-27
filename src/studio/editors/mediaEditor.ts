@@ -1875,21 +1875,36 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                               128,
                             );
                             const bindCount = Math.min(slices.length, targets.length);
+                            const uploadPayload = [];
+                            for (let i = 0; i < bindCount; i += 1) {
+                              const tpl = targets[i];
+                              uploadPayload.push({
+                                label: `${promptEra}_${tpl.id}.png`,
+                                dataUri: slices[i].dataUri,
+                                tags: [promptEra, 'unit_sprite', `tpl_${tpl.id}`],
+                              });
+                            }
+                            const uploaded = await batchUploadDiskSharedAssets('sprites', uploadPayload);
                             pack.assets = { ...(pack.assets ?? {}) };
                             for (let i = 0; i < bindCount; i += 1) {
                               const tpl = targets[i];
+                              const diskRec = uploaded?.[i];
                               const assetId = `unit_${tpl.id}`;
                               pack.assets[assetId] = {
                                 id: assetId,
                                 kind: 'sprite',
-                                uri: slices[i].dataUri,
+                                uri: diskRec?.uri ?? slices[i].dataUri,
                                 mimeType: 'image/png',
-                                source: 'inline',
+                                source: diskRec ? 'pack' : 'inline',
                                 label: `${tpl.label}（128px 去背精靈）`,
                               };
                             }
-                            ctx.onCommit(pack, 'MOSS 切圖去背並綁定單位精靈', `${bindCount} 種兵種／艦種`);
-                            ctx.onToast(`✂ 已自動去背並縮放成 128×128 透明 PNG，依序綁定 ${bindCount} 種兵種／艦種！`);
+                            ctx.onCommit(pack, 'MOSS 切圖去背並存入全區精靈庫', `${bindCount} 種兵種／艦種`);
+                            ctx.onToast(
+                              uploaded
+                                ? `✂ 已自動去背縮放 128×128，存入全區公用庫 (sprites/) 並綁定 ${bindCount} 種兵種／艦種！`
+                                : `✂ 已自動去背並縮放成 128×128 透明 PNG，依序綁定 ${bindCount} 種兵種／艦種！`,
+                            );
                             paint();
                           } catch (err) {
                             ctx.onToast(`單位精靈切圖去背失敗：${err instanceof Error ? err.message : String(err)}`);

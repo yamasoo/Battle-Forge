@@ -195,7 +195,7 @@ export function autoAssignSharedPortraitsToPack(
 
 export interface DiskSharedAssetRecord {
   id: string;
-  category: 'backgrounds' | 'portraits' | 'bgm';
+  category: 'backgrounds' | 'portraits' | 'bgm' | 'sprites';
   label: string;
   uri: string;
   mimeType?: string;
@@ -217,7 +217,7 @@ export async function fetchDiskSharedAssets(): Promise<DiskSharedAssetRecord[] |
 }
 
 export async function uploadDiskSharedAsset(
-  category: 'backgrounds' | 'portraits' | 'bgm',
+  category: 'backgrounds' | 'portraits' | 'bgm' | 'sprites',
   label: string,
   dataUri: string,
   tags: string[] = [],
@@ -237,7 +237,7 @@ export async function uploadDiskSharedAsset(
 }
 
 export async function batchUploadDiskSharedAssets(
-  category: 'backgrounds' | 'portraits' | 'bgm',
+  category: 'backgrounds' | 'portraits' | 'bgm' | 'sprites',
   items: Array<{ label: string; dataUri: string; tags?: string[] }>,
 ): Promise<DiskSharedAssetRecord[] | null> {
   try {
@@ -549,6 +549,31 @@ export function hydratePackWithDiskSharedAssets(
     const portraits = diskItems.filter((i) => i.category === 'portraits' && hasAnyTag(i, eraTags));
     if (portraits.length > 0) {
       stats.portraits += autoAssignSharedPortraitsToPack(pack, portraits, 'all');
+    }
+  }
+
+  // 4. Unit/Ship sprites: auto-bind disk sprites tagged with `tpl_<templateId>`
+  const sprites = diskItems.filter((i) => i.category === 'sprites');
+  if (sprites.length > 0 && pack.templates) {
+    for (const [tplId, tpl] of Object.entries(pack.templates)) {
+      const assetId = `unit_${tplId}`;
+      if (pack.assets?.[assetId]?.uri) continue;
+      const match =
+        sprites.find((s) => hasAnyTag(s, [`tpl_${tplId}`]) && hasAnyTag(s, eraTags)) ??
+        sprites.find((s) => hasAnyTag(s, [`tpl_${tplId}`]));
+      if (match) {
+        pack.assets = {
+          ...(pack.assets ?? {}),
+          [assetId]: {
+            id: assetId,
+            kind: 'sprite',
+            uri: match.uri,
+            mimeType: match.mimeType ?? 'image/png',
+            source: 'pack',
+            label: match.label || `${tpl.classLabel || tplId} 精靈圖`,
+          },
+        };
+      }
     }
   }
 

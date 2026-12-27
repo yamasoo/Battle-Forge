@@ -52,7 +52,7 @@ DIST_DIR = ROOT_DIR / "dist"
 LOCAL_BGM_DIR = ROOT_DIR / "assets" / "bgm"
 SHARED_ASSETS_DIR = ROOT_DIR / "local" / "shared-assets"
 _LOCAL_BGM_EXTS = {".mp3", ".ogg", ".wav", ".flac", ".m4a"}
-_SHARED_ALLOWED_CATS = {"backgrounds", "portraits", "bgm"}
+_SHARED_ALLOWED_CATS = {"backgrounds", "portraits", "bgm", "sprites"}
 
 _ASSET_REF_RE = re.compile(r"""(?:src|href)=["'](\./assets/[^"']+)["']""")
 _SCRIPT_MODULE_RE = re.compile(
