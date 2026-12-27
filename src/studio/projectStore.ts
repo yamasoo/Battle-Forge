@@ -1,7 +1,13 @@
 import { getDataPack } from '../data';
 import { buildLoghAlliancePack } from '../data/loghAlliance';
 import { THREE_KINGDOMS_STRATEGIC_PACK } from '../data/threeKingdomsStrategic';
-import { cloneDataPack, CURRENT_PACK_FORMAT_VERSION, parseDataPack, savePackOverride } from '../engine/forgeStore';
+import {
+  cloneDataPack,
+  CURRENT_PACK_FORMAT_VERSION,
+  parseDataPack,
+  savePackOverride,
+  setItemWithQuotaRetry,
+} from '../engine/forgeStore';
 import type { DataPack, DomainId } from '../types';
 import { createStarterStrategicPack } from './strategicAiWriter';
 
@@ -348,11 +354,8 @@ export function listStudioProjects(storage?: Storage | null): StudioProjectMeta[
 function saveCustomIndex(customList: StudioProjectMeta[], storage?: Storage | null): void {
   const store = getStorage(storage);
   if (!store) return;
-  try {
-    store.setItem(INDEX_KEY, JSON.stringify(customList));
-  } catch {
-    // ignore storage quota errors
-  }
+  // Let failures propagate: a silently stale index hides projects that were in fact saved.
+  setItemWithQuotaRetry(store, INDEX_KEY, JSON.stringify(customList));
 }
 
 export function loadActiveProjectId(storage?: Storage | null): string {
@@ -397,12 +400,14 @@ export function saveProjectPack(
   storage?: Storage | null,
 ): { ok: boolean; error?: string } {
   const builtInKey = getBuiltInKey(id);
-  // Always mirror active pack into domain override so Runtime preview iframe picks it up immediately.
-  const overrideRes = savePackOverride(pack.rules.domain, pack);
+  // Mirror the active pack into the domain override so the Runtime preview iframe picks it up.
+  // No `_backup` copy here: Studio has its own undo history, and a third copy of a large pack
+  // is what used to fill the ~5 MB browser quota.
+  const overrideRes = savePackOverride(pack.rules.domain, pack, { backup: false });
   const store = getStorage(storage);
   if (!store) return overrideRes;
   try {
-    store.setItem(`${PACK_PREFIX}${id}`, JSON.stringify(pack));
+    setItemWithQuotaRetry(store, `${PACK_PREFIX}${id}`, JSON.stringify(pack));
     if (builtInKey) {
       return overrideRes;
     }
@@ -515,7 +520,10 @@ export function createStudioProject(
       : [];
   }
 
-  saveProjectPack(id, pack, storage);
+  const saved = saveProjectPack(id, pack, storage);
+  if (!saved.ok) {
+    throw new Error(`無法儲存新專案：${saved.error ?? '未知錯誤'}`);
+  }
   saveActiveProjectId(id, storage);
   const projectKind = inferProjectKind(pack);
   const meta: StudioProjectMeta = {

@@ -90,8 +90,13 @@ export function mountStudioShell(opts: {
   navFoot?: HTMLElement;
   topRight?: HTMLElement;
 }): StudioShellHandle {
-  const navOff = typeof localStorage !== 'undefined' && localStorage.getItem(STORE_NAV_OFF) === '1';
-  const panelOff = typeof localStorage !== 'undefined' && localStorage.getItem(STORE_PANEL_OFF) === '1';
+  const storedNav = typeof localStorage !== 'undefined' ? localStorage.getItem(STORE_NAV_OFF) : null;
+  const storedPanel = typeof localStorage !== 'undefined' ? localStorage.getItem(STORE_PANEL_OFF) : null;
+  const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1920;
+  // First visit (no saved choice): give the editing area room. The task panel starts closed
+  // below 1600px, and the side nav starts closed on phones where it would cover the page.
+  const navOff = storedNav === null ? viewportW <= 720 : storedNav === '1';
+  const panelOff = storedPanel === null ? viewportW < 1600 : storedPanel === '1';
 
   const navW = readStoredWidth(STORE_NAV_W, 180, 360);
   const panelW = readStoredWidth(STORE_PANEL_W, 240, 480);
@@ -193,6 +198,14 @@ export function mountStudioShell(opts: {
   attachSplitter(leftSplitter, navAside, 'left', 180, 360, STORE_NAV_W);
   attachSplitter(rightSplitter, panelEl, 'right', 240, 480, STORE_PANEL_W);
 
+  navList.addEventListener('click', (e) => {
+    const link = (e.target as HTMLElement).closest('a');
+    if (link && typeof window !== 'undefined' && window.innerWidth <= 720 && !navAside.classList.contains('is-hidden')) {
+      navAside.classList.add('is-hidden');
+      leftSplitter.classList.add('is-hidden');
+    }
+  });
+
   const toggleNav = () => {
     const hidden = navAside.classList.toggle('is-hidden');
     leftSplitter.classList.toggle('is-hidden', hidden);
@@ -216,17 +229,21 @@ export function mountStudioShell(opts: {
   const topBar = h(
     'header',
     { className: 'shell-top' },
-    h('button', { className: 'btn btn-ghost btn-sm', title: '顯示／隱藏側邊導覽', onClick: toggleNav }, '☰'),
+    h('button', { className: 'btn btn-ghost btn-sm', title: '顯示／隱藏側邊導覽', 'aria-label': '顯示或隱藏側邊導覽', onClick: toggleNav }, '☰'),
     h(
       'a',
       { className: 'shell-brand', href: '#/' },
       h('span', { className: 'shell-seal', 'aria-hidden': 'true' }, '鍛'),
-      h('span', null, 'Battle-Forge Studio'),
+      h('span', { className: 'shell-brand-text' }, 'Battle-Forge Studio'),
     ),
     crumbsEl,
     h('div', { className: 'grow' }),
     opts.topRight ?? null,
-    h('button', { className: 'btn btn-ghost btn-sm', title: '顯示／隱藏任務與驗證面板', onClick: togglePanel }, '任務面板'),
+    h(
+      'button',
+      { className: 'btn btn-ghost btn-sm shell-panel-toggle', title: '顯示／隱藏任務、驗證與匯出面板', onClick: togglePanel },
+      '任務面板',
+    ),
   );
 
   const shellEl = h(

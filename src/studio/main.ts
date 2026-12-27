@@ -1,4 +1,5 @@
 import './studio.css';
+import { installApiTimeouts } from './apiTimeout';
 import { getDataPack } from '../data';
 import { ERA_CATALOG, importEraIntoPack } from '../data/eraCatalog';
 import { isChapterUnlocked, loadCampaignProgress } from '../app/campaignProgress';
@@ -132,6 +133,7 @@ function bootstrapStudio(): void {
       activeProjectId = nextId;
       saveActiveProjectId(activeProjectId);
       pack = loadProjectPack(activeProjectId);
+      resetHistory();
       applyBuiltInSharedHydration();
       savePackOverride(pack.rules.domain, pack);
       syncFromPack();
@@ -211,6 +213,7 @@ function bootstrapStudio(): void {
               if (deleteStudioProject(activeProjectId)) {
                 activeProjectId = loadActiveProjectId();
                 pack = loadProjectPack(activeProjectId);
+                resetHistory();
                 savePackOverride(pack.rules.domain, pack);
                 syncFromPack();
                 refreshProjectPicker();
@@ -234,6 +237,7 @@ function bootstrapStudio(): void {
               const fresh = resetBuiltInProject(activeProjectId);
               if (!fresh) return;
               pack = fresh;
+              resetHistory();
               syncFromPack();
               refreshProjectPicker();
               syncNavForCurrentProject();
@@ -298,13 +302,20 @@ function bootstrapStudio(): void {
         {
           className: 'btn btn-primary btn-sm',
           onClick: () => {
-            const created = createStudioProject({
-              name: newProjName || '新獨立專案',
-              preset: newProjPreset,
-              currentPack: pack,
-            });
+            let created: ReturnType<typeof createStudioProject>;
+            try {
+              created = createStudioProject({
+                name: newProjName || '新獨立專案',
+                preset: newProjPreset,
+                currentPack: pack,
+              });
+            } catch (err) {
+              studioToast(describeSaveError(err instanceof Error ? err.message : String(err)));
+              return;
+            }
             activeProjectId = created.meta.id;
             pack = created.pack;
+            resetHistory();
             syncFromPack();
             newProjFormOpen = false;
             newProjFormBox.style.display = 'none';
@@ -496,6 +507,18 @@ function bootstrapStudio(): void {
     createUpdateBadgeButton(),
   );
 
+  // Undo / redo of project edits (snapshots taken each time the pack is saved).
+  const undoBtn = h(
+    'button',
+    { className: 'btn btn-sm', title: '復原上一步（Ctrl+Z）', 'aria-label': '復原', disabled: true, onClick: () => undoProjectEdit() },
+    '↶ 復原',
+  ) as HTMLButtonElement;
+  const redoBtn = h(
+    'button',
+    { className: 'btn btn-sm', title: '重做（Ctrl+Y 或 Ctrl+Shift+Z）', 'aria-label': '重做', disabled: true, onClick: () => redoProjectEdit() },
+    '↷ 重做',
+  ) as HTMLButtonElement;
+
   const shell = mountStudioShell({
     root,
     navHead: h('div', { className: 'field' }, h('label', null, '獨立專案管理'), domainSelect, projectActionsRow, newProjFormBox),
@@ -504,6 +527,8 @@ function bootstrapStudio(): void {
     topRight: h(
       'div',
       { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+      undoBtn,
+      redoBtn,
       h('a', { className: 'btn btn-primary btn-sm', href: '#/preview' }, '▶ 內嵌試玩'),
       themeBtn,
       h('a', { className: 'btn btn-sm', href: endpoints.portalUrl, target: '_blank', rel: 'noopener', title: '開啟 TX Suite Portal' }, 'Portal ↗'),
@@ -633,13 +658,21 @@ function bootstrapStudio(): void {
 
   const forkCurrentBuiltInProject = () => {
     const baseName = pack.rules.title || pack.strategic?.title || '內建專案';
-    const created = createStudioProject({
-      name: `${baseName}（副本）`,
-      preset: 'clone_current',
-      currentPack: pack,
-    });
+    let created: ReturnType<typeof createStudioProject>;
+    try {
+      created = createStudioProject({
+        name: `${baseName}（我的副本）`,
+        preset: 'clone_current',
+        currentPack: pack,
+      });
+    } catch (err) {
+      studioToast(describeSaveError(err instanceof Error ? err.message : String(err)));
+      return;
+    }
     activeProjectId = created.meta.id;
+    saveActiveProjectId(activeProjectId);
     pack = created.pack;
+    resetHistory();
     syncFromPack();
     refreshProjectPicker();
     syncNavForCurrentProject();
@@ -665,6 +698,7 @@ function bootstrapStudio(): void {
     const fallback = listStudioProjects()[0];
     activeProjectId = fallback?.id ?? 'builtin_naval';
     pack = loadProjectPack(activeProjectId);
+    resetHistory();
     syncFromPack();
     refreshProjectPicker();
     syncNavForCurrentProject();
@@ -674,21 +708,134 @@ function bootstrapStudio(): void {
     renderCurrentRoute();
   };
 
-  const persistPack = () => {
+  /**
+   * Built-in templates are read-only. Instead of rejecting the first edit, copy the template
+   * (with the edit already applied) into a new project and switch to it: copy-on-write.
+   */
+  const autoForkBuiltIn = (edited: DataPack): boolean => {
+    const baseName = edited.rules.title || edited.strategic?.title || '內建專案';
+    try {
+      const created = createStudioProject({ name: `${baseName}（我的副本）`, preset: 'clone_current', currentPack: edited });
+      activeProjectId = created.meta.id;
+      saveActiveProjectId(activeProjectId);
+      pack = created.pack;
+      resetHistory();
+      syncFromPack();
+      refreshProjectPicker();
+      syncNavForCurrentProject();
+      jobs.record('自動建立可編輯副本', 'ok', `內建範本為唯讀，已把這次修改存進新專案「${created.meta.name}」`);
+      studioToast(`內建範本是唯讀的，已自動建立可編輯副本「${created.meta.name}」，修改都會存在這裡`);
+      renderCurrentRoute();
+      return true;
+    } catch (err) {
+      studioToast(`無法建立副本：${describeSaveError(err instanceof Error ? err.message : String(err))}`);
+      return false;
+    }
+  };
+
+  const HISTORY_LIMIT = 30;
+  const HISTORY_BYTE_BUDGET = 48 * 1024 * 1024;
+  const history = { projectId: '', last: '', undo: [] as string[], redo: [] as string[] };
+  const updateHistoryButtons = () => {
+    undoBtn.disabled = history.undo.length === 0;
+    redoBtn.disabled = history.redo.length === 0;
+  };
+  function resetHistory(): void {
+    history.projectId = activeProjectId;
+    history.last = '';
+    history.undo = [];
+    history.redo = [];
+    updateHistoryButtons();
+  }
+  const trimHistory = () => {
+    while (history.undo.length > HISTORY_LIMIT) history.undo.shift();
+    let bytes = history.undo.reduce((n, x) => n + x.length, 0) + history.redo.reduce((n, x) => n + x.length, 0);
+    while (bytes > HISTORY_BYTE_BUDGET && history.undo.length > 1) bytes -= history.undo.shift()!.length;
+  };
+
+  /** Friendlier wording for the browser's storage-full error. */
+  function describeSaveError(error: string | undefined): string {
+    const raw = error ?? '未知錯誤';
+    if (/quota|exceeded|storage.*full/i.test(raw)) {
+      return '瀏覽器儲存空間已滿（每個網站約 5 MB）。請把大型圖片改存到「全區共用素材庫」（存在磁碟），或先匯出 .bfpack 備份後刪除不用的專案。';
+    }
+    return raw;
+  }
+
+  const persistPack = (opts: { recordHistory?: boolean } = {}) => {
     if (isBuiltInProjectId(activeProjectId)) {
-      studioToast('🔒 內建專案為唯讀範本，不可直接覆寫。請先點「參照此內建範本新建獨立專案」後再編輯！');
+      autoForkBuiltIn(pack);
       return;
     }
+    if (history.projectId !== activeProjectId) resetHistory();
+    const before = history.last || JSON.stringify(loadProjectPack(activeProjectId));
     const res = saveProjectPack(activeProjectId, pack);
     if (!res.ok) {
-      studioToast(`本機儲存失敗：${res.error ?? '未知錯誤'}`);
+      jobs.record('本機儲存', 'err', describeSaveError(res.error));
+      studioToast(`本機儲存失敗：${describeSaveError(res.error)}`);
+      refreshProjectPicker();
+      return;
     }
+    const after = JSON.stringify(pack);
+    if (opts.recordHistory !== false && before !== after) {
+      history.undo.push(before);
+      history.redo = [];
+      trimHistory();
+    }
+    history.last = after;
+    updateHistoryButtons();
     refreshProjectPicker();
   };
 
+  const applyHistorySnapshot = (snapshot: string, label: string) => {
+    const parsed = parseDataPack(JSON.parse(snapshot));
+    if (!parsed.pack) {
+      studioToast(`${label}失敗：快照無法解析`);
+      return;
+    }
+    pack = parsed.pack;
+    const res = saveProjectPack(activeProjectId, pack);
+    if (!res.ok) studioToast(`本機儲存失敗：${describeSaveError(res.error)}`);
+    history.last = snapshot;
+    updateHistoryButtons();
+    syncFromPack();
+    refreshProjectPicker();
+    renderCurrentRoute();
+    studioToast(label);
+  };
+
+  function undoProjectEdit(): void {
+    if (history.projectId !== activeProjectId || history.undo.length === 0) return;
+    const prev = history.undo.pop()!;
+    history.redo.push(history.last || JSON.stringify(pack));
+    applyHistorySnapshot(prev, '已復原上一步');
+  }
+
+  function redoProjectEdit(): void {
+    if (history.projectId !== activeProjectId || history.redo.length === 0) return;
+    const next = history.redo.pop()!;
+    history.undo.push(history.last || JSON.stringify(pack));
+    applyHistorySnapshot(next, '已重做');
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const t = e.target as HTMLElement | null;
+    // Leave native text undo alone inside form fields.
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const key = e.key.toLowerCase();
+    if (key === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      undoProjectEdit();
+    } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+      e.preventDefault();
+      redoProjectEdit();
+    }
+  });
+
   const commitEditorPack = (nextPack: DataPack, jobTitle: string, detail: string) => {
     if (isBuiltInProjectId(activeProjectId)) {
-      studioToast('🔒 內建專案為唯讀範本，不可直接修改。請先點「參照此內建範本新建獨立專案」！');
+      if (autoForkBuiltIn(nextPack)) jobs.record(jobTitle, 'ok', detail);
       return;
     }
     pack = nextPack;
@@ -718,11 +865,7 @@ function bootstrapStudio(): void {
           { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
           h('span', { className: errors.length === 0 ? 'chip chip-ok' : 'chip chip-err' }, errors.length === 0 ? '資料包驗證通過' : `待修正 ${errors.length} 項`),
           isBuiltIn
-            ? h(
-                'button',
-                { type: 'button', className: 'btn btn-primary btn-sm', onClick: forkCurrentBuiltInProject },
-                '📋 參照此內建範本新建獨立專案',
-              )
+            ? null // the read-only banner above already offers the copy button
             : h(
                 'button',
                 {
@@ -2356,11 +2499,11 @@ function bootstrapStudio(): void {
               fontSize: '13px',
             },
           },
-          h('span', null, '🔒 系統內建唯讀範本（不可刪除或直接覆寫）。若要修改內容，請參照此範本新建獨立專案。'),
+          h('span', null, '🔒 這是內建範本（唯讀）。直接開始編輯即可：第一次修改時會自動建立你的可編輯副本。'),
           h(
             'button',
             { type: 'button', className: 'btn btn-primary btn-sm', onClick: forkCurrentBuiltInProject },
-            '📋 參照此內建範本新建獨立專案',
+            '📋 現在就建立我的副本',
           ),
         ),
       );
@@ -2501,4 +2644,5 @@ function bootstrapStudio(): void {
   }
 }
 
+installApiTimeouts();
 bootstrapStudio();
