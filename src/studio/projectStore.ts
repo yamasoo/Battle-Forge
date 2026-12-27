@@ -53,15 +53,106 @@ function getStorage(storage?: Storage | null): Storage | null {
   return typeof localStorage !== 'undefined' ? localStorage : null;
 }
 
+const BUILTIN_BGM_SLOTS = [
+  ['menu', '主選單'],
+  ['deploy', '佈陣待機'],
+  ['battle', '常態交戰'],
+  ['climax', '決戰高潮'],
+  ['victory', '戰役勝利'],
+  ['defeat', '戰役敗北'],
+] as const;
+
+function buildBuiltinBgmAssets(profile: string, profileLabel: string) {
+  const assets: NonNullable<DataPack['assets']> = {};
+  const bgm: Record<string, string> = {};
+  for (const [slot, slotLabel] of BUILTIN_BGM_SLOTS) {
+    const id = `builtin_bgm_${profile}_${slot}`;
+    assets[id] = {
+      id,
+      kind: 'bgm',
+      uri: `./assets/builtin/bgm/${profile}_${slot}.mp3`,
+      mimeType: 'audio/mpeg',
+      source: 'pack',
+      label: `${profileLabel}・${slotLabel}`,
+    };
+    bgm[slot] = id;
+  }
+  return { assets, bgm };
+}
+
 function buildStrategicThreeKingdomsProjectPack(): DataPack {
   const base = cloneDataPack(getDataPack('land'));
   base.formatVersion = CURRENT_PACK_FORMAT_VERSION;
   base.rules.title = '三國群雄・十城大戰略';
   base.rules.subtitle = '10 城池 3 勢力（魏／蜀／吳）× Battle-Forge 30Hz 即時陸戰會戰';
   base.rules.tacticalMode = 'realtime';
+  const easternBgm = buildBuiltinBgmAssets('eastern_war', '東方戰鼓・五聲古戰場');
+  base.assets = {
+    builtin_bg_tk_tactical: {
+      id: 'builtin_bg_tk_tactical',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/tk_tactical_bg.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國群雄・戰場底圖',
+    },
+    builtin_map_tk: {
+      id: 'builtin_map_tk',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/tk_strategic_map.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國群雄・大戰略輿圖',
+    },
+    builtin_cutin_tk: {
+      id: 'builtin_cutin_tk',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/tk_cutin.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國群雄・會戰 Cut-in',
+    },
+    unit_infantry: {
+      id: 'unit_infantry',
+      kind: 'sprite',
+      uri: './assets/builtin/sprites/tk_infantry.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國重步兵精靈圖',
+    },
+    unit_cavalry: {
+      id: 'unit_cavalry',
+      kind: 'sprite',
+      uri: './assets/builtin/sprites/tk_cavalry.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國鐵騎精靈圖',
+    },
+    unit_artillery: {
+      id: 'unit_artillery',
+      kind: 'sprite',
+      uri: './assets/builtin/sprites/tk_artillery.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國投石車精靈圖',
+    },
+    unit_longbowmen: {
+      id: 'unit_longbowmen',
+      kind: 'sprite',
+      uri: './assets/builtin/sprites/tk_longbowmen.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國勁弩手精靈圖',
+    },
+    ...easternBgm.assets,
+  };
   base.presentation = {
     ...(base.presentation ?? {}),
     bgmProfile: 'eastern_war',
+    backgrounds: {
+      default: 'builtin_bg_tk_tactical',
+    },
+    bgm: easternBgm.bgm,
   };
   base.strategic = JSON.parse(JSON.stringify(THREE_KINGDOMS_STRATEGIC_PACK));
   return base;
@@ -73,33 +164,43 @@ function buildStrategicLogh3ProjectPack(): DataPack {
   base.rules.title = '銀河英雄傳說 III・大戰略模式';
   base.rules.subtitle = '帝國×同盟星系大戰略 × 回合制 41 槽位艦隊會戰（純 JSON 公開範本）';
   base.rules.tacticalMode = 'turn_based_fleet';
+  const symphonicBgm = buildBuiltinBgmAssets('symphonic_space', '古典交響・星海史詩');
   base.assets = {
     ...(base.assets ?? {}),
-    shared_bg_disk_bac_1798335943760_7072: {
-      id: 'shared_bg_disk_bac_1798335943760_7072',
+    builtin_bg_logh_tactical: {
+      id: 'builtin_bg_logh_tactical',
       kind: 'background',
-      uri: './api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798335943760_7072.png',
+      uri: './assets/builtin/backgrounds/logh_tactical_bg.png',
       mimeType: 'image/png',
       source: 'pack',
-      label: '銀河英雄傳說：自由行星同盟軍戰役集_戰場底圖',
+      label: '銀河英雄傳說・戰場底圖',
     },
-    shared_map_disk_bac_1798335940847_9376: {
-      id: 'shared_map_disk_bac_1798335940847_9376',
+    builtin_map_logh: {
+      id: 'builtin_map_logh',
       kind: 'background',
-      uri: './api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798335940847_9376.png',
+      uri: './assets/builtin/backgrounds/logh_strategic_map.png',
       mimeType: 'image/png',
       source: 'pack',
-      label: '銀河英雄傳說：自由行星同盟軍戰役集_戰略輿圖',
+      label: '銀河英雄傳說・大戰略輿圖',
     },
+    builtin_cutin_logh: {
+      id: 'builtin_cutin_logh',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/logh_cutin.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '銀河英雄傳說・會戰 Cut-in',
+    },
+    ...symphonicBgm.assets,
   };
   base.presentation = {
     ...(base.presentation ?? {}),
     skin: 'space-opera',
     bgmProfile: 'symphonic_space',
     backgrounds: {
-      ...(base.presentation?.backgrounds ?? {}),
-      default: 'shared_bg_disk_bac_1798335943760_7072',
+      default: 'builtin_bg_logh_tactical',
     },
+    bgm: symphonicBgm.bgm,
   };
   const strategic = createStarterStrategicPack({
     title: '銀河英雄傳說 III・雙迴廊大戰略',
@@ -107,30 +208,36 @@ function buildStrategicLogh3ProjectPack(): DataPack {
     domain: 'space',
     tacticalMode: 'turn_based_fleet',
   });
-  const sharedPortraitMap: Record<number, string> = {
-    0: './api/shared-assets/file?path=portraits%2Fdisk_por_1798334784371_3743.png',
-    1: './api/shared-assets/file?path=portraits%2Fdisk_por_1798334784376_6473.png',
-    10: './api/shared-assets/file?path=portraits%2Fdisk_por_1798334763304_9066.png',
-    11: './api/shared-assets/file?path=portraits%2Fdisk_por_1798334763310_0327.png',
+  const builtinPortraitMap: Record<number, string> = {
+    0: './assets/builtin/portraits/logh_empire_01.png',
+    1: './assets/builtin/portraits/logh_empire_02.png',
+    10: './assets/builtin/portraits/logh_alliance_01.png',
+    11: './assets/builtin/portraits/logh_alliance_02.png',
   };
   strategic.assets = [
     ...(strategic.assets ?? []),
     {
-      id: 'shared_map_disk_bac_1798335940847_9376',
+      id: 'builtin_map_logh',
       kind: 'strategy_map',
-      path: './api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798335940847_9376.png',
-      localOnly: true,
+      path: './assets/builtin/backgrounds/logh_strategic_map.png',
+      localOnly: false,
+    },
+    {
+      id: 'builtin_cutin_logh',
+      kind: 'material',
+      path: './assets/builtin/backgrounds/logh_cutin.png',
+      localOnly: false,
     },
     ...strategic.commanders
-      .filter((c) => sharedPortraitMap[c.id])
+      .filter((c) => builtinPortraitMap[c.id])
       .map((c) => {
         const assetId = `portrait_cmd_${c.id}`;
         c.portraitAssetId = assetId;
         return {
           id: assetId,
           kind: 'portrait' as const,
-          path: sharedPortraitMap[c.id],
-          localOnly: true,
+          path: builtinPortraitMap[c.id],
+          localOnly: false,
         };
       }),
   ];

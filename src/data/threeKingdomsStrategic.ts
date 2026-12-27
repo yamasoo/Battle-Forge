@@ -83,18 +83,18 @@ export const THREE_KINGDOMS_STRATEGIC_PACK: StrategicCampaignPack = {
     { id: 4, regionId: 9, name: '成都府城', owner: 1, isFortress: false, defence: 9500, maxDefence: 9500, economy: 54000, growthRate: 3, recoveryRate: 4, x: 1000, y: 960 },
   ],
   commanders: [
-    { id: 1, faction: 0, name: '曹操', flagshipOrTitle: '丞相', alive: true, regionId: 0, stats: { leadership: 96, war: 72, int: 91, pol: 94, chr: 96 } },
-    { id: 2, faction: 0, name: '張遼', flagshipOrTitle: '蕩寇將軍', alive: true, regionId: 3, stats: { leadership: 93, war: 92, int: 78, pol: 58, chr: 78 } },
-    { id: 3, faction: 0, name: '夏侯惇', flagshipOrTitle: '伏波將軍', alive: true, regionId: 2, stats: { leadership: 89, war: 90, int: 62, pol: 70, chr: 82 } },
-    { id: 4, faction: 0, name: '司馬懿', flagshipOrTitle: '軍司馬', alive: true, regionId: 0, stats: { leadership: 98, war: 63, int: 96, pol: 93, chr: 87 } },
-    { id: 11, faction: 1, name: '劉備', flagshipOrTitle: '左將軍', alive: true, regionId: 5, stats: { leadership: 78, war: 73, int: 74, pol: 78, chr: 99 } },
-    { id: 12, faction: 1, name: '關羽', flagshipOrTitle: '襄陽太守', alive: true, regionId: 5, stats: { leadership: 95, war: 97, int: 75, pol: 62, chr: 93 } },
-    { id: 13, faction: 1, name: '張飛', flagshipOrTitle: '宜都太守', alive: true, regionId: 9, stats: { leadership: 85, war: 98, int: 30, pol: 22, chr: 45 } },
-    { id: 14, faction: 1, name: '諸葛亮', flagshipOrTitle: '軍師中郎將', alive: true, regionId: 5, stats: { leadership: 92, war: 38, int: 100, pol: 95, chr: 92 } },
-    { id: 21, faction: 2, name: '孫權', flagshipOrTitle: '討虜將軍', alive: true, regionId: 7, stats: { leadership: 76, war: 67, int: 80, pol: 89, chr: 95 } },
-    { id: 22, faction: 2, name: '周瑜', flagshipOrTitle: '大都督', alive: true, regionId: 6, stats: { leadership: 97, war: 71, int: 96, pol: 86, chr: 93 } },
-    { id: 23, faction: 2, name: '甘寧', flagshipOrTitle: '折衝將軍', alive: true, regionId: 6, stats: { leadership: 86, war: 94, int: 76, pol: 32, chr: 68 } },
-    { id: 24, faction: 2, name: '陸遜', flagshipOrTitle: '偏將軍', alive: true, regionId: 7, stats: { leadership: 96, war: 69, int: 95, pol: 87, chr: 90 } },
+    { id: 1, faction: 0, name: '曹操', flagshipOrTitle: '丞相', alive: true, regionId: 0, portraitAssetId: 'portrait_tk_01', stats: { leadership: 96, war: 72, int: 91, pol: 94, chr: 96 } },
+    { id: 2, faction: 0, name: '張遼', flagshipOrTitle: '蕩寇將軍', alive: true, regionId: 3, portraitAssetId: 'portrait_tk_02', stats: { leadership: 93, war: 92, int: 78, pol: 58, chr: 78 } },
+    { id: 3, faction: 0, name: '夏侯惇', flagshipOrTitle: '伏波將軍', alive: true, regionId: 2, portraitAssetId: 'portrait_tk_03', stats: { leadership: 89, war: 90, int: 62, pol: 70, chr: 82 } },
+    { id: 4, faction: 0, name: '司馬懿', flagshipOrTitle: '軍司馬', alive: true, regionId: 0, portraitAssetId: 'portrait_tk_04', stats: { leadership: 98, war: 63, int: 96, pol: 93, chr: 87 } },
+    { id: 11, faction: 1, name: '劉備', flagshipOrTitle: '左將軍', alive: true, regionId: 5, portraitAssetId: 'portrait_tk_05', stats: { leadership: 78, war: 73, int: 74, pol: 78, chr: 99 } },
+    { id: 12, faction: 1, name: '關羽', flagshipOrTitle: '襄陽太守', alive: true, regionId: 5, portraitAssetId: 'portrait_tk_06', stats: { leadership: 95, war: 97, int: 75, pol: 62, chr: 93 } },
+    { id: 13, faction: 1, name: '張飛', flagshipOrTitle: '宜都太守', alive: true, regionId: 9, portraitAssetId: 'portrait_tk_07', stats: { leadership: 85, war: 98, int: 30, pol: 22, chr: 45 } },
+    { id: 14, faction: 1, name: '諸葛亮', flagshipOrTitle: '軍師中郎將', alive: true, regionId: 5, portraitAssetId: 'portrait_tk_08', stats: { leadership: 92, war: 38, int: 100, pol: 95, chr: 92 } },
+    { id: 21, faction: 2, name: '孫權', flagshipOrTitle: '討虜將軍', alive: true, regionId: 7, portraitAssetId: 'portrait_tk_09', stats: { leadership: 76, war: 67, int: 80, pol: 89, chr: 95 } },
+    { id: 22, faction: 2, name: '周瑜', flagshipOrTitle: '大都督', alive: true, regionId: 6, portraitAssetId: 'portrait_tk_10', stats: { leadership: 97, war: 71, int: 96, pol: 86, chr: 93 } },
+    { id: 23, faction: 2, name: '甘寧', flagshipOrTitle: '折衝將軍', alive: true, regionId: 6, portraitAssetId: 'portrait_tk_11', stats: { leadership: 86, war: 94, int: 76, pol: 32, chr: 68 } },
+    { id: 24, faction: 2, name: '陸遜', flagshipOrTitle: '偏將軍', alive: true, regionId: 7, portraitAssetId: 'portrait_tk_12', stats: { leadership: 96, war: 69, int: 95, pol: 87, chr: 90 } },
   ],
   scenarios: [
     {
@@ -138,4 +138,17 @@ export const THREE_KINGDOMS_STRATEGIC_PACK: StrategicCampaignPack = {
   tacticalMaps: TK_NODES.map((n) =>
     generateRegionTacticalMapFromTags(n.id, TK_TAGS[n.id] ?? ['hill'], 'land'),
   ),
+  assets: [
+    { id: 'builtin_map_tk', kind: 'strategy_map', path: './assets/builtin/backgrounds/tk_strategic_map.png', localOnly: false },
+    { id: 'builtin_cutin_tk', kind: 'material', path: './assets/builtin/backgrounds/tk_cutin.png', localOnly: false },
+    ...Array.from({ length: 12 }, (_, idx) => {
+      const num = String(idx + 1).padStart(2, '0');
+      return {
+        id: `portrait_tk_${num}`,
+        kind: 'portrait' as const,
+        path: `./assets/builtin/portraits/tk_${num}.png`,
+        localOnly: false,
+      };
+    }),
+  ],
 };
