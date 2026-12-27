@@ -75,7 +75,46 @@ export function mountGenericStrategicCampaignView(
   let armyRosterCollapsed = false;
   let endingOverlayShown = false;
   let frontpageCleanup: (() => void) | null = null;
-  let toastText = '點選地圖城池可查看內政與駐軍；選中我軍後點「出兵」即可指派行軍目標。';
+  const isSpaceTheme = sourcePack.domain === 'space';
+  const theme = isSpaceTheme
+    ? {
+        shellBg: '#060c18',
+        topBg: '#0d1729',
+        bannerBg: '#10203a',
+        bannerBorder: 'rgba(110, 198, 255, 0.35)',
+        panelBg: '#0a1324',
+        canvasBg: '#050b16',
+        border: '#3b6ea8',
+        btnBg: '#162844',
+        text: '#e2ecff',
+        mutedText: '#9ec5fe',
+        accentText: '#7dd3fc',
+        gradInner: '#10203a',
+        gradOuter: '#050a14',
+        roadStroke: 'rgba(110, 198, 255, 0.45)',
+        unitWord: '艦隊',
+        regionWord: '星域',
+      }
+    : {
+        shellBg: '#171310',
+        topBg: '#261e17',
+        bannerBg: '#2f2419',
+        bannerBorder: 'rgba(212, 175, 106, 0.35)',
+        panelBg: '#211a14',
+        canvasBg: '#1e1812',
+        border: '#8a6d3b',
+        btnBg: '#3d2e1e',
+        text: '#f5ead6',
+        mutedText: '#d8c5a3',
+        accentText: '#f3d79b',
+        gradInner: '#2a2219',
+        gradOuter: '#17120d',
+        roadStroke: 'rgba(212, 175, 106, 0.45)',
+        unitWord: '軍團',
+        regionWord: '城池',
+      };
+
+  let toastText = `點選地圖${theme.regionWord}可查看內政與駐軍；選中我方${theme.unitWord}後點「出兵」即可指派行軍目標。`;
   let activeBattleCleanup: (() => void) | null = null;
 
   const tacticalPack = cloneDataPack(getDataPack(sourcePack.domain));
@@ -115,8 +154,8 @@ export function mountGenericStrategicCampaignView(
       width: '100vw',
       height: '100vh',
       overflow: 'hidden',
-      background: '#171310',
-      color: '#f5ead6',
+      background: theme.shellBg,
+      color: theme.text,
       fontFamily: 'system-ui, sans-serif',
     },
   });
@@ -127,8 +166,8 @@ export function mountGenericStrategicCampaignView(
       alignItems: 'center',
       gap: '8px',
       padding: '8px 14px',
-      background: '#261e17',
-      borderBottom: '2px solid #8a6d3b',
+      background: theme.topBg,
+      borderBottom: `2px solid ${theme.border}`,
       flexWrap: 'wrap',
       flexShrink: '0',
     },
@@ -139,10 +178,10 @@ export function mountGenericStrategicCampaignView(
     {
       style: {
         padding: '6px 14px',
-        background: '#2f2419',
-        borderBottom: '1px solid rgba(212, 175, 106, 0.35)',
+        background: theme.bannerBg,
+        borderBottom: `1px solid ${theme.bannerBorder}`,
         fontSize: '12px',
-        color: '#f3d79b',
+        color: theme.accentText,
         flexShrink: '0',
       },
     },
@@ -174,7 +213,7 @@ export function mountGenericStrategicCampaignView(
       justifyContent: 'space-between',
       alignItems: 'center',
       fontSize: '12px',
-      color: '#d8c5a3',
+      color: theme.mutedText,
     },
   });
 
@@ -186,8 +225,8 @@ export function mountGenericStrategicCampaignView(
       maxWidth: '880px',
       height: 'auto',
       borderRadius: '8px',
-      border: '2px solid #8a6d3b',
-      background: '#1e1812',
+      border: `2px solid ${theme.border}`,
+      background: theme.canvasBg,
       cursor: 'grab',
       boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
       touchAction: 'none',
@@ -253,8 +292,8 @@ export function mountGenericStrategicCampaignView(
       flex: '0 0 auto',
       boxSizing: 'border-box',
       padding: '12px',
-      background: '#211a14',
-      borderLeft: '2px solid #8a6d3b',
+      background: theme.panelBg,
+      borderLeft: `2px solid ${theme.border}`,
       display: 'flex',
       flexDirection: 'column',
       gap: '10px',
@@ -274,9 +313,9 @@ export function mountGenericStrategicCampaignView(
   const btnStyle = {
     padding: '5px 9px',
     borderRadius: '4px',
-    border: '1px solid #8a6d3b',
-    background: '#3d2e1e',
-    color: '#f5ead6',
+    border: `1px solid ${theme.border}`,
+    background: theme.btnBg,
+    color: theme.text,
     cursor: 'pointer',
     fontSize: '12px',
   };
@@ -407,24 +446,40 @@ export function mountGenericStrategicCampaignView(
     g.restore();
   };
 
+  // Preload optional custom strategy_map background image from strategic pack assets
+  let strategyMapImg: HTMLImageElement | null = null;
+  const strategyMapAsset = state.pack.assets?.find((a) => a.kind === 'strategy_map' && a.path);
+  if (strategyMapAsset && typeof Image !== 'undefined') {
+    strategyMapImg = new Image();
+    strategyMapImg.onload = () => drawMap();
+    strategyMapImg.src = strategyMapAsset.path;
+  }
+
   const drawMap = () => {
     const g = canvas.getContext('2d');
     if (!g) return;
     g.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Subtle parchment/topographic backdrop
+    // Subtle domain-matched backdrop (deep space starfield vs warm parchment)
     const grad = g.createRadialGradient(370, 220, 40, 370, 220, 460);
-    grad.addColorStop(0, '#2a2219');
-    grad.addColorStop(1, '#17120d');
+    grad.addColorStop(0, theme.gradInner);
+    grad.addColorStop(1, theme.gradOuter);
     g.fillStyle = grad;
     g.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (strategyMapImg && strategyMapImg.complete && strategyMapImg.naturalWidth > 0) {
+      g.save();
+      g.globalAlpha = isSpaceTheme ? 0.52 : 0.42;
+      g.drawImage(strategyMapImg, 0, 0, canvas.width, canvas.height);
+      g.restore();
+    }
 
     g.save();
     g.translate(camTx, camTy);
     g.scale(camScale, camScale);
 
-    // Draw roads
-    g.strokeStyle = 'rgba(212, 175, 106, 0.45)';
+    // Draw roads / warp lanes
+    g.strokeStyle = theme.roadStroke;
     g.lineWidth = 2.5;
     for (let u = 0; u < state.pack.graph.adjacency.length; u += 1) {
       const a = state.pack.graph.nodes[u];
