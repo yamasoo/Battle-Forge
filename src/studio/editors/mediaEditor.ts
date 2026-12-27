@@ -27,6 +27,7 @@ import {
   buildMossStructuredPrompt,
   computeProjectAssetChecklist,
   generateProjectAssetsSpecMarkdown,
+  getEraFocusPlaceholder,
   inferAiPromptPresetFromPack,
   recommendedBrightnessForKind,
   type AiBrightnessToneKey,
@@ -164,6 +165,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   const { pack, endpoints } = ctx;
   const previewPlayer = new BgmPlayer();
   let playingSlot: BgmSlot | null = null;
+  let playingProfileId: string | null = null;
   let bgTargetKey = 'default';
   let bgmTargetKey = 'default';
   let asSongs: AsSongBrief[] = [];
@@ -172,7 +174,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   let promptEra: AiPromptEraKey = inferredPrompt.era;
   let promptStyle: AiPromptStyleKey = inferredPrompt.style;
   let promptKind: MossAssetKind = 'portrait_4x4';
-  let promptBrightness: AiBrightnessToneKey = recommendedBrightnessForKind(promptKind);
+  let promptBrightness: AiBrightnessToneKey = recommendedBrightnessForKind(promptKind, promptEra);
   let promptDarkBg: DarkBgToneKey = 'dark_slate';
   let promptFocus = pack.strategic?.factions[0]?.name ?? '';
   let promptSourceMode: 'pack_commanders' | 'era_archetypes' =
@@ -206,7 +208,17 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   const stopPreview = () => {
     previewPlayer.stop();
     playingSlot = null;
+    playingProfileId = null;
   };
+
+  // Automatically stop preview audio when leaving the Media Editor view
+  const onHashLeave = () => {
+    if (!container.isConnected) {
+      stopPreview();
+      window.removeEventListener('hashchange', onHashLeave);
+    }
+  };
+  window.addEventListener('hashchange', onHashLeave);
 
   const paint = () => {
     const scrollParent = findScrollParent(container);
@@ -774,6 +786,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       },
       ...BGM_PROFILES.map((prof) => {
         const active = currentBgmProfile === prof.id;
+        const isThisPlaying = playingProfileId === prof.id && playingSlot !== null;
         return h(
           'div',
           {
@@ -794,6 +807,11 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               {
                 className: `btn btn-sm${active ? ' btn-primary' : ''}`,
                 onClick: () => {
+                  if (isThisPlaying) {
+                    stopPreview();
+                    paint();
+                    return;
+                  }
                   if (isScenarioBgmMode) {
                     pack.presentation = {
                       ...(pack.presentation ?? {}),
@@ -807,14 +825,15 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                   }
                   stopPreview();
                   playingSlot = 'battle';
+                  playingProfileId = prof.id;
                   previewPlayer.setVolume(0.68);
                   previewPlayer.playForContext(pack, 'battle', bgmScenarioId);
                   ctx.onCommit(pack, `切換配樂曲風（${bgmTargetLabel}）`, prof.title);
-                  ctx.onToast(`已將「${prof.title}」套用至：${bgmTargetLabel}`);
+                  ctx.onToast(`已套用並試聽「${prof.title}」（再點一次可停止）`);
                   paint();
                 },
               },
-              active ? '▶ 試聽此曲風' : '套用並試聽',
+              isThisPlaying ? '⏹ 停止試聽' : active ? '▶ 試聽此曲風' : '套用並試聽',
             ),
           ),
         );
@@ -1418,7 +1437,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               className: 'select',
               onChange: (e: Event) => {
                 promptKind = (e.target as HTMLSelectElement).value as MossAssetKind;
-                promptBrightness = recommendedBrightnessForKind(promptKind);
+                promptBrightness = recommendedBrightnessForKind(promptKind, promptEra);
                 resetCustomLlm();
                 paintPromptSection();
               },
@@ -1442,6 +1461,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               className: 'select',
               onChange: (e: Event) => {
                 promptEra = (e.target as HTMLSelectElement).value as AiPromptEraKey;
+                promptBrightness = recommendedBrightnessForKind(promptKind, promptEra);
                 resetCustomLlm();
                 paintPromptSection();
               },
@@ -1531,7 +1551,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
           h('label', null, '自訂需求／勢力補充（選填）'),
           h('input', {
             className: 'input',
-            placeholder: '例如：鄭氏水師海將、揚州夜戰雪景、紅衣大砲齊射',
+            placeholder: getEraFocusPlaceholder(promptEra),
             value: promptFocus,
             onChange: (e: Event) => {
               promptFocus = (e.target as HTMLInputElement).value;

@@ -241,10 +241,40 @@ export const AI_BRIGHTNESS_TONE_OPTIONS: Array<{
   },
 ];
 
-export function recommendedBrightnessForKind(kind: MossAssetKind): AiBrightnessToneKey {
+export function recommendedBrightnessForKind(kind: MossAssetKind, era?: AiPromptEraKey): AiBrightnessToneKey {
   if (kind === 'portrait_4x4' || kind === 'portrait_3x3') return 'dark_cinematic';
   if (kind === 'battle_cutin') return 'moonlit_night';
+  if (era === 'logh_empire' || era === 'logh_alliance' || era === 'scifi_space') {
+    return 'moonlit_night';
+  }
   return 'balanced_dusk';
+}
+
+function getEraDomainKind(era: AiPromptEraKey): 'space' | 'naval' | 'land' {
+  if (era === 'logh_empire' || era === 'logh_alliance' || era === 'scifi_space') return 'space';
+  if (era === 'naval_dreadnought') return 'naval';
+  return 'land';
+}
+
+export function getEraFocusPlaceholder(era: AiPromptEraKey): string {
+  switch (era) {
+    case 'logh_empire':
+      return '例如：伊謝爾倫要塞、帝國軍黑銀旗艦、黃金獅子旗艦隊';
+    case 'logh_alliance':
+      return '例如：同盟軍第十三艦隊、巴米利恩星域、宇宙要塞防禦戰';
+    case 'scifi_space':
+      return '例如：小行星帶軌道防線、軌道磁軌砲艦隊、星門星域圖';
+    case 'naval_dreadnought':
+      return '例如：日德蘭北海霧海、無畏艦主砲齊射、太平洋群島海圖';
+    case 'three_kingdoms':
+      return '例如：赤壁長江水寨、曹魏虎豹騎、蜀漢五虎將';
+    case 'napoleonic':
+      return '例如：滑鐵盧泥濘高地、近衛砲兵齊射、歐陸會戰古地圖';
+    case 'medieval':
+      return '例如：阿金庫爾雨夜泥地、長弓齊射、百年戰爭古羊皮紙地圖';
+    default:
+      return '例如：鄭氏水師海將、揚州夜戰雪景、紅衣大砲齊射';
+  }
 }
 
 export const AI_PROMPT_ERA_OPTIONS: Array<{ key: AiPromptEraKey; label: string }> = [
@@ -682,9 +712,10 @@ export function buildMossStructuredPrompt(opts: {
 }): MossPromptBuildResult {
   const kindMeta = MOSS_ASSET_KIND_OPTIONS.find((k) => k.key === opts.kind) ?? MOSS_ASSET_KIND_OPTIONS[0];
   const eraMeta = ERA_DETAIL_META[opts.era];
+  const eraDomain = getEraDomainKind(opts.era);
   const styleText = STYLE_PROMPTS[opts.style];
   const bgMeta = AI_DARK_BG_OPTIONS.find((b) => b.key === opts.darkBg) ?? AI_DARK_BG_OPTIONS[0];
-  const brightKey = opts.brightness ?? recommendedBrightnessForKind(opts.kind);
+  const brightKey = opts.brightness ?? recommendedBrightnessForKind(opts.kind, opts.era);
   const brightMeta =
     AI_BRIGHTNESS_TONE_OPTIONS.find((t) => t.key === brightKey) ?? AI_BRIGHTNESS_TONE_OPTIONS[0];
   const focus = (opts.focusLabel ?? '').trim();
@@ -833,20 +864,62 @@ export function buildMossStructuredPrompt(opts: {
   }
 
   if (opts.kind === 'strategic_map') {
+    const isSpace = eraDomain === 'space';
+    const isNaval = eraDomain === 'naval';
+    const spaceTone =
+      brightKey === 'bright_daylight'
+        ? 'luminous golden-blue galactic core nebula with crisp starfields and subtle tactical astro-grid'
+        : brightKey === 'balanced_dusk'
+          ? 'rich deep-space starfield with glowing warm amber and indigo nebula bands, clear star-corridor contrast'
+          : 'deep obsidian-navy cosmic void with faint silver-gold star clusters and subtle holographic sector grid';
+    const navalTone =
+      brightKey === 'bright_daylight'
+        ? 'classic clear parchment-and-slate maritime hydrographic sea chart with crisp coastlines and bathymetry lines'
+        : brightKey === 'balanced_dusk'
+          ? 'weathered muted slate-blue and warm sepia naval nautical chart with readable ocean contours and islands'
+          : 'dark midnight-slate naval sea chart with low-key bathymetric contours and muted brass grid lines';
+    const domainTone = isSpace ? spaceTone : isNaval ? navalTone : brightMeta.mapToneText;
+    const domainMedium = isSpace
+      ? `galactic strategic star-chart illustration blended with ${styleText}`
+      : isNaval
+        ? `historical maritime hydrographic sea chart blended with ${styleText}`
+        : `antique cartography blended with ${styleText}`;
+    const domainDecor = isSpace
+      ? 'faint astronomical coordinate grid lines, subtle nebula dust corridors, zero planetary labels'
+      : isNaval
+        ? 'minimal antique naval compass rose tucked in the lower-right corner, faint rhumb navigation lines'
+        : 'minimal antique compass rose tucked subtly in the lower-right corner, faint grid latitude lines';
+    const domainTexture = isSpace
+      ? 'crisp deep-space starlight grain, smooth cosmic nebula gradients, subtle tactical radar grid'
+      : isNaval
+        ? 'weathered nautical chart linen grain, fine bathymetric contour lines'
+        : 'aged scroll/chart grain, crisp readable terrain contours';
     const negativeList = [
       'no text, no Chinese characters, no English letters, no labels, no city names, no numbers, no legends',
-      ...(brightMeta.banBright
-        ? ['no bright white paper, no high contrast glare, no neon colors, no saturated greens']
-        : ['no harsh neon colors, no oversaturated modern graphics, no pitch-black unreadable shadows']),
-      'no modern map pins, no arrows, no soldiers, no UI frames, no watermarks',
+      ...(isSpace
+        ? ['no terrestrial land map, no parchment paper, no mountains, no rivers, no trees, no medieval borders']
+        : isNaval
+          ? ['no inland mountains, no forest trees, no soldiers, no bright neon colors']
+          : brightMeta.banBright
+            ? ['no bright white paper, no high contrast glare, no neon colors, no saturated greens']
+            : ['no harsh neon colors, no oversaturated modern graphics, no pitch-black unreadable shadows']),
+      'no modern map pins, no arrows, no UI frames, no watermarks',
     ];
-    const mapBgBase = brightMeta.banBright ? bgMeta.promptText : brightMeta.mapToneText;
+    const mapBgBase = isSpace
+      ? spaceTone
+      : brightMeta.banBright
+        ? bgMeta.promptText
+        : domainTone;
     const compiledPrompt = [
-      `A top-down orthographic antique grand strategy war map background for ${eraMeta.eraLabel}, 16:9 widescreen.`,
-      `${brightMeta.mapToneText}.`,
+      isSpace
+        ? `A top-down orthographic galactic star-sector strategic map background for ${eraMeta.eraLabel}, 16:9 widescreen.`
+        : isNaval
+          ? `A top-down orthographic maritime naval strategic sea-chart background for ${eraMeta.eraLabel}, 16:9 widescreen.`
+          : `A top-down orthographic antique grand strategy war map background for ${eraMeta.eraLabel}, 16:9 widescreen.`,
+      `${domainTone}.`,
       `${eraMeta.mapTerrain}.`,
-      focus ? `Regional focus: ${focus}.` : '',
-      `${styleText}, ${brightMeta.lightingText}, subtle vignette around edges. Strictly no text, no labels, no city icons, no watermarks.`,
+      focus ? `Sector / regional focus: ${focus}.` : '',
+      `${domainMedium}, subtle vignette around edges. Strictly no text, no labels, no icons, no watermarks${isSpace ? ', no terrestrial land, no parchment, no rivers' : ''}.`,
     ]
       .filter(Boolean)
       .join(' ');
@@ -854,23 +927,24 @@ export function buildMossStructuredPrompt(opts: {
     const jsonObject: Record<string, unknown> = {
       task: 'strategic_map_background',
       era: eraMeta.eraLabel,
+      domain: eraDomain,
       ...(focus ? { custom_focus: focus } : {}),
       layout: {
         aspect_ratio: '16:9 widescreen',
         resolution_hint: `${kindMeta.width}x${kindMeta.height}`,
-        perspective: 'top-down flat cartographic map view, orthographic',
+        perspective: 'top-down flat orthographic tactical map view',
         composition: 'broad unified widescreen map canvas with balanced negative space for UI nodes and route lines, subtle vignette around edges',
       },
       style: {
-        medium: `antique cartography blended with ${styleText}`,
-        lighting: brightMeta.lightingText,
+        medium: domainMedium,
+        lighting: isSpace ? 'ambient starlight and distant nebula glow' : brightMeta.lightingText,
         background: mapBgBase,
-        texture: 'aged scroll/chart grain, crisp readable terrain contours',
+        texture: domainTexture,
       },
       map_elements: {
         terrain: eraMeta.mapTerrain,
-        tone_control: brightMeta.mapToneText,
-        decorations: 'minimal antique compass rose tucked subtly in the lower-right corner, faint grid latitude lines',
+        tone_control: domainTone,
+        decorations: domainDecor,
       },
       constraints: { negative: negativeList },
       compiled_prompt: compiledPrompt,
@@ -890,19 +964,44 @@ export function buildMossStructuredPrompt(opts: {
   }
 
   if (opts.kind === 'tactical_bg') {
+    const isSpace = eraDomain === 'space';
+    const isNaval = eraDomain === 'naval';
+    const domainTacTone = isSpace
+      ? brightKey === 'bright_daylight'
+        ? 'expansive cosmic starfield illuminated by a vibrant distant golden-blue nebula, clean open void for fleet icons'
+        : brightKey === 'balanced_dusk'
+          ? 'deep-space tactical expanse with glowing distant amber-violet nebula wisps along edges, crisp dark starfield center'
+          : 'pitch-dark deep-space void with pinpoint distant stars and faint indigo nebula haze along outer edges'
+      : isNaval
+        ? brightKey === 'bright_daylight'
+          ? 'clear daytime North Sea ocean expanse with crisp deep-blue waves and whitecap foam, uncluttered water surface'
+          : brightKey === 'balanced_dusk'
+            ? 'overcast late-afternoon steel-blue ocean swells with subtle atmospheric sea mist, clean open water surface'
+            : 'dark stormy night ocean surface with deep navy-charcoal swells and faint moonlight glints on waves'
+        : brightMeta.tacticalToneText;
     const negativeList = [
-      'no soldiers, no horses, no ships, no cannons, no banners, no units, no people, no explosions in center',
+      isSpace
+        ? 'no starships, no fleets, no laser beams, no explosions, no planets blocking center, no land, no grass, no earth, no clouds'
+        : isNaval
+          ? 'no warships, no boats, no explosions, no land, no trees, no grass, no mud'
+          : 'no soldiers, no horses, no ships, no cannons, no banners, no units, no people, no explosions in center',
       'no text, no labels, no grid numbers, no UI overlay, no watermarks',
-      ...(brightMeta.banBright
-        ? ['no bright sunny daylight, no neon green grass, no high-contrast clutter']
-        : ['no pitch-black unreadable mud, no neon green grass, no isometric buildings blocking center']),
+      ...(isSpace
+        ? ['no daytime blue sky, no terrestrial ground, no bright white glare']
+        : brightMeta.banBright
+          ? ['no bright sunny daylight, no neon green grass, no high-contrast clutter']
+          : ['no pitch-black unreadable shadows, no neon colors, no isometric buildings blocking center']),
     ];
-    const tacBgBase = brightMeta.banBright ? bgMeta.promptText : brightMeta.tacticalToneText;
+    const tacBgBase = isSpace ? domainTacTone : brightMeta.banBright ? bgMeta.promptText : domainTacTone;
     const compiledPrompt = [
-      `A high-angle top-down tactical wargame battlefield background set in ${eraMeta.eraLabel}, 16:9 widescreen.`,
+      isSpace
+        ? `A top-down deep-space tactical fleet battlefield background set in ${eraMeta.eraLabel}, 16:9 widescreen.`
+        : isNaval
+          ? `A high-angle top-down open-ocean naval battlefield background set in ${eraMeta.eraLabel}, 16:9 widescreen.`
+          : `A high-angle top-down tactical wargame battlefield background set in ${eraMeta.eraLabel}, 16:9 widescreen.`,
       `${eraMeta.tacticalTerrain}.`,
       focus ? `Battlefield theme: ${focus}.` : '',
-      `${brightMeta.tacticalToneText}, ${styleText}, clear readable terrain mat so foreground army units and firing arcs remain distinct. No soldiers, no units, no text, no watermarks.`,
+      `${domainTacTone}, ${styleText}, clean uncluttered center so foreground units and firing arcs remain distinct. No units, no ships, no soldiers, no text, no watermarks.`,
     ]
       .filter(Boolean)
       .join(' ');
@@ -910,22 +1009,33 @@ export function buildMossStructuredPrompt(opts: {
     const jsonObject: Record<string, unknown> = {
       task: 'tactical_battlefield_background',
       era: eraMeta.eraLabel,
+      domain: eraDomain,
       ...(focus ? { custom_focus: focus } : {}),
       layout: {
         aspect_ratio: '16:9 widescreen',
         resolution_hint: `${kindMeta.width}x${kindMeta.height}`,
-        perspective: "high-angle top-down tactical bird's-eye view (80-degree overhead)",
-        composition: 'open central combat ground with subtle flanking terrain features near top and bottom margins',
+        perspective: isSpace
+          ? 'flat overhead cosmic tactical space-sector view'
+          : "high-angle top-down tactical bird's-eye view (80-degree overhead)",
+        composition: 'open uncluttered central combat expanse with subtle flanking environmental detail near outer margins',
       },
       style: {
-        medium: `painterly historical wargame terrain mat, ${styleText}`,
-        lighting: brightMeta.lightingText,
+        medium: isSpace
+          ? `cosmic space-opera tactical backdrop, ${styleText}`
+          : isNaval
+            ? `painterly maritime wargame ocean mat, ${styleText}`
+            : `painterly historical wargame terrain mat, ${styleText}`,
+        lighting: isSpace ? 'distant starlight and subtle nebula rim glow' : brightMeta.lightingText,
         background: tacBgBase,
-        texture: 'rich matte brushwork, clearly readable earth and vegetation detail',
+        texture: isSpace
+          ? 'fine starfield sparkle and smooth cosmic dust gradients'
+          : isNaval
+            ? 'rich painted ocean wave swells and sea spray texture'
+            : 'rich matte brushwork, clearly readable earth and vegetation detail',
       },
       terrain_details: {
         overview: eraMeta.tacticalTerrain,
-        tone_control: brightMeta.tacticalToneText,
+        tone_control: domainTacTone,
       },
       constraints: { negative: negativeList },
       compiled_prompt: compiledPrompt,
@@ -945,18 +1055,32 @@ export function buildMossStructuredPrompt(opts: {
   }
 
   // battle_cutin (21:9)
+  const isSpaceCutin = eraDomain === 'space';
   const negativeList = [
     'no text, no calligraphy, no Chinese characters, no sound effect words, no borders, no UI bars, no watermarks',
-    ...(brightMeta.banBright
-      ? ['no bright white background, no daytime blue sky, no modern artifacts']
-      : ['no flat empty white background, no modern artifacts']),
+    ...(isSpaceCutin
+      ? ['no bright white background, no daytime blue sky, no terrestrial ground, no horses, no wooden ships, no parchment']
+      : brightMeta.banBright
+        ? ['no bright white background, no daytime blue sky, no modern artifacts']
+        : ['no flat empty white background, no modern artifacts']),
   ];
+  const cutinLighting = isSpaceCutin
+    ? 'blinding emerald, cyan, and golden energy-beam discharges illuminating sleek metallic starship hulls in deep space'
+    : brightMeta.cutinLightingText;
+  const cutinBg = isSpaceCutin
+    ? 'pitch-dark deep-space starfield and faint luminous cosmic nebula fading into black at left and right edges'
+    : brightMeta.banBright
+      ? bgMeta.promptText
+      : 'atmospheric battle sky and billowing smoke';
+  const cutinTexture = isSpaceCutin
+    ? 'crisp metallic hull sheen, glowing plasma energy arcs, sharp cinematic space-opera light bloom'
+    : 'bold impasto sparks, glowing embers, dramatic motion contrast';
   const compiledPrompt = [
     `A dramatic 21:9 ultra-wide cinematic battle cut-in illustration for ${eraMeta.eraLabel}.`,
     `Dynamic low-angle diagonal action thrusting left to right: ${eraMeta.cutinFocal}.`,
     `${eraMeta.cutinSupport}.`,
     focus ? `Specific action/unit focus: ${focus}.` : '',
-    `${styleText}, ${brightMeta.cutinLightingText}, ${brightMeta.banBright ? bgMeta.promptText : 'rich atmospheric depth'}, subtle vignette at left and right edges. No text, no UI, no watermarks.`,
+    `${styleText}, ${cutinLighting}, ${cutinBg}, subtle vignette at left and right edges. No text, no UI, no watermarks.`,
   ]
     .filter(Boolean)
     .join(' ');
@@ -964,6 +1088,7 @@ export function buildMossStructuredPrompt(opts: {
   const jsonObject: Record<string, unknown> = {
     task: 'battle_cutin_banner',
     era: eraMeta.eraLabel,
+    domain: eraDomain,
     ...(focus ? { custom_focus: focus } : {}),
     layout: {
       aspect_ratio: '21:9 ultra-wide cinematic banner',
@@ -973,9 +1098,9 @@ export function buildMossStructuredPrompt(opts: {
     },
     style: {
       medium: styleText,
-      lighting: brightMeta.cutinLightingText,
-      background: brightMeta.banBright ? bgMeta.promptText : 'atmospheric battle sky and billowing smoke',
-      texture: 'bold impasto sparks, glowing embers, dramatic motion contrast',
+      lighting: cutinLighting,
+      background: cutinBg,
+      texture: cutinTexture,
     },
     subject_details: {
       focal_point: eraMeta.cutinFocal,
