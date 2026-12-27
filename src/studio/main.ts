@@ -1118,10 +1118,7 @@ function bootstrapStudio(): void {
       } catch {
         // ignore quota errors
       }
-      const modeUrl =
-        strategic.tacticalMode === 'turn_based_fleet'
-          ? './index.html?mode=logh3'
-          : './index.html?mode=strategy&from=studio';
+      const modeUrl = './index.html?mode=strategy&from=studio';
       const iframe = h('iframe', {
         className: 'preview-frame',
         src: modeUrl,
@@ -1144,7 +1141,7 @@ function bootstrapStudio(): void {
           ),
           h(
             'div',
-            { style: { display: 'flex', gap: '6px' } },
+            { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
             h(
               'button',
               {
@@ -1160,6 +1157,19 @@ function bootstrapStudio(): void {
               { className: 'btn btn-primary btn-sm', href: modeUrl, target: '_blank', rel: 'noopener' },
               '新分頁全螢幕開啟',
             ),
+            strategic.tacticalMode === 'turn_based_fleet'
+              ? h(
+                  'a',
+                  {
+                    className: 'btn btn-sm',
+                    href: './index.html?mode=logh3',
+                    target: '_blank',
+                    rel: 'noopener',
+                    title: '若本機已備有 local/logh3/pack.json，於新分頁開啟完整 18 星域銀英 III 專用引擎',
+                  },
+                  '🚀 開啟本機完整銀英 III (18 星域)',
+                )
+              : null,
           ),
         ),
         iframe,
