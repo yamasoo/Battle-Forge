@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 import llm_providers
 import studio_server
+from bfstudio import exporting, media, security
 
 
 @pytest.fixture()
@@ -19,7 +20,7 @@ def isolated(tmp_path, monkeypatch):
     """Point config and shared-asset folders at a temp dir so tests never touch real data."""
     monkeypatch.setattr(llm_providers, "STUDIO_DIR", tmp_path / ".studio")
     monkeypatch.setattr(llm_providers, "CONFIG_FILE", tmp_path / ".studio" / "llm_config.json")
-    monkeypatch.setattr(studio_server, "SHARED_ASSETS_DIR", tmp_path / "shared-assets")
+    monkeypatch.setattr(studio_server.cfg, "SHARED_ASSETS_DIR", tmp_path / "shared-assets")
     monkeypatch.setattr(llm_providers, "keyring", None)
     return tmp_path
 
@@ -135,8 +136,8 @@ def test_is_within_rejects_sibling_prefix(tmp_path):
     root.mkdir()
     sibling.parent.mkdir()
     sibling.write_bytes(b"x")
-    assert not studio_server._is_within(sibling.resolve(), root)
-    assert studio_server._is_within((root / "a.png").resolve(), root)
+    assert not security._is_within(sibling.resolve(), root)
+    assert security._is_within((root / "a.png").resolve(), root)
 
 
 def test_shared_file_traversal_blocked(client):
@@ -176,11 +177,11 @@ def test_range_response_suffix_and_bounds():
         return Request({"type": "http", "headers": [(b"range", rng.encode())]})
 
     body = bytes(range(10))
-    r = studio_server._range_response(req("bytes=2-4"), body, "audio/mpeg")
+    r = media._range_response(req("bytes=2-4"), body, "audio/mpeg")
     assert r.status_code == 206 and r.body == bytes([2, 3, 4])
-    r = studio_server._range_response(req("bytes=-3"), body, "audio/mpeg")
+    r = media._range_response(req("bytes=-3"), body, "audio/mpeg")
     assert r.body == bytes([7, 8, 9])
-    r = studio_server._range_response(req("bytes=8-99"), body, "audio/mpeg")
+    r = media._range_response(req("bytes=8-99"), body, "audio/mpeg")
     assert r.body == bytes([8, 9])
 
 
@@ -195,8 +196,8 @@ def _minimal_dist(tmp_path, monkeypatch):
     )
     (dist / "assets" / "builtin" / "sprites" / "ship.png").write_bytes(b"\x89PNG\r\n\x1a\nDATA")
     (dist / "assets" / "builtin" / "sprites" / "unused.png").write_bytes(b"\x89PNG\r\n\x1a\nZZ")
-    monkeypatch.setattr(studio_server, "DIST_DIR", dist)
-    monkeypatch.setattr(studio_server, "PUBLIC_DIR", tmp_path / "no-public")
+    monkeypatch.setattr(studio_server.cfg, "DIST_DIR", dist)
+    monkeypatch.setattr(studio_server.cfg, "PUBLIC_DIR", tmp_path / "no-public")
     return dist
 
 
@@ -233,7 +234,7 @@ def test_portable_zip_copies_only_referenced_builtin_assets(tmp_path, monkeypatc
 
 def test_builtin_rel_rejects_traversal(tmp_path, monkeypatch):
     _minimal_dist(tmp_path, monkeypatch)
-    assert studio_server._resolve_builtin_file("builtin/../../index.html") is None
+    assert exporting._resolve_builtin_file("builtin/../../index.html") is None
 
 
 # --- Export preflight --------------------------------------------------------------------------
