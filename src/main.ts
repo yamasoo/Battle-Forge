@@ -35,6 +35,7 @@ import { resolveMapClick } from './app/mapClick';
 import { mountLogh3CampaignView } from './logh3/ui/campaignApp';
 import { mountLogh3TacticalView } from './logh3/ui/tacticalApp';
 import { mountGenericStrategicCampaignView } from './strategy/ui/genericCampaignApp';
+import { readStudioPreviewAudio } from './app/previewAudio';
 import type {
   CampaignChapterSpec,
   CampaignSpec,
@@ -102,6 +103,8 @@ function bootstrap(): void {
       pack: previewStrategic,
       runtimeProfile,
       frontpage: embeddedInitial?.presentation?.frontpage,
+      // The project's own music: from the exported pack, or what Studio left for the preview.
+      audioSource: embeddedInitial ?? (urlParams.get('from') === 'studio' ? readStudioPreviewAudio() : null),
     });
     return;
   }
@@ -114,6 +117,7 @@ function bootstrap(): void {
       pack: embeddedInitial?.logh3,
       standalone: isStandaloneLogh3,
       runtimeProfile,
+      audioSource: embeddedInitial ?? (urlParams.get('from') === 'studio' ? readStudioPreviewAudio() : null),
     });
     return;
   }

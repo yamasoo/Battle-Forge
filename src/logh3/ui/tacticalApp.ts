@@ -1,3 +1,4 @@
+import type { DataPack } from '../../types';
 import { BgmPlayer } from '../../audio/bgm';
 import { getFactionPalette, type FactionPaletteId } from '../../render/factionPalette';
 import { h } from '../../ui/dom';
@@ -31,6 +32,8 @@ import {
 } from '../render/tacticalRenderer';
 
 export interface MountLogh3Options {
+  /** Music to use; defaults to the bundled symphonic set. Strategic campaigns pass the project's own. */
+  bgmPack?: DataPack;
   pack?: Logh3Pack;
   initialFaction?: Logh3FactionId;
   /** Optional pre-built battle engine handed off from the strategic campaign map. */
@@ -84,7 +87,7 @@ export function mountLogh3TacticalView(root: HTMLElement, options: MountLogh3Opt
   let bgmEnabled = options.initialBgmEnabled ?? savedSettings.bgmEnabled;
   let endingOverlayShown = false;
   const bgm = new BgmPlayer();
-  const bgmPack = createLogh3BgmPack();
+  const bgmPack = options.bgmPack ?? createLogh3BgmPack();
   const assetLoader = new Logh3AssetLoader('');
   // Preload all 5 cut-in backdrops & generic faction portraits so turn-1 volleys render with zero pop-in
   assetLoader.getCutinSprite('attack', 0);

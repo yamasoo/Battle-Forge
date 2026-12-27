@@ -1,4 +1,6 @@
+import type { DataPack } from '../../types';
 import { BgmPlayer } from '../../audio/bgm';
+import { extractAudioPack } from '../../audio/builtinBgm';
 import { getFactionPalette, type FactionPaletteId } from '../../render/factionPalette';
 import { pickStrategicNodeAt, renderStrategicMap } from '../../render/strategicMapRenderer';
 import { stepStrategicFleetMovements, type StrategicEncounter } from '../../strategy/campaign';
@@ -60,6 +62,8 @@ export interface MountLogh3CampaignOptions {
   standalone?: boolean;
   /** Distinguish Studio preview from player release builds. */
   runtimeProfile?: RuntimeProfile;
+  /** The project's own music; without bindings the bundled symphonic MP3s are used. */
+  audioSource?: Pick<DataPack, 'assets' | 'presentation'> | null;
 }
 
 type SideTabId = 'region' | 'domestic' | 'admirals';
@@ -97,7 +101,12 @@ export function mountLogh3CampaignView(
   let endingShown = false;
 
   const bgm = new BgmPlayer();
-  const bgmPack = createLogh3BgmPack();
+  const bgmPack = (() => {
+    const base = createLogh3BgmPack();
+    const src = options.audioSource;
+    if (!src || Object.keys(src.presentation?.bgm ?? {}).length === 0) return base;
+    return extractAudioPack(base, src);
+  })();
   const assetLoader = new Logh3AssetLoader('');
   const sfx = new Logh3SfxPlayer();
   let customBgmReady = false;
@@ -759,6 +768,7 @@ export function mountLogh3CampaignView(
         initialFaction: viewerFaction,
         engine: battleEngine,
         initialBgmEnabled: bgmEnabled,
+        bgmPack,
         initialCutinMode: cutinMode,
         ironman: state.ironman,
         onSettingsChange: (next) => {
@@ -818,6 +828,7 @@ export function mountLogh3CampaignView(
         pack: activePack,
         initialFaction: viewerFaction,
         initialBgmEnabled: bgmEnabled,
+        bgmPack,
         initialCutinMode: cutinMode,
         onSettingsChange: (next) => {
           cutinMode = next.cutinMode;

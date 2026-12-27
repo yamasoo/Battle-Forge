@@ -1,3 +1,4 @@
+import { writeStudioPreviewAudio } from '../../app/previewAudio';
 import type { DataPack } from '../../types';
 import {
   findStrategicExportViolations,
@@ -258,6 +259,7 @@ export function renderStrategicEditor(root: HTMLElement, ctx: StrategicEditorCon
               } catch {
                 // ignore quota errors
               }
+              writeStudioPreviewAudio(ctx.pack);
             },
           },
           '▶ 試玩預覽',

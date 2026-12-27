@@ -1,5 +1,6 @@
 import type { DataPack, PresentationSkin } from '../../types';
 import { BGM_PROFILES, BgmPlayer, resolveBgmProfile, type BgmContext } from '../../audio/bgm';
+import { BUILTIN_BGM_PROFILE_LABELS, bindBuiltinBgm, builtinBgmAssetId, hasBuiltinBgm, isBuiltinBgmUri } from '../../audio/builtinBgm';
 import { ART_BACKGROUNDS, applyBuiltInArtBackground } from '../../data/artCatalog';
 import { clearChildren, h } from '../../ui/dom';
 import {
@@ -377,6 +378,17 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
     cur = cur.parentElement;
   }
   return document.scrollingElement as HTMLElement | null;
+}
+
+/** Where a bound BGM track comes from, in words the user recognises. */
+function describeBgmSource(asset: { uri?: string; source?: string }): string {
+  const uri = asset.uri ?? '';
+  if (isBuiltinBgmUri(uri)) return '內建 MP3';
+  if (uri.startsWith('./api/local-bgm/')) return '本機 CC0 曲庫';
+  if (uri.startsWith('./api/shared-assets/')) return '全區共用庫';
+  if (asset.source === 'as' || uri.startsWith('./api/integrations/as-audio')) return 'Audio Studio';
+  if (asset.source === 'inline' || uri.startsWith('data:')) return '本機上傳';
+  return '外部連結';
 }
 
 export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContext): void {
@@ -925,7 +937,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
             'div',
             { style: { fontSize: '11.5px', color: asset ? 'var(--ok)' : 'var(--fg-muted)' } },
             asset
-              ? `🎵 ${isScenarioBgmMode ? '[單場專屬] ' : ''}${asset.label || asset.id}（${asset.source === 'inline' ? '本機內嵌' : asset.source === 'as' ? 'Audio Studio' : '外部'}）`
+              ? `🎵 ${isScenarioBgmMode ? '[單場專屬] ' : ''}${asset.label || asset.id}（${describeBgmSource(asset)}）`
               : inheritedAsset
                 ? `↳ 繼承全專案預設：${inheritedAsset.label || inheritedAsset.id}`
                 : '🎻 內建多聲部交響合成器（依上方曲風）',
@@ -974,32 +986,55 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                 '⭐ 存至全區',
               )
             : null,
-          asset
-            ? h(
-                'button',
-                {
-                  className: 'btn btn-sm',
-                  title: isScenarioBgmMode ? '改回繼承專案預設' : '恢復內建古典合成器',
-                  onClick: () => {
-                    if (isScenarioBgmMode && slot !== 'menu') {
-                      if (pack.presentation?.scenarioBgm?.[bgmTargetKey]) {
-                        delete pack.presentation.scenarioBgm[bgmTargetKey][slot];
-                      }
-                    } else if (pack.presentation?.bgm) {
-                      delete pack.presentation.bgm[slot];
-                    }
-                    stopPreview();
-                    ctx.onCommit(
-                      pack,
-                      `重置 ${bgmTargetLabel} · ${BGM_SLOT_LABELS[slot]} BGM`,
-                      isScenarioBgmMode ? '改回繼承全專案預設' : '恢復內建合成器',
-                    );
-                    paint();
-                  },
+          (() => {
+            const profileNow = resolveBgmProfile(pack, bgmScenarioId);
+            const builtinId = hasBuiltinBgm(profileNow) ? builtinBgmAssetId(profileNow, slot) : null;
+            const projectMode = !(isScenarioBgmMode && slot !== 'menu');
+            if (!projectMode) {
+              return asset
+                ? h(
+                    'button',
+                    {
+                      className: 'btn btn-sm',
+                      title: '改回繼承專案預設',
+                      onClick: () => {
+                        if (pack.presentation?.scenarioBgm?.[bgmTargetKey]) {
+                          delete pack.presentation.scenarioBgm[bgmTargetKey][slot];
+                        }
+                        stopPreview();
+                        ctx.onCommit(pack, `重置 ${bgmTargetLabel} · ${BGM_SLOT_LABELS[slot]} BGM`, '改回繼承全專案預設');
+                        paint();
+                      },
+                    },
+                    '✕ 改回預設',
+                  )
+                : null;
+            }
+            // Already on this style's bundled MP3: nothing to restore.
+            if (builtinId && asset?.id === builtinId) return null;
+            return h(
+              'button',
+              {
+                className: 'btn btn-sm',
+                title: builtinId
+                  ? `改用內建 MP3：${BUILTIN_BGM_PROFILE_LABELS[profileNow as keyof typeof BUILTIN_BGM_PROFILE_LABELS] ?? profileNow}`
+                  : '此曲風沒有內建 MP3，改回即時合成器',
+                onClick: () => {
+                  if (builtinId && hasBuiltinBgm(profileNow)) {
+                    // Clear the slot first so bindBuiltinBgm treats it as free.
+                    if (pack.presentation?.bgm) delete pack.presentation.bgm[slot];
+                    bindBuiltinBgm(pack, profileNow, { slots: [slot] });
+                  } else if (pack.presentation?.bgm) {
+                    delete pack.presentation.bgm[slot];
+                  }
+                  stopPreview();
+                  ctx.onCommit(pack, `恢復內建 · ${BGM_SLOT_LABELS[slot]} BGM`, builtinId ? '內建 MP3' : '即時合成器');
+                  paint();
                 },
-                isScenarioBgmMode ? '✕ 改回預設' : '✕ 恢復內建',
-              )
-            : null,
+              },
+              asset ? '✕ 恢復內建 MP3' : '🎵 套用內建 MP3',
+            );
+          })(),
           audioFileInput,
         ),
       );
@@ -1361,6 +1396,9 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                     };
                   } else {
                     pack.presentation = { ...(pack.presentation ?? {}), bgmProfile: prof.id };
+                    // Switch every slot still on bundled music (or empty) to this style's MP3s;
+                    // the user's own uploads / Audio Studio / shared-library tracks are kept.
+                    if (hasBuiltinBgm(prof.id)) bindBuiltinBgm(pack, prof.id);
                   }
                   stopPreview();
                   playingSlot = 'battle';

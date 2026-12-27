@@ -27,8 +27,8 @@ describe('Phase D: Dynamic Replaceable Asset Loader, SFX & Admiral Honors', () =
     expect(count).toBe(1);
     expect(bgmPack.presentation?.bgm?.battle).toBe('logh3_custom_battle');
     expect(bgmPack.assets?.['logh3_custom_battle']?.uri).toBe('/assets/logh3/audio/bgm_battle_normal.mp3');
-    // Un-overridden slots remain on downloaded CC0 fallback
-    expect(bgmPack.presentation?.bgm?.victory).toBe('logh3_cc0_victory');
+    // Un-overridden slots stay on the bundled symphonic MP3s
+    expect(bgmPack.presentation?.bgm?.victory).toBe('builtin_bgm_symphonic_space_victory');
   });
 
   it('safely handles SFX playback in headless environment without throwing', async () => {

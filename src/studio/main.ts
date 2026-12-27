@@ -1,5 +1,6 @@
 import './studio.css';
 import { installApiTimeouts } from './apiTimeout';
+import { writeStudioPreviewAudio } from '../app/previewAudio';
 import { getDataPack } from '../data';
 import { ERA_CATALOG, importEraIntoPack } from '../data/eraCatalog';
 import { isChapterUnlocked, loadCampaignProgress } from '../app/campaignProgress';
@@ -24,6 +25,7 @@ import {
   loadProjectPack,
   resetBuiltInProject,
   saveActiveProjectId,
+  migrateLegacyBuiltInSaves,
   saveProjectPack,
   type NewProjectPreset,
   type ProjectKind,
@@ -98,6 +100,9 @@ function bootstrapStudio(): void {
   const root = document.getElementById('studio-app');
   if (!root) return;
 
+  // Move copies of built-in templates saved by older versions into their own projects, so the
+  // templates themselves show the current bundled art and music again.
+  const migratedLegacy = migrateLegacyBuiltInSaves();
   let activeProjectId: string = loadActiveProjectId();
   let pack: DataPack = loadProjectPack(activeProjectId);
   let diskSharedCache: DiskSharedAssetRecord[] = [];
@@ -547,6 +552,17 @@ function bootstrapStudio(): void {
   syncNavForCurrentProject();
 
   const jobs = new StudioJobsPanel(shell.panelEl);
+  if (migratedLegacy.length > 0) {
+    jobs.record(
+      '整理舊版內建範本存檔',
+      'ok',
+      `舊版直接改過的內建範本已移到獨立專案：${migratedLegacy.join('、')}。內建範本已恢復成新版（含內建 MP3 與美術）。`,
+    );
+    setTimeout(
+      () => studioToast(`已把 ${migratedLegacy.length} 份舊版內建範本存檔移成獨立專案（名稱含「舊版存檔」），內建範本已恢復新版素材`),
+      600,
+    );
+  }
 
   const runValidate = () => {
     const { errors } = parseDataPack(pack);
@@ -1264,6 +1280,7 @@ function bootstrapStudio(): void {
       } catch {
         // ignore quota errors
       }
+      writeStudioPreviewAudio(pack);
       const modeUrl = './index.html?mode=strategy&from=studio';
       const iframe = h('iframe', {
         className: 'preview-frame',

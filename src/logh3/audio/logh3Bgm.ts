@@ -1,4 +1,5 @@
 import { getDataPack } from '../../data';
+import { buildBuiltinBgmAssets } from '../../audio/builtinBgm';
 import type { DataPack } from '../../types';
 import type { Logh3AssetLoader } from '../assets/loader';
 
@@ -12,102 +13,22 @@ export const LOGH3_CUSTOM_BGM_PATHS = {
 } as const;
 
 /**
- * Already-downloaded CC0 1.0 BGM tracks from Battle-Forge's `assets/bgm/` library,
- * mapped to LOGH3 strategic & tactical audio contexts.
- *
- * `BgmPlayer` automatically plays these URIs via HTMLAudioElement and seamlessly
- * falls back to the built-in `symphonic_space` WebAudio synthesizer if a file is
- * unavailable in an offline single-file build.
+ * LOGH3 battles and campaign map use the bundled「古典交響・星海史詩」MP3s
+ * (`public/assets/builtin/bgm/symphonic_space_*.mp3`). These ship with the project and are
+ * inlined/copied by every export. (Earlier versions pointed at CC0 files under `assets/bgm/`,
+ * a git-ignored local folder, so released games silently fell back to the synthesizer.)
  */
-export const LOGH3_CC0_BGM_TRACKS = {
-  menu: {
-    id: 'logh3_cc0_menu',
-    title: 'Dark Intro (CC0)',
-    uri: encodeURI('/assets/bgm/space_scifi/dark-intro - Dark Intro_0.ogg'),
-  },
-  deploy: {
-    id: 'logh3_cc0_deploy',
-    title: 'Covert Operations (CC0)',
-    uri: encodeURI('/assets/bgm/strategy_deploy/covert-operations - covert_operations.mp3'),
-  },
-  battle: {
-    id: 'logh3_cc0_battle',
-    title: 'Battle Theme 0 (CC0)',
-    uri: encodeURI('/assets/bgm/naval_march/battle-theme-0 - Battle.mp3'),
-  },
-  climax: {
-    id: 'logh3_cc0_climax',
-    title: 'Doom in the Morning (CC0)',
-    uri: encodeURI('/assets/bgm/naval_march/doom-in-the-morning - MorningAttack.mp3'),
-  },
-  victory: {
-    id: 'logh3_cc0_victory',
-    title: 'Medieval Victory Theme (CC0)',
-    uri: encodeURI('/assets/bgm/land_medieval/medieval-victory-theme - victory_0.mp3'),
-  },
-  defeat: {
-    id: 'logh3_cc0_defeat',
-    title: 'Dark Intro (CC0)',
-    uri: encodeURI('/assets/bgm/space_scifi/dark-intro - Dark Intro_0.ogg'),
-  },
-} as const;
-
-/** Build a DataPack configured with Battle-Forge's downloaded CC0 BGM assets for LOGH3 mode. */
 export function createLogh3BgmPack(): DataPack {
   const base = getDataPack('space');
+  const { assets, bgm } = buildBuiltinBgmAssets('symphonic_space');
   return {
     ...base,
-    assets: {
-      ...(base.assets ?? {}),
-      [LOGH3_CC0_BGM_TRACKS.menu.id]: {
-        id: LOGH3_CC0_BGM_TRACKS.menu.id,
-        kind: 'bgm',
-        uri: LOGH3_CC0_BGM_TRACKS.menu.uri,
-        mimeType: 'audio/ogg',
-      },
-      [LOGH3_CC0_BGM_TRACKS.deploy.id]: {
-        id: LOGH3_CC0_BGM_TRACKS.deploy.id,
-        kind: 'bgm',
-        uri: LOGH3_CC0_BGM_TRACKS.deploy.uri,
-        mimeType: 'audio/mpeg',
-      },
-      [LOGH3_CC0_BGM_TRACKS.battle.id]: {
-        id: LOGH3_CC0_BGM_TRACKS.battle.id,
-        kind: 'bgm',
-        uri: LOGH3_CC0_BGM_TRACKS.battle.uri,
-        mimeType: 'audio/mpeg',
-      },
-      [LOGH3_CC0_BGM_TRACKS.climax.id]: {
-        id: LOGH3_CC0_BGM_TRACKS.climax.id,
-        kind: 'bgm',
-        uri: LOGH3_CC0_BGM_TRACKS.climax.uri,
-        mimeType: 'audio/mpeg',
-      },
-      [LOGH3_CC0_BGM_TRACKS.victory.id]: {
-        id: LOGH3_CC0_BGM_TRACKS.victory.id,
-        kind: 'bgm',
-        uri: LOGH3_CC0_BGM_TRACKS.victory.uri,
-        mimeType: 'audio/mpeg',
-      },
-      [LOGH3_CC0_BGM_TRACKS.defeat.id]: {
-        id: LOGH3_CC0_BGM_TRACKS.defeat.id,
-        kind: 'bgm',
-        uri: LOGH3_CC0_BGM_TRACKS.defeat.uri,
-        mimeType: 'audio/ogg',
-      },
-    },
+    assets: { ...(base.assets ?? {}), ...assets },
     presentation: {
       ...(base.presentation ?? {}),
       skin: 'space-opera',
       bgmProfile: 'symphonic_space',
-      bgm: {
-        menu: LOGH3_CC0_BGM_TRACKS.menu.id,
-        deploy: LOGH3_CC0_BGM_TRACKS.deploy.id,
-        battle: LOGH3_CC0_BGM_TRACKS.battle.id,
-        climax: LOGH3_CC0_BGM_TRACKS.climax.id,
-        victory: LOGH3_CC0_BGM_TRACKS.victory.id,
-        defeat: LOGH3_CC0_BGM_TRACKS.defeat.id,
-      },
+      bgm,
     },
   };
 }
