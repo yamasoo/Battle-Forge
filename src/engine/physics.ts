@@ -5,6 +5,7 @@ import type {
   TerrainPatch,
 } from '../types';
 import { angleDiff, clamp, lerp, wrapAngle } from './math';
+import { SpatialGrid, spatialIndexConfig } from './spatialGrid';
 import { getTerrainModifiersAt } from './terrain';
 
 export function getSubsystemFactor(entity: FormationEntity, affects: FormationEntity['subsystems'][number]['affects']): number {
@@ -249,6 +250,11 @@ const ENEMY_BOX_SCALE = 0.5;
 function boxOverlap(a: FormationEntity, b: FormationEntity, scale: number): { x: number; y: number } | null {
   const dx = b.transform.x - a.transform.x;
   const dy = b.transform.y - a.transform.y;
+  // Same bounding-circle test as below, done before any allocation (most pairs stop here).
+  const quickReach =
+    Math.hypot(a.geometry.currentLength * 0.5 * scale, a.geometry.currentWidth * 0.5 * scale) +
+    Math.hypot(b.geometry.currentLength * 0.5 * scale, b.geometry.currentWidth * 0.5 * scale);
+  if (dx * dx + dy * dy >= quickReach * quickReach) return null;
   const halves = [a, b].map((e) => ({
     cos: Math.cos(e.transform.angle),
     sin: Math.sin(e.transform.angle),
@@ -282,6 +288,24 @@ function boxOverlap(a: FormationEntity, b: FormationEntity, scale: number): { x:
 
 /** Ease overlapping units apart; the lighter one gives more ground. */
 export function separateUnits(entities: FormationEntity[], rules: DomainRules, dt: number): void {
+  if (spatialIndexConfig.enabled && entities.length >= spatialIndexConfig.minEntities) {
+    if (separateUnitsWithGrid(entities, rules, dt)) return;
+  }
+  separateUnitsPlain(entities, rules, dt);
+}
+
+function separatePair(a: FormationEntity, b: FormationEntity, rules: DomainRules, rate: number): boolean {
+  const push = boxOverlap(a, b, a.faction === b.faction ? FRIENDLY_BOX_SCALE : ENEMY_BOX_SCALE);
+  if (!push) return false;
+  const shareA = b.physics.mass / Math.max(1e-6, a.physics.mass + b.physics.mass);
+  for (const [e, share] of [[a, -shareA], [b, 1 - shareA]] as const) {
+    e.transform.x = clamp(e.transform.x + push.x * share * rate, 120, rules.worldWidth - 120);
+    e.transform.y = clamp(e.transform.y + push.y * share * rate, 120, rules.worldHeight - 120);
+  }
+  return true;
+}
+
+function separateUnitsPlain(entities: FormationEntity[], rules: DomainRules, dt: number): void {
   const rate = clamp(dt * 2, 0, 1);
   for (let i = 0; i < entities.length; i++) {
     const a = entities[i];
@@ -289,13 +313,65 @@ export function separateUnits(entities: FormationEntity[], rules: DomainRules, d
     for (let j = i + 1; j < entities.length; j++) {
       const b = entities[j];
       if (!b.alive) continue;
-      const push = boxOverlap(a, b, a.faction === b.faction ? FRIENDLY_BOX_SCALE : ENEMY_BOX_SCALE);
-      if (!push) continue;
-      const shareA = b.physics.mass / Math.max(1e-6, a.physics.mass + b.physics.mass);
-      for (const [e, share] of [[a, -shareA], [b, 1 - shareA]] as const) {
-        e.transform.x = clamp(e.transform.x + push.x * share * rate, 120, rules.worldWidth - 120);
-        e.transform.y = clamp(e.transform.y + push.y * share * rate, 120, rules.worldHeight - 120);
+      separatePair(a, b, rules, rate);
+    }
+  }
+}
+
+/**
+ * Same result as separateUnitsPlain, visiting only pairs that started within reach + margin.
+ * A pair left out began more than `margin` apart beyond their reach; as long as no unit moves
+ * more than margin/2 during this pass, it can never touch, so skipping it changes nothing.
+ * If some unit does move further, positions are restored and the plain pass runs instead.
+ */
+function separateUnitsWithGrid(entities: FormationEntity[], rules: DomainRules, dt: number): boolean {
+  const rate = clamp(dt * 2, 0, 1);
+  const n = entities.length;
+  const radius = new Float64Array(n);
+  let maxR = 0;
+  for (let i = 0; i < n; i++) {
+    const e = entities[i];
+    if (!e.alive) continue;
+    radius[i] = Math.hypot(e.geometry.currentLength * 0.5, e.geometry.currentWidth * 0.5);
+    if (radius[i] > maxR) maxR = radius[i];
+  }
+  if (maxR <= 0) return true;
+  const margin = Math.max(8, maxR * 0.25);
+  const grid = new SpatialGrid(2 * maxR + margin, n);
+  const startX = new Float64Array(n);
+  const startY = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const e = entities[i];
+    startX[i] = e.transform.x;
+    startY[i] = e.transform.y;
+    if (!e.alive) continue;
+    grid.insert(i, startX[i] - radius[i], startY[i] - radius[i], startX[i] + radius[i], startY[i] + radius[i]);
+  }
+  const limit2 = (margin / 2) * (margin / 2);
+  const cand: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = entities[i];
+    if (!a.alive) continue;
+    const reach = radius[i] + maxR + margin;
+    grid.query(startX[i] - reach, startY[i] - reach, startX[i] + reach, startY[i] + reach, cand);
+    for (const j of cand) {
+      if (j <= i) continue;
+      const b = entities[j];
+      if (!b.alive) continue;
+      if (!separatePair(a, b, rules, rate)) continue;
+      for (const k of [i, j]) {
+        const e = entities[k];
+        const mx = e.transform.x - startX[k];
+        const my = e.transform.y - startY[k];
+        if (mx * mx + my * my > limit2) {
+          for (let r = 0; r < n; r++) {
+            entities[r].transform.x = startX[r];
+            entities[r].transform.y = startY[r];
+          }
+          return false;
+        }
       }
     }
   }
+  return true;
 }

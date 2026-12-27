@@ -16,7 +16,8 @@ import type {
   Vec2,
 } from '../types';
 import { CombatEventBus, VisualCueBus } from './eventBus';
-import { computeSteeringIntent, pickBestTarget } from './ai';
+import { buildStepIndex, computeSteeringIntent, pickBestTarget } from './ai';
+import { SpatialGrid, spatialIndexConfig } from './spatialGrid';
 import { resolveUnitState, tryFireWeapons, updateProjectiles, type CombatContext } from './combat';
 import { assignDivisionSlotsByLayout, getDivisionFlagship, getDivisionFormationLabel } from './division';
 import { clamp, dist, headingTo, SeededRng } from './math';
@@ -83,6 +84,13 @@ export class BattleSimulation {
   public readonly fixedDt = 1 / 30;
 
   private accumulator = 0;
+  /** Increments every step(); per-step caches compare against it. */
+  private stepCounter = 0;
+  private spottedCache: Set<FormationEntity> | null = null;
+  private spottedCacheStep = -1;
+  private entityMap = new Map<string, FormationEntity>();
+  private entityMapFor: FormationEntity[] | null = null;
+  private entityMapSize = -1;
   private rng: SeededRng;
   private projSeq = 1;
   private divisionLeads = new Map<string, FormationEntity>();
@@ -251,6 +259,7 @@ export class BattleSimulation {
   }
 
   public step(dt = this.fixedDt): void {
+    this.stepCounter++;
     if (this.outcome || this.phase === 'deployment') return;
     this.time += dt;
     this.updateCommanderSkills(dt);
@@ -271,11 +280,12 @@ export class BattleSimulation {
 
     // Decide, move, then fire, each for everyone at once, so that neither side gains
     // from being listed first in the scenario
+    const stepIndex = buildStepIndex(this.entities, this.pack.rules.worldWidth, this.pack.rules.worldHeight);
     const decisions = this.entities
       .filter((entity) => entity.alive)
       .map((entity) => {
-        const target = pickBestTarget(entity, this.entities);
-        return { entity, target, intent: computeSteeringIntent(entity, target, this.entities, this.pack) };
+        const target = pickBestTarget(entity, this.entities, stepIndex);
+        return { entity, target, intent: computeSteeringIntent(entity, target, this.entities, this.pack, stepIndex) };
       });
     const intents = new Map(decisions.map((d) => [d.entity, d.intent]));
     this.applyEscortNavigation(intents);
@@ -387,9 +397,43 @@ export class BattleSimulation {
     const entity = this.getEntity(entityId);
     if (!entity) return false;
     if (entity.faction === 'blue') return true;
+    if (spatialIndexConfig.enabled && this.entities.length >= spatialIndexConfig.minEntities) {
+      // The renderer asks this for every unit several times per frame. Units only move inside
+      // step(), so the answer is computed once per step (lazily) and reused until the next one.
+      if (!this.spottedCache || this.spottedCacheStep !== this.stepCounter) {
+        this.spottedCache = this.computeSpottedSet();
+        this.spottedCacheStep = this.stepCounter;
+      }
+      return this.spottedCache.has(entity);
+    }
     return this.entities.some(
       (b) => b.alive && b.faction === 'blue' && dist(b.transform, entity.transform) <= b.visionRange,
     );
+  }
+
+  /** Every non-blue unit that some living blue unit can see (same test as the plain scan). */
+  private computeSpottedSet(): Set<FormationEntity> {
+    const blues = this.entities.filter((b) => b.alive && b.faction === 'blue');
+    const out = new Set<FormationEntity>();
+    if (blues.length === 0) return out;
+    let maxVision = 0;
+    for (const b of blues) if (b.visionRange > maxVision) maxVision = b.visionRange;
+    const grid = new SpatialGrid(Math.max(1, maxVision), blues.length);
+    blues.forEach((b, i) => grid.insert(i, b.transform.x, b.transform.y, b.transform.x, b.transform.y));
+    const cand: number[] = [];
+    for (const e of this.entities) {
+      if (e.faction === 'blue') continue;
+      const { x, y } = e.transform;
+      grid.query(x - maxVision, y - maxVision, x + maxVision, y + maxVision, cand);
+      for (const i of cand) {
+        const b = blues[i];
+        if (dist(b.transform, e.transform) <= b.visionRange) {
+          out.add(e);
+          break;
+        }
+      }
+    }
+    return out;
   }
 
   /**
@@ -606,6 +650,12 @@ export class BattleSimulation {
         let nearestDist = Infinity;
         for (const other of this.entities) {
           if (!other.alive || other.faction === unit.faction) continue;
+          if (nearestDist < Infinity) {
+            // Skip clearly farther units before the costly Math.hypot (slack keeps it exact).
+            const dx = other.transform.x - unit.transform.x;
+            const dy = other.transform.y - unit.transform.y;
+            if ((dx * dx + dy * dy) * (1 - 1e-9) > nearestDist * nearestDist) continue;
+          }
           const d = dist(unit.transform, other.transform);
           if (d < nearestDist) {
             nearestDist = d;
@@ -801,7 +851,14 @@ export class BattleSimulation {
   }
 
   public getEntity(id: string): FormationEntity | undefined {
-    return this.entities.find((e) => e.id === id);
+    // id -> unit map, rebuilt whenever the roster array changes (spawns replace/extend it).
+    if (this.entityMapFor !== this.entities || this.entityMapSize !== this.entities.length) {
+      this.entityMap = new Map();
+      for (const e of this.entities) if (!this.entityMap.has(e.id)) this.entityMap.set(e.id, e);
+      this.entityMapFor = this.entities;
+      this.entityMapSize = this.entities.length;
+    }
+    return this.entityMap.get(id);
   }
 
   public getDivisionMembers(divisionId: string): FormationEntity[] {
