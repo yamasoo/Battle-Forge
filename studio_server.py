@@ -1706,6 +1706,9 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
                     data_uri,
                     tags=list(req.sharedTags or ["ace-step-1.5"]),
                 )
+                manifest_items = _load_shared_manifest()
+                manifest_items.insert(0, shared_item)
+                _save_shared_manifest(manifest_items)
             except Exception as exc:
                 print(f"[comfy-bgm-generate] saveToShared failed: {exc}")
                 shared_item = None
