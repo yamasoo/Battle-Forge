@@ -795,19 +795,25 @@ function bootstrapStudio(): void {
     saveErrorBanner?.remove();
     saveErrorBanner = null;
   }
-  function showSaveErrorBanner(message: string): void {
+  function showSaveErrorBanner(
+    message: string,
+    opts: { title?: string; backupActions?: boolean } = {},
+  ): void {
     hideSaveErrorBanner();
+    const backup = opts.backupActions !== false;
     saveErrorBanner = h(
       'div',
       { className: 'save-error-banner', role: 'alert' },
-      h('strong', null, '⚠ 這次修改還沒存進瀏覽器'),
+      h('strong', null, opts.title ?? '⚠ 這次修改還沒存進瀏覽器'),
       h('span', null, message),
-      h(
-        'button',
-        { type: 'button', className: 'btn btn-sm btn-primary', onClick: () => downloadBfPack(pack) },
-        '⬇ 先下載 .bfpack 備份',
-      ),
-      h('button', { type: 'button', className: 'btn btn-sm', onClick: () => persistPack() }, '再試一次'),
+      backup
+        ? h(
+            'button',
+            { type: 'button', className: 'btn btn-sm btn-primary', onClick: () => downloadBfPack(pack) },
+            '⬇ 先下載 .bfpack 備份',
+          )
+        : null,
+      backup ? h('button', { type: 'button', className: 'btn btn-sm', onClick: () => persistPack() }, '再試一次') : null,
       h('button', { type: 'button', className: 'btn btn-ghost btn-sm', 'aria-label': '關閉提示', onClick: hideSaveErrorBanner }, '✕'),
     );
     document.body.appendChild(saveErrorBanner);
@@ -1315,13 +1321,19 @@ function bootstrapStudio(): void {
   if (typeof fetch === 'function' && window.location.protocol.startsWith('http')) {
     fetch('./api/health')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ok?: boolean; version?: string; host?: string; port?: number } | null) => {
+      .then((data: { ok?: boolean; version?: string; host?: string; port?: number; builtinAssetsMissing?: number } | null) => {
         if (data?.ok) {
           jobs.record(
             '本機工坊伺服器',
             'ok',
             `已連線至 ${data.host ?? '127.0.0.1'}:${data.port ?? 8780}（v${data.version ?? '0.3.0'}）`,
           );
+        }
+        if (data?.builtinAssetsMissing) {
+          // The repo was cloned without git-lfs: built-in art/BGM are only pointer stubs.
+          const msg = `有 ${data.builtinAssetsMissing} 個內建圖片／MP3 還沒下載（專案用 Git LFS 存放素材）。請在專案資料夾執行：git lfs install 再 git lfs pull，然後重新整理。`;
+          jobs.record('內建素材', 'err', msg);
+          showSaveErrorBanner(msg, { title: '⚠ 內建素材尚未下載', backupActions: false });
         }
       })
       .catch(() => {

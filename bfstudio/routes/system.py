@@ -6,6 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Query
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from ..exporting import count_lfs_pointers
 from ..suite import default_suite_endpoints
 from ..config import APP_VERSION, WATCHDOG_SECONDS
 from .. import config as cfg
@@ -18,6 +19,7 @@ def build_router(host: str = cfg.DEFAULT_HOST, port: int = cfg.DEFAULT_PORT) -> 
     @router.get("/api/health")
     def api_health() -> JSONResponse:
         dist_ready = (cfg.DIST_DIR / "studio.html").is_file() and (cfg.DIST_DIR / "index.html").is_file()
+        lfs_missing = count_lfs_pointers()
         base = f"http://{host}:{port}"
         return JSONResponse(
             {
@@ -27,6 +29,8 @@ def build_router(host: str = cfg.DEFAULT_HOST, port: int = cfg.DEFAULT_PORT) -> 
                 "host": host,
                 "port": port,
                 "distReady": dist_ready,
+                # Built-in art/BGM still as Git LFS pointers (repo cloned without git-lfs).
+                "builtinAssetsMissing": lfs_missing,
                 "studioUrl": f"{base}/studio.html",
                 "runtimeUrl": f"{base}/index.html",
                 "watchdogSeconds": WATCHDOG_SECONDS,

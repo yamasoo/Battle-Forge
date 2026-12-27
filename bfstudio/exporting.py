@@ -149,13 +149,43 @@ def _builtin_rel(uri: str) -> str | None:
     return None
 
 
+LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/"
+
+
+def is_lfs_pointer(path: Path) -> bool:
+    """True when `path` is a Git LFS pointer (a ~130-byte text stub), not the real file.
+
+    That happens when the repository was cloned without git-lfs installed; the real image or
+    MP3 then has to be fetched with `git lfs pull`.
+    """
+    try:
+        if path.stat().st_size > 1024:
+            return False
+        with path.open("rb") as fh:
+            return fh.read(len(LFS_POINTER_PREFIX)) == LFS_POINTER_PREFIX
+    except OSError:
+        return False
+
+
 def _resolve_builtin_file(rel: str) -> Path | None:
-    """Find a built-in asset in dist/assets (after build) or public/assets (source)."""
+    """Find a built-in asset in dist/assets (after build) or public/assets (source).
+
+    LFS pointer stubs are treated as missing, so exports report them instead of shipping a
+    broken image.
+    """
     for base in (cfg.DIST_DIR / "assets", cfg.PUBLIC_DIR / "assets"):
         target = (base / rel).resolve()
-        if _is_within(target, base) and target.is_file():
+        if _is_within(target, base) and target.is_file() and not is_lfs_pointer(target):
             return target
     return None
+
+
+def count_lfs_pointers(root: Path | None = None) -> int:
+    """How many built-in assets are still LFS pointers (0 when everything is downloaded)."""
+    base = root or (cfg.PUBLIC_DIR / "assets" / "builtin")
+    if not base.is_dir():
+        return 0
+    return sum(1 for p in base.rglob("*") if p.is_file() and p.suffix.lower() in {".png", ".mp3"} and is_lfs_pointer(p))
 
 
 def _walk_strings(obj: Any, fn) -> Any:

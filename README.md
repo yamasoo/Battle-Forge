@@ -120,7 +120,11 @@ flowchart TD
 
 ### Windows 一鍵啟動（最簡單）
 
-需要先安裝 **Python 3.10+** 與 **Node.js 18+**，然後在專案資料夾雙擊：
+需要先安裝 **Python 3.10+** 與 **Node.js 18+**。
+
+如果這個分支的內建素材已經改用 **[Git LFS](https://git-lfs.com)** 存放（`.gitattributes` 裡有 `filter=lfs`），也要安裝 Git LFS，並在 clone 之前執行一次 `git lfs install`。如果 clone 時還沒裝，事後在專案資料夾執行 `git lfs install` 和 `git lfs pull` 補下載即可；`start-studio.bat` 偵測到素材沒下載時也會自動嘗試。
+
+準備好後，在專案資料夾雙擊：
 
 ```powershell
 .\start-studio.bat
@@ -189,7 +193,7 @@ flowchart TD
 npm.cmd run build    # TypeScript 嚴格檢查 + Vite 正式建置
 npx.cmd vitest run   # 完整單元與回歸測試（引擎、公平性矩陣、確定性、工坊）
 
-# 伺服器安全與匯出測試（Python）
+# 伺服器安全與匯出測試（Python；伺服器程式在 bfstudio/，studio_server.py 只是啟動入口）
 .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .venv\Scripts\python.exe -m pytest -q tests/python
 ```

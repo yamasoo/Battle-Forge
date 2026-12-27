@@ -259,3 +259,22 @@ def test_preflight_reports_missing_external_and_size(tmp_path, monkeypatch):
 def test_preflight_endpoint(client):
     resp = client.post("/api/export/preflight", json={"pack": {"rules": {"domain": "naval"}, "assets": {}}})
     assert resp.status_code == 200 and resp.json()["missing"] == []
+
+
+# --- Git LFS pointer stubs ---------------------------------------------------------------------
+
+
+def test_lfs_pointer_counts_as_missing(tmp_path, monkeypatch):
+    dist = _minimal_dist(tmp_path, monkeypatch)
+    stub = dist / "assets" / "builtin" / "sprites" / "ship.png"
+    stub.write_text("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 12345\n", encoding="utf-8")
+    assert exporting.is_lfs_pointer(stub)
+    assert exporting._resolve_builtin_file("builtin/sprites/ship.png") is None
+    rep = studio_server.export_preflight(_pack())
+    assert rep["missing"] == ["./assets/builtin/sprites/ship.png"]
+    assert exporting.count_lfs_pointers(dist / "assets" / "builtin") == 1
+
+
+def test_real_png_is_not_a_pointer(tmp_path, monkeypatch):
+    dist = _minimal_dist(tmp_path, monkeypatch)
+    assert not exporting.is_lfs_pointer(dist / "assets" / "builtin" / "sprites" / "ship.png")

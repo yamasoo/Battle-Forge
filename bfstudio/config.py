@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-APP_VERSION = "0.3.3"
+APP_VERSION = "0.4.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8780
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
