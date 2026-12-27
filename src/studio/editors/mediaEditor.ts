@@ -18,6 +18,7 @@ import {
   uploadDiskSharedAsset,
 } from '../sharedLibrary';
 import {
+  AI_BRIGHTNESS_TONE_OPTIONS,
   AI_DARK_BG_OPTIONS,
   AI_PROMPT_ERA_OPTIONS,
   AI_PROMPT_STYLE_OPTIONS,
@@ -27,6 +28,8 @@ import {
   computeProjectAssetChecklist,
   generateProjectAssetsSpecMarkdown,
   inferAiPromptPresetFromPack,
+  recommendedBrightnessForKind,
+  type AiBrightnessToneKey,
   type AiPromptEraKey,
   type AiPromptStyleKey,
   type DarkBgToneKey,
@@ -145,6 +148,18 @@ interface LocalBgmTrack {
   url: string;
 }
 
+function findScrollParent(el: HTMLElement | null): HTMLElement | null {
+  let cur: HTMLElement | null = el;
+  while (cur) {
+    const oy = window.getComputedStyle(cur).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return document.scrollingElement as HTMLElement | null;
+}
+
 export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContext): void {
   const { pack, endpoints } = ctx;
   const previewPlayer = new BgmPlayer();
@@ -157,6 +172,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   let promptEra: AiPromptEraKey = inferredPrompt.era;
   let promptStyle: AiPromptStyleKey = inferredPrompt.style;
   let promptKind: MossAssetKind = 'portrait_4x4';
+  let promptBrightness: AiBrightnessToneKey = recommendedBrightnessForKind(promptKind);
   let promptDarkBg: DarkBgToneKey = 'dark_slate';
   let promptFocus = pack.strategic?.factions[0]?.name ?? '';
   let promptSourceMode: 'pack_commanders' | 'era_archetypes' =
@@ -185,6 +201,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   let asStatusText = '尚未載入（若本機有開 Audio Studio，可點右側按鈕載入曲庫）';
 
   const body = h('div');
+  const promptHost = h('div');
 
   const stopPreview = () => {
     previewPlayer.stop();
@@ -192,7 +209,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   };
 
   const paint = () => {
-    const scrollParent = (container.closest('.studio-main') as HTMLElement | null) ?? (document.scrollingElement as HTMLElement | null);
+    const scrollParent = findScrollParent(container);
     const savedScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY;
     clearChildren(body);
     const currentSkin: PresentationSkin = pack.presentation?.skin ?? 'default';
@@ -1041,19 +1058,25 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       ),
     );
 
-    // ── Section 5: AI Art Direct Generation Workstation (ComfyUI MOSS + JSON + LLM) ──
-    const builtMoss = buildMossStructuredPrompt({
-      pack,
-      kind: promptKind,
-      era: promptEra,
-      style: promptStyle,
-      darkBg: promptDarkBg,
-      focusLabel: promptFocus,
-      portraitSource: promptSourceMode,
-      factionFilter: promptFactionFilter,
-      onlyMissingPortraits: true,
-      batchIndex: promptBatchIndex,
-    });
+    // ── Section 5: AI Art Direct Generation Workstation (isolated in promptHost to prevent scroll jump) ──
+    const paintPromptSection = () => {
+      const scrollParent5 = findScrollParent(container);
+      const savedTop5 = scrollParent5 ? scrollParent5.scrollTop : window.scrollY;
+      clearChildren(promptHost);
+
+      const builtMoss = buildMossStructuredPrompt({
+        pack,
+        kind: promptKind,
+        era: promptEra,
+        style: promptStyle,
+        darkBg: promptDarkBg,
+        brightness: promptBrightness,
+        focusLabel: promptFocus,
+        portraitSource: promptSourceMode,
+        factionFilter: promptFactionFilter,
+        onlyMissingPortraits: true,
+        batchIndex: promptBatchIndex,
+      });
     const activeJsonText = customLlmJsonText ?? builtMoss.jsonText;
     const activeCompiledText = customLlmCompiledText ?? builtMoss.compiledPrompt;
     const displayPromptText = promptOutputView === 'json' ? activeJsonText : activeCompiledText;
@@ -1093,7 +1116,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       const reqText = promptFocus.trim() || `強化「${pack.strategic?.title || pack.rules.title}」的歷史服飾與光影細節`;
       llmRefining = true;
       comfyStatusMsg = '✨ 正在呼叫 LLM 依需求改寫 MOSS 結構化 JSON…';
-      paint();
+      paintPromptSection();
       try {
         const res = await fetch('./api/ai/llm-complete', {
           method: 'POST',
@@ -1125,7 +1148,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
         ctx.onToast('LLM 擴寫失敗，已保留程式直出 JSON');
       } finally {
         llmRefining = false;
-        paint();
+        paintPromptSection();
       }
     };
 
@@ -1133,7 +1156,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       comfyBusy = true;
       const started = Date.now();
       comfyStatusMsg = `⏳ 已送出至本機 ComfyUI（${endpoints.comfyUrl || 'http://127.0.0.1:8188'}），MOSS ${comfyQuality === 'turbo' ? '4-step Turbo' : '25-step 精修'} ${builtMoss.width}×${builtMoss.height} 繪製中…`;
-      paint();
+      paintPromptSection();
       const timer = window.setInterval(() => {
         if (!comfyBusy) return;
         const sec = Math.floor((Date.now() - started) / 1000);
@@ -1189,7 +1212,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       } finally {
         window.clearInterval(timer);
         comfyBusy = false;
-        paint();
+        paintPromptSection();
       }
     };
 
@@ -1395,8 +1418,9 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               className: 'select',
               onChange: (e: Event) => {
                 promptKind = (e.target as HTMLSelectElement).value as MossAssetKind;
+                promptBrightness = recommendedBrightnessForKind(promptKind);
                 resetCustomLlm();
-                paint();
+                paintPromptSection();
               },
             },
             ...MOSS_ASSET_KIND_OPTIONS.map((k) =>
@@ -1419,7 +1443,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               onChange: (e: Event) => {
                 promptEra = (e.target as HTMLSelectElement).value as AiPromptEraKey;
                 resetCustomLlm();
-                paint();
+                paintPromptSection();
               },
             },
             ...AI_PROMPT_ERA_OPTIONS.map((o) =>
@@ -1430,7 +1454,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
         h(
           'div',
           { className: 'field' },
-          h('label', null, '美術畫風'),
+          h('label', null, '美術畫風（10 種）'),
           h(
             'select',
             {
@@ -1438,7 +1462,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               onChange: (e: Event) => {
                 promptStyle = (e.target as HTMLSelectElement).value as AiPromptStyleKey;
                 resetCustomLlm();
-                paint();
+                paintPromptSection();
               },
             },
             ...AI_PROMPT_STYLE_OPTIONS.map((s) =>
@@ -1449,7 +1473,26 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
         h(
           'div',
           { className: 'field' },
-          h('label', null, '深色背景基底（預設深色優先）'),
+          h('label', null, '畫面明度／氛圍色調'),
+          h(
+            'select',
+            {
+              className: 'select',
+              onChange: (e: Event) => {
+                promptBrightness = (e.target as HTMLSelectElement).value as AiBrightnessToneKey;
+                resetCustomLlm();
+                paintPromptSection();
+              },
+            },
+            ...AI_BRIGHTNESS_TONE_OPTIONS.map((t) =>
+              h('option', { value: t.key, selected: t.key === promptBrightness ? true : undefined }, t.label),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '暗色背景基底（暗影／夜戰用）'),
           h(
             'select',
             {
@@ -1457,7 +1500,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               onChange: (e: Event) => {
                 promptDarkBg = (e.target as HTMLSelectElement).value as DarkBgToneKey;
                 resetCustomLlm();
-                paint();
+                paintPromptSection();
               },
             },
             ...AI_DARK_BG_OPTIONS.map((b) =>
@@ -1475,7 +1518,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               className: 'select',
               onChange: (e: Event) => {
                 comfyQuality = (e.target as HTMLSelectElement).value as 'turbo' | 'final';
-                paint();
+                paintPromptSection();
               },
             },
             h('option', { value: 'turbo', selected: comfyQuality === 'turbo' ? true : undefined }, '⚡ 4-step Turbo 速出（euler・cfg 1.0）'),
@@ -1493,7 +1536,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
             onChange: (e: Event) => {
               promptFocus = (e.target as HTMLInputElement).value;
               resetCustomLlm();
-              paint();
+              paintPromptSection();
             },
           }),
         ),
@@ -1525,7 +1568,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                   onChange: (e: Event) => {
                     promptSourceMode = (e.target as HTMLSelectElement).value as 'pack_commanders' | 'era_archetypes';
                     resetCustomLlm();
-                    paint();
+                    paintPromptSection();
                   },
                 },
                 h('option', { value: 'pack_commanders', selected: promptSourceMode === 'pack_commanders' ? true : undefined }, '依本專案缺頭像將領自動排格（切圖後可依序對號入座）'),
@@ -1543,7 +1586,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                           promptFactionFilter = v === 'all' ? 'all' : Number(v);
                           promptBatchIndex = 0;
                           resetCustomLlm();
-                          paint();
+                          paintPromptSection();
                         },
                       },
                       h('option', { value: 'all', selected: promptFactionFilter === 'all' ? true : undefined }, '全部勢力缺頭像將領'),
@@ -1561,7 +1604,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                               onChange: (e: Event) => {
                                 promptBatchIndex = Number((e.target as HTMLSelectElement).value) || 0;
                                 resetCustomLlm();
-                                paint();
+                                paintPromptSection();
                               },
                             },
                             ...Array.from({ length: batchCount }, (_, i) =>
@@ -1603,7 +1646,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
             className: `btn btn-sm ${promptOutputView === 'json' ? 'btn-primary' : ''}`,
             onClick: () => {
               promptOutputView = 'json';
-              paint();
+              paintPromptSection();
             },
           },
           '🧩 MOSS 結構化 JSON',
@@ -1615,7 +1658,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
             className: `btn btn-sm ${promptOutputView === 'compiled' ? 'btn-primary' : ''}`,
             onClick: () => {
               promptOutputView = 'compiled';
-              paint();
+              paintPromptSection();
             },
           },
           '⚡ compiled_prompt（單段精簡）',
@@ -1639,7 +1682,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                   className: 'btn btn-sm',
                   onClick: () => {
                     resetCustomLlm();
-                    paint();
+                    paintPromptSection();
                   },
                 },
                 '↺ 恢復程式直出 JSON',
@@ -1714,6 +1757,12 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       )),
       ...(previewResultBox ? [previewResultBox] : []),
     );
+      promptHost.append(promptCard);
+      if (scrollParent5 && savedTop5 > 0) {
+        scrollParent5.scrollTop = savedTop5;
+      }
+    };
+    paintPromptSection();
 
     // ── Section 6: Standalone Game Frontpage Packaging (Intro Splash / Title / Ending) ──
     const fp = pack.presentation?.frontpage ?? {};
@@ -1809,7 +1858,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       ),
     );
 
-    body.append(artCard, bgmCard, sfxCard, specCard, promptCard, frontpageCard);
+    body.append(artCard, bgmCard, sfxCard, specCard, promptHost, frontpageCard);
     if (scrollParent && savedScrollTop > 0) {
       scrollParent.scrollTop = savedScrollTop;
       requestAnimationFrame(() => {

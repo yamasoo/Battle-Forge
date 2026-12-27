@@ -176,7 +176,76 @@ export type AiPromptEraKey =
 
 export type AiPromptKind = 'portrait_3x3' | 'portrait_4x4' | 'portrait_single' | 'background_16x9';
 
-export type AiPromptStyleKey = 'koei_oil' | 'ink_oil' | 'retro_anime' | 'scifi_concept';
+export type AiPromptStyleKey =
+  | 'koei_oil'
+  | 'ink_oil'
+  | 'gongbi_scroll'
+  | 'ukiyoe_woodblock'
+  | 'european_baroque'
+  | 'retro_anime'
+  | 'modern_anime_cg'
+  | 'gritty_realism'
+  | 'vintage_engraving'
+  | 'scifi_concept';
+
+export type AiBrightnessToneKey =
+  | 'dark_cinematic'
+  | 'balanced_dusk'
+  | 'bright_daylight'
+  | 'moonlit_night';
+
+export const AI_BRIGHTNESS_TONE_OPTIONS: Array<{
+  key: AiBrightnessToneKey;
+  label: string;
+  lightingText: string;
+  mapToneText: string;
+  tacticalToneText: string;
+  cutinLightingText: string;
+  banBright: boolean;
+}> = [
+  {
+    key: 'dark_cinematic',
+    label: '🌑 深色暗影（頭像預設・深色 UI 百搭）',
+    lightingText: 'low-key warm lantern rim lighting, deep chiaroscuro shadows, rich contrast',
+    mapToneText: 'low-key dark aged tone with subtle warm bronze highlights so bright UI markers stand out cleanly',
+    tacticalToneText: 'moody dark overcast dusk lighting with clear readable terrain contours and muted low-key earth tones',
+    cutinLightingText: 'explosive fiery orange-gold rim lighting cutting through deep obsidian smoke and dark shadow',
+    banBright: true,
+  },
+  {
+    key: 'balanced_dusk',
+    label: '🌅 均衡黃昏／史詩中調（地圖／戰場推薦）',
+    lightingText: 'warm golden-hour directional lighting, balanced midtone clarity, soft atmospheric shadows',
+    mapToneText: 'warm medium-toned antique parchment and soft sepia ink relief, clearly legible mountains and rivers without harsh glare',
+    tacticalToneText: 'clear late-afternoon overcast sunlight with well-defined earth, grass, and river textures, balanced medium exposure',
+    cutinLightingText: 'dramatic golden-hour sunset and fiery battle smoke with strong midtone readability and dynamic highlights',
+    banBright: false,
+  },
+  {
+    key: 'bright_daylight',
+    label: '☀️ 明亮古卷／晴日白晝（經典光榮地圖感）',
+    lightingText: 'crisp natural daylight illumination, clear facial and armor detail, balanced sunlit highlights',
+    mapToneText: 'classic warm ivory-tan antique silk cartography in clear daylight, rich readable hand-painted topography and rivers',
+    tacticalToneText: 'bright clear daylight tactical terrain with distinct autumn plains, crisp rivers, and natural sunlit earth shadows',
+    cutinLightingText: 'vivid daylight battlefield atmosphere with blazing sunlit dust, crisp steel reflections, and dramatic clouds',
+    banBright: false,
+  },
+  {
+    key: 'moonlit_night',
+    label: '🌙 蒼藍夜戰／火光高反差（夜襲／星海／Cut-in）',
+    lightingText: 'cool silver moonlight paired with dramatic warm torchlight rim glow, deep midnight shadows',
+    mapToneText: 'deep midnight-indigo nocturnal war map with subtle silver-blue river sheen and faint lantern-lit terrain',
+    tacticalToneText: 'cool moonlit nocturnal battlefield with clear silver-blue terrain highlights and subtle distant campfire haze',
+    cutinLightingText: 'blazing orange-gold muzzle flashes and flying embers against a deep indigo-black moonlit night sky',
+    banBright: true,
+  },
+];
+
+export function recommendedBrightnessForKind(kind: MossAssetKind): AiBrightnessToneKey {
+  if (kind === 'portrait_4x4' || kind === 'portrait_3x3') return 'dark_cinematic';
+  if (kind === 'battle_cutin') return 'moonlit_night';
+  return 'balanced_dusk';
+}
 
 export const AI_PROMPT_ERA_OPTIONS: Array<{ key: AiPromptEraKey; label: string }> = [
   { key: 'late_ming', label: '明末／南明逐鹿（17 世紀東亞）' },
@@ -190,10 +259,16 @@ export const AI_PROMPT_ERA_OPTIONS: Array<{ key: AiPromptEraKey; label: string }
 ];
 
 export const AI_PROMPT_STYLE_OPTIONS: Array<{ key: AiPromptStyleKey; label: string }> = [
-  { key: 'koei_oil', label: '古典歷史油畫（光榮三國志風）' },
-  { key: 'ink_oil', label: '東方水墨×寫實油畫（明清史詩風）' },
-  { key: 'retro_anime', label: '80–90 年代賽璐璐動畫（銀英經典風）' },
-  { key: 'scifi_concept', label: '電影級科幻寫實概念美術' },
+  { key: 'koei_oil', label: '古典歷史油畫（光榮三國志／信長風）' },
+  { key: 'ink_oil', label: '東方水墨×寫實油畫（明清史詩厚塗）' },
+  { key: 'gongbi_scroll', label: '傳統工筆重彩國畫（古卷軸・礦物金粉）' },
+  { key: 'ukiyoe_woodblock', label: '日式浮世繪／戰國木版畫（粗墨線・版畫色塊）' },
+  { key: 'european_baroque', label: '歐洲巴洛克軍事油畫（古典戰爭名畫）' },
+  { key: 'retro_anime', label: '80–90 年代賽璐璐動畫（銀英經典 OVA 風）' },
+  { key: 'modern_anime_cg', label: '現代高精細日系戰棋 CG（厚塗精緻立繪）' },
+  { key: 'gritty_realism', label: '寫實電影劇照質感（戰地硝煙攝影風）' },
+  { key: 'vintage_engraving', label: '復古銅版畫／手繪羊皮紙兵棋輿圖' },
+  { key: 'scifi_concept', label: '電影級硬科幻概念美術（太空艦隊／機甲）' },
 ];
 
 const ERA_SUBJECTS: Record<AiPromptEraKey, { portrait: string; bg: string; lighting: string }> = {
@@ -248,10 +323,16 @@ const ERA_SUBJECTS: Record<AiPromptEraKey, { portrait: string; bg: string; light
 };
 
 const STYLE_PROMPTS: Record<AiPromptStyleKey, string> = {
-  koei_oil: 'Classic Koei historical strategy game painterly oil portrait style, rich brushwork',
-  ink_oil: 'Dramatic oil painting fused with traditional Chinese ink-wash portrait style, textured canvas',
-  retro_anime: 'Classic 1980s-1990s Japanese OVA anime cel-shaded style, clean crisp linework',
-  scifi_concept: 'Cinematic realistic sci-fi concept art painting style, sharp detail',
+  koei_oil: 'Classic Koei historical strategy game painterly oil portrait style, rich museum-grade brushwork',
+  ink_oil: 'Dramatic classical oil painting fused with traditional Chinese ink-wash (shuimo) brushwork, textured canvas impasto',
+  gongbi_scroll: 'Traditional Chinese Gongbi fine-brushwork mineral-pigment scroll painting, delicate ink linework, subtle gold leaf accents',
+  ukiyoe_woodblock: 'Traditional Japanese Ukiyo-e Sengoku woodblock print style, bold sumi-ink contours, layered mineral woodblock colors, washi paper grain',
+  european_baroque: '19th-century European Baroque and Romantic military history oil painting, Meissonier and Delacroix museum masterpiece brushwork',
+  retro_anime: 'Classic 1980s-1990s Japanese OVA anime cel-shaded style, clean hand-drawn linework, subtle film grain',
+  modern_anime_cg: 'High-detail modern Japanese tactical RPG key visual CG illustration, crisp painterly cel-blending, sharp ornate armor detail',
+  gritty_realism: 'Gritty historical cinema still frame, realistic weathered textures, natural film lens depth, raw authentic battlefield atmosphere',
+  vintage_engraving: 'Antique hand-tinted copperplate engraving and classic tabletop wargame parchment illustration, fine cross-hatching and muted sepia ink',
+  scifi_concept: 'Cinematic realistic hard sci-fi concept art painting style, sharp metallic detail, atmospheric lighting',
 };
 
 /** Infer the best default Era + Style preset from the active Battle-Forge DataPack. */
@@ -592,6 +673,7 @@ export function buildMossStructuredPrompt(opts: {
   era: AiPromptEraKey;
   style: AiPromptStyleKey;
   darkBg: DarkBgToneKey;
+  brightness?: AiBrightnessToneKey;
   focusLabel?: string;
   portraitSource?: 'pack_commanders' | 'era_archetypes';
   factionFilter?: number | 'all';
@@ -600,9 +682,11 @@ export function buildMossStructuredPrompt(opts: {
 }): MossPromptBuildResult {
   const kindMeta = MOSS_ASSET_KIND_OPTIONS.find((k) => k.key === opts.kind) ?? MOSS_ASSET_KIND_OPTIONS[0];
   const eraMeta = ERA_DETAIL_META[opts.era];
-  const eraShort = ERA_SUBJECTS[opts.era];
   const styleText = STYLE_PROMPTS[opts.style];
   const bgMeta = AI_DARK_BG_OPTIONS.find((b) => b.key === opts.darkBg) ?? AI_DARK_BG_OPTIONS[0];
+  const brightKey = opts.brightness ?? recommendedBrightnessForKind(opts.kind);
+  const brightMeta =
+    AI_BRIGHTNESS_TONE_OPTIONS.find((t) => t.key === brightKey) ?? AI_BRIGHTNESS_TONE_OPTIONS[0];
   const focus = (opts.focusLabel ?? '').trim();
 
   if (opts.kind === 'portrait_4x4' || opts.kind === 'portrait_3x3') {
@@ -698,13 +782,15 @@ export function buildMossStructuredPrompt(opts: {
       'no text, no names, no letters, no characters, no numbers, no labels, no watermarks, no logos',
       'no identical faces, no cloned features, no duplicated expressions',
       'no misaligned cells, no uneven borders, no overlapping panels',
-      'no bright white background, no neon background, no cluttered bright background',
+      ...(brightMeta.banBright
+        ? ['no bright white background, no neon background, no cluttered bright background']
+        : ['no harsh neon colors, no blown-out pure white background']),
     ];
     const compiledPrompt = [
       `A strictly aligned ${grid}x${grid} square grid of ${total} entirely distinct portraits from ${eraMeta.eraLabel}, centered head-and-shoulders bust portraits in ${total} equal square cells separated by thin uniform dark charcoal borders.`,
       focus ? `Special faction/theme focus: ${focus}.` : '',
       compiledRowSummaries.join(' '),
-      `${styleText}, ${eraShort.lighting}, ${bgMeta.promptText}. Strictly no text, no names, no numbers, no bright white background, no watermarks.`,
+      `${styleText}, ${brightMeta.lightingText}, ${bgMeta.promptText}. Strictly no text, no names, no numbers, no watermarks.`,
     ]
       .filter(Boolean)
       .join(' ');
@@ -723,9 +809,9 @@ export function buildMossStructuredPrompt(opts: {
       },
       style: {
         medium: styleText,
-        lighting: `${eraShort.lighting}, deep chiaroscuro rim light`,
+        lighting: brightMeta.lightingText,
         background: bgMeta.promptText,
-        texture: 'rich painterly brushwork, weathered material grain, dark low-key contrast',
+        texture: 'rich painterly brushwork, weathered material grain, crisp facial definition',
       },
       cell_specifications: cellSpecsByRow,
       constraints: { negative: negativeList },
@@ -749,15 +835,18 @@ export function buildMossStructuredPrompt(opts: {
   if (opts.kind === 'strategic_map') {
     const negativeList = [
       'no text, no Chinese characters, no English letters, no labels, no city names, no numbers, no legends',
-      'no bright white paper, no high contrast glare, no neon colors, no saturated greens',
+      ...(brightMeta.banBright
+        ? ['no bright white paper, no high contrast glare, no neon colors, no saturated greens']
+        : ['no harsh neon colors, no oversaturated modern graphics, no pitch-black unreadable shadows']),
       'no modern map pins, no arrows, no soldiers, no UI frames, no watermarks',
     ];
+    const mapBgBase = brightMeta.banBright ? bgMeta.promptText : brightMeta.mapToneText;
     const compiledPrompt = [
       `A top-down orthographic antique grand strategy war map background for ${eraMeta.eraLabel}, 16:9 widescreen.`,
-      `${bgMeta.promptText}, strictly low-contrast and desaturated dark tones so foreground game nodes and route lines remain clearly readable.`,
+      `${brightMeta.mapToneText}.`,
       `${eraMeta.mapTerrain}.`,
       focus ? `Regional focus: ${focus}.` : '',
-      `${styleText}, muted low-key candlelight atmosphere, subtle vignette around edges. Strictly no text, no labels, no city icons, no bright white paper, no watermarks.`,
+      `${styleText}, ${brightMeta.lightingText}, subtle vignette around edges. Strictly no text, no labels, no city icons, no watermarks.`,
     ]
       .filter(Boolean)
       .join(' ');
@@ -770,17 +859,17 @@ export function buildMossStructuredPrompt(opts: {
         aspect_ratio: '16:9 widescreen',
         resolution_hint: `${kindMeta.width}x${kindMeta.height}`,
         perspective: 'top-down flat cartographic map view, orthographic',
-        composition: 'broad unified widescreen map canvas with calm dark negative space for UI nodes and route lines, subtle vignette around edges',
+        composition: 'broad unified widescreen map canvas with balanced negative space for UI nodes and route lines, subtle vignette around edges',
       },
       style: {
         medium: `antique cartography blended with ${styleText}`,
-        lighting: 'muted low-key ambiance, darker corners, soft subtle metallic sheen',
-        background: bgMeta.promptText,
-        texture: 'aged scroll/chart grain, delicate low-contrast terrain contours',
+        lighting: brightMeta.lightingText,
+        background: mapBgBase,
+        texture: 'aged scroll/chart grain, crisp readable terrain contours',
       },
       map_elements: {
         terrain: eraMeta.mapTerrain,
-        tone_control: 'strictly low contrast and desaturated dark midtones so bright colored game icons and route lines stand out effortlessly',
+        tone_control: brightMeta.mapToneText,
         decorations: 'minimal antique compass rose tucked subtly in the lower-right corner, faint grid latitude lines',
       },
       constraints: { negative: negativeList },
@@ -804,13 +893,16 @@ export function buildMossStructuredPrompt(opts: {
     const negativeList = [
       'no soldiers, no horses, no ships, no cannons, no banners, no units, no people, no explosions in center',
       'no text, no labels, no grid numbers, no UI overlay, no watermarks',
-      'no bright sunny daylight, no neon green grass, no high-contrast clutter',
+      ...(brightMeta.banBright
+        ? ['no bright sunny daylight, no neon green grass, no high-contrast clutter']
+        : ['no pitch-black unreadable mud, no neon green grass, no isometric buildings blocking center']),
     ];
+    const tacBgBase = brightMeta.banBright ? bgMeta.promptText : brightMeta.tacticalToneText;
     const compiledPrompt = [
       `A high-angle top-down tactical wargame battlefield background set in ${eraMeta.eraLabel}, 16:9 widescreen.`,
       `${eraMeta.tacticalTerrain}.`,
       focus ? `Battlefield theme: ${focus}.` : '',
-      `${bgMeta.promptText}, overcast low-key dusk lighting, ${styleText}, strictly dark low-contrast palette so foreground army units and firing arcs pop clearly. No soldiers, no units, no text, no bright daylight, no watermarks.`,
+      `${brightMeta.tacticalToneText}, ${styleText}, clear readable terrain mat so foreground army units and firing arcs remain distinct. No soldiers, no units, no text, no watermarks.`,
     ]
       .filter(Boolean)
       .join(' ');
@@ -827,13 +919,13 @@ export function buildMossStructuredPrompt(opts: {
       },
       style: {
         medium: `painterly historical wargame terrain mat, ${styleText}`,
-        lighting: 'overcast dusk storm lighting, faint distant haze at edges, deep muted shadows',
-        background: bgMeta.promptText,
-        texture: 'rich matte brushwork, subtle atmospheric mist wisps',
+        lighting: brightMeta.lightingText,
+        background: tacBgBase,
+        texture: 'rich matte brushwork, clearly readable earth and vegetation detail',
       },
       terrain_details: {
         overview: eraMeta.tacticalTerrain,
-        tone_control: 'clean uncluttered dark central surface for troop formations and firing range arcs',
+        tone_control: brightMeta.tacticalToneText,
       },
       constraints: { negative: negativeList },
       compiled_prompt: compiledPrompt,
@@ -855,14 +947,16 @@ export function buildMossStructuredPrompt(opts: {
   // battle_cutin (21:9)
   const negativeList = [
     'no text, no calligraphy, no Chinese characters, no sound effect words, no borders, no UI bars, no watermarks',
-    'no bright white background, no daytime blue sky, no modern artifacts',
+    ...(brightMeta.banBright
+      ? ['no bright white background, no daytime blue sky, no modern artifacts']
+      : ['no flat empty white background, no modern artifacts']),
   ];
   const compiledPrompt = [
     `A dramatic 21:9 ultra-wide cinematic battle cut-in illustration for ${eraMeta.eraLabel}.`,
     `Dynamic low-angle diagonal action thrusting left to right: ${eraMeta.cutinFocal}.`,
     `${eraMeta.cutinSupport}.`,
     focus ? `Specific action/unit focus: ${focus}.` : '',
-    `${styleText}, explosive warm rim light cutting through ${bgMeta.promptText}, heavy dark vignette fading into black at left and right edges. No text, no UI, no bright white background, no watermarks.`,
+    `${styleText}, ${brightMeta.cutinLightingText}, ${brightMeta.banBright ? bgMeta.promptText : 'rich atmospheric depth'}, subtle vignette at left and right edges. No text, no UI, no watermarks.`,
   ]
     .filter(Boolean)
     .join(' ');
@@ -875,12 +969,12 @@ export function buildMossStructuredPrompt(opts: {
       aspect_ratio: '21:9 ultra-wide cinematic banner',
       resolution_hint: `${kindMeta.width}x${kindMeta.height}`,
       perspective: 'dynamic low-angle three-quarter cinematic action shot',
-      composition: 'panoramic diagonal forward-thrusting action from left to right, heavy dark vignette fading into black at left and right edges',
+      composition: 'panoramic diagonal forward-thrusting action from left to right, subtle dark vignette fading at left and right edges',
     },
     style: {
       medium: styleText,
-      lighting: 'explosive fiery rim lighting illuminating dark smoke against pitch-dark sky',
-      background: bgMeta.promptText,
+      lighting: brightMeta.cutinLightingText,
+      background: brightMeta.banBright ? bgMeta.promptText : 'atmospheric battle sky and billowing smoke',
       texture: 'bold impasto sparks, glowing embers, dramatic motion contrast',
     },
     subject_details: {
