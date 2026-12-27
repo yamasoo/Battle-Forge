@@ -470,3 +470,87 @@ export function applySharedCommanderToPack(pack: DataPack, item: SharedCommander
   pack.commanders = { ...(pack.commanders ?? {}), [copy.id]: copy };
   return copy;
 }
+
+/**
+ * Auto-hydrate a DataPack (especially read-only built-in templates) with matching
+ * local disk shared assets (`local/shared-assets/`) by inferred era & BGM profile.
+ * Never mutates tracked repo defaults on disk — runs purely in-memory at load time.
+ */
+export function hydratePackWithDiskSharedAssets(
+  pack: DataPack,
+  diskItems: DiskSharedAssetRecord[],
+): { backgrounds: number; bgm: number; portraits: number } {
+  const stats = { backgrounds: 0, bgm: 0, portraits: 0 };
+  if (!diskItems || diskItems.length === 0) return stats;
+
+  const titleBlob = `${pack.rules.title} ${pack.rules.subtitle ?? ''} ${pack.strategic?.title ?? ''}`.toLowerCase();
+  const eraTags: string[] = [];
+  if (/明|南明|清|崇禎|弘光|鄭成功/.test(titleBlob)) eraTags.push('late_ming');
+  else if (/三國|赤壁|魏|蜀|吳/.test(titleBlob)) eraTags.push('three_kingdoms');
+  else if (pack.presentation?.skin === 'space-opera' || /銀英|帝國|同盟|羅嚴克拉姆|logh/.test(titleBlob)) {
+    if (/同盟|楊威利|alliance/.test(titleBlob)) eraTags.push('logh_alliance', 'logh_empire');
+    else eraTags.push('logh_empire', 'logh_alliance');
+  } else if (pack.rules.domain === 'naval') eraTags.push('naval_dreadnought');
+  else if (pack.rules.domain === 'space') eraTags.push('scifi_space', 'logh_empire');
+  else eraTags.push('napoleonic', 'medieval', 'three_kingdoms');
+
+  const hasAnyTag = (item: DiskSharedAssetRecord, wanted: string[]): boolean => {
+    const tags = (item.tags ?? []).map((t) => t.toLowerCase());
+    return wanted.some((w) => tags.includes(w.toLowerCase()));
+  };
+
+  // 1. Backgrounds: bind matching tactical_bg / strategic_map if current default is missing or built-in SVG
+  const bgs = diskItems.filter((i) => i.category === 'backgrounds');
+  const curDefaultBgId = pack.presentation?.backgrounds?.default;
+  const curDefaultBg = curDefaultBgId ? pack.assets?.[curDefaultBgId] : undefined;
+  const isDefaultBuiltInArt = !curDefaultBg || curDefaultBgId?.startsWith('bg_nebula_') || curDefaultBgId?.startsWith('art_');
+
+  if (isDefaultBuiltInArt) {
+    const tacMatch =
+      bgs.find((b) => hasAnyTag(b, eraTags) && hasAnyTag(b, ['tactical_bg'])) ??
+      bgs.find((b) => hasAnyTag(b, eraTags) && !hasAnyTag(b, ['cutin']));
+    if (tacMatch) {
+      applySharedBackgroundToPack(pack, tacMatch, 'default');
+      stats.backgrounds += 1;
+    }
+  }
+  if (pack.strategic) {
+    const hasCustomStratMap = pack.strategic.assets?.some((a) => a.kind === 'strategy_map' && a.path);
+    if (!hasCustomStratMap) {
+      const stratMatch = bgs.find((b) => hasAnyTag(b, eraTags) && hasAnyTag(b, ['strategic_map']));
+      if (stratMatch) {
+        pack.strategic.assets = [
+          ...(pack.strategic.assets ?? []),
+          { id: `shared_map_${stratMatch.id}`, kind: 'strategy_map', path: stratMatch.uri, localOnly: true },
+        ];
+        stats.backgrounds += 1;
+      }
+    }
+  }
+
+  // 2. BGM: bind matching ACE-Step 1.5 / shared BGMs by profile & slot for any unbound slots
+  const bgms = diskItems.filter((i) => i.category === 'bgm');
+  const profileId = pack.presentation?.bgmProfile || (pack.rules.domain === 'naval' ? 'naval_march' : pack.rules.domain === 'space' ? 'scifi_ambient' : 'eastern_war');
+  const slots: BgmSlot[] = ['menu', 'deploy', 'battle', 'climax', 'victory', 'defeat'];
+  for (const slot of slots) {
+    const existingId = pack.presentation?.bgm?.[slot];
+    if (existingId && pack.assets?.[existingId]) continue;
+    const match =
+      bgms.find((m) => hasAnyTag(m, [profileId]) && hasAnyTag(m, [slot])) ??
+      bgms.find((m) => hasAnyTag(m, eraTags) && hasAnyTag(m, [slot]));
+    if (match) {
+      applySharedBgmToPack(pack, match, slot);
+      stats.bgm += 1;
+    }
+  }
+
+  // 3. Strategic commander portraits: fill missing portraits using era-matched pooled portraits
+  if (pack.strategic && pack.strategic.commanders.length > 0) {
+    const portraits = diskItems.filter((i) => i.category === 'portraits' && hasAnyTag(i, eraTags));
+    if (portraits.length > 0) {
+      stats.portraits += autoAssignSharedPortraitsToPack(pack, portraits, 'all');
+    }
+  }
+
+  return stats;
+}

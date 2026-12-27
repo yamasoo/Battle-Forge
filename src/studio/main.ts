@@ -35,6 +35,11 @@ import { renderRulesEditor } from './editors/rulesEditor';
 import { renderScenariosEditor } from './editors/scenariosEditor';
 import { renderSetupWizard } from './editors/setupWizard';
 import { renderSharedLibraryEditor } from './editors/sharedLibraryEditor';
+import {
+  fetchDiskSharedAssets,
+  hydratePackWithDiskSharedAssets,
+  type DiskSharedAssetRecord,
+} from './sharedLibrary';
 import { renderStrategicEditor, type StrategicSubTab } from './editors/strategicEditor';
 import { findPublicExportViolations } from '../logh3/rules';
 import { findStrategicExportViolations } from '../strategy/pack';
@@ -94,6 +99,7 @@ function bootstrapStudio(): void {
 
   let activeProjectId: string = loadActiveProjectId();
   let pack: DataPack = loadProjectPack(activeProjectId);
+  let diskSharedCache: DiskSharedAssetRecord[] = [];
   let currentDomain: DomainId = pack.rules.domain;
   let previewScenarioId = pack.scenarios[0]?.id ?? '';
   let editingUnitId = Object.keys(pack.templates)[0] ?? '';
@@ -102,6 +108,14 @@ function bootstrapStudio(): void {
   let newProjFormOpen = false;
   let newProjName = '';
   let newProjPreset: NewProjectPreset = 'space_opera_land';
+
+  const applyBuiltInSharedHydration = () => {
+    if (!isBuiltInProjectId(activeProjectId) || diskSharedCache.length === 0) return;
+    const res = hydratePackWithDiskSharedAssets(pack, diskSharedCache);
+    if (res.backgrounds > 0 || res.bgm > 0 || res.portraits > 0) {
+      savePackOverride(pack.rules.domain, pack);
+    }
+  };
 
   const syncFromPack = () => {
     currentDomain = pack.rules.domain;
@@ -118,6 +132,7 @@ function bootstrapStudio(): void {
       activeProjectId = nextId;
       saveActiveProjectId(activeProjectId);
       pack = loadProjectPack(activeProjectId);
+      applyBuiltInSharedHydration();
       savePackOverride(pack.rules.domain, pack);
       syncFromPack();
       refreshProjectPicker();
@@ -2447,6 +2462,28 @@ function bootstrapStudio(): void {
 
   window.addEventListener('hashchange', renderCurrentRoute);
   renderCurrentRoute();
+
+  // Auto-hydrate read-only built-in projects with matching local disk shared assets (backgrounds / BGM / portraits)
+  if (typeof fetch === 'function' && window.location.protocol.startsWith('http')) {
+    void fetchDiskSharedAssets()
+      .then((items) => {
+        if (!items || items.length === 0) return;
+        diskSharedCache = items;
+        if (isBuiltInProjectId(activeProjectId)) {
+          const res = hydratePackWithDiskSharedAssets(pack, diskSharedCache);
+          if (res.backgrounds > 0 || res.bgm > 0 || res.portraits > 0) {
+            savePackOverride(pack.rules.domain, pack);
+            jobs.record(
+              '自動載入全區共用素材',
+              'ok',
+              `已為內建專案配對 ${res.backgrounds} 背景・${res.bgm} BGM・${res.portraits} 頭像`,
+            );
+            renderCurrentRoute();
+          }
+        }
+      })
+      .catch(() => undefined);
+  }
 
   // Probe local Studio Python server if launched via start-studio.bat
   if (typeof fetch === 'function' && window.location.protocol.startsWith('http')) {

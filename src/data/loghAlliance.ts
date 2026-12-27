@@ -688,31 +688,31 @@ const LOGH_SCENARIOS: ScenarioConfig[] = [
       {
         id: 'astarte_retreat',
         kind: 'escort',
-        label: '突破封鎖，護送第 2 艦隊核心抵達右下方躍遷宙域',
+        label: '突破帝國南翼封鎖，護送第 2 艦隊核心抵達東南方躍遷宙域',
         faction: 'blue',
         unitTag: 'retreat_core',
-        x: 4050,
-        y: 2960,
+        x: 3550,
+        y: 3120,
         radius: 360,
       },
       { id: 'astarte_elim', kind: 'eliminate', label: '擊潰敵方主力艦隊' },
     ],
     units: [
-      // Blue: 6 divisions (6,000 ships), centered around x=1500..2150, y=1260..2940
-      { id: 'b1', name: '第 2 艦隊旗艦帕特羅克洛斯分隊', faction: 'blue', templateId: 'alliance_heavy_div', divisionId: 'b_core', divisionName: '第 2 艦隊核心', x: 1700, y: 2100, angleDeg: 0, stanceId: 'circular', tag: 'retreat_core', commanderId: 'cmd_patrichev' },
-      { id: 'b2', name: '第 2 艦隊左翼分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_core', divisionName: '第 2 艦隊核心', x: 1850, y: 1680, angleDeg: 5, stanceId: 'square_line', commanderId: 'cmd_avg_alliance' },
-      { id: 'b3', name: '第 2 艦隊右翼分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_core', divisionName: '第 2 艦隊核心', x: 1850, y: 2520, angleDeg: -5, stanceId: 'square_line', commanderId: 'cmd_avg_alliance' },
-      { id: 'b4', name: '機動游擊先遣分隊', faction: 'blue', templateId: 'alliance_fast_div', divisionId: 'b_flank', divisionName: '側翼反擊群', x: 2050, y: 1260, angleDeg: 14, stanceId: 'spindle', commanderId: 'cmd_fischer' },
-      { id: 'b5', name: '第 2 艦隊空母支援分隊', faction: 'blue', templateId: 'alliance_carrier_div', divisionId: 'b_flank', divisionName: '側翼反擊群', x: 1450, y: 2680, angleDeg: 0, stanceId: 'echelon', commanderId: 'cmd_avg_alliance' },
-      { id: 'b6', name: '殿後警戒分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_core', divisionName: '第 2 艦隊核心', x: 2120, y: 2100, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_avg_alliance' },
-      // Red: 7 divisions (7,000 ships), centered around x=4100..4920, y=1260..2940
-      { id: 'r1', name: '布倫希爾德本隊', faction: 'red', templateId: 'empire_heavy_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 4460, y: 2100, angleDeg: 180, stanceId: 'spindle', commanderId: 'cmd_kircheis' },
-      { id: 'r2', name: '帝國右前衛分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 4120, y: 1700, angleDeg: 175, stanceId: 'spindle', commanderId: 'cmd_avg_empire' },
-      { id: 'r3', name: '帝國左前衛分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 4120, y: 2500, angleDeg: 185, stanceId: 'spindle', commanderId: 'cmd_avg_empire' },
-      { id: 'r4', name: '梅克林格分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_wing', divisionName: '帝國翼衛群', x: 4520, y: 1260, angleDeg: 170, stanceId: 'crane_wing', commanderId: 'cmd_mecklinger' },
-      { id: 'r5', name: '法倫海特突擊分隊', faction: 'red', templateId: 'empire_lancer_div', divisionId: 'r_wing', divisionName: '帝國翼衛群', x: 4520, y: 2940, angleDeg: 190, stanceId: 'spindle', commanderId: 'cmd_fahrenheit' },
-      { id: 'r6', name: '帝國第 6 分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 4880, y: 1840, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
-      { id: 'r7', name: '帝國第 7 分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 4880, y: 2360, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
+      // Blue: 6 divisions (6,000 ships), centered around x=1850..2520, y=1260..2940
+      { id: 'b1', name: '第 2 艦隊旗艦帕特羅克洛斯分隊', faction: 'blue', templateId: 'alliance_heavy_div', divisionId: 'b_core', divisionName: '第 2 艦隊核心', x: 2050, y: 2100, angleDeg: 0, stanceId: 'circular', tag: 'retreat_core', commanderId: 'cmd_patrichev' },
+      { id: 'b2', name: '第 2 艦隊左翼分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_core', divisionName: '第 2 艦隊核心', x: 2220, y: 1680, angleDeg: 5, stanceId: 'square_line', commanderId: 'cmd_avg_alliance' },
+      { id: 'b3', name: '第 2 艦隊右翼分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_core', divisionName: '第 2 艦隊核心', x: 2220, y: 2520, angleDeg: -5, stanceId: 'square_line', commanderId: 'cmd_avg_alliance' },
+      { id: 'b4', name: '機動游擊先遣分隊', faction: 'blue', templateId: 'alliance_fast_div', divisionId: 'b_flank', divisionName: '側翼反擊群', x: 2420, y: 1260, angleDeg: 14, stanceId: 'spindle', commanderId: 'cmd_fischer' },
+      { id: 'b5', name: '第 2 艦隊空母支援分隊', faction: 'blue', templateId: 'alliance_carrier_div', divisionId: 'b_flank', divisionName: '側翼反擊群', x: 1820, y: 2680, angleDeg: 0, stanceId: 'echelon', commanderId: 'cmd_avg_alliance' },
+      { id: 'b6', name: '殿後警戒分隊', faction: 'blue', templateId: 'alliance_line_div', divisionId: 'b_core', divisionName: '第 2 艦隊核心', x: 2500, y: 2100, angleDeg: 0, stanceId: 'square_line', commanderId: 'cmd_avg_alliance' },
+      // Red: 7 divisions (7,000 ships), centered around x=3820..4600, y=1260..2940
+      { id: 'r1', name: '布倫希爾德本隊', faction: 'red', templateId: 'empire_heavy_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 4160, y: 2100, angleDeg: 180, stanceId: 'spindle', commanderId: 'cmd_kircheis' },
+      { id: 'r2', name: '帝國右前衛分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 3820, y: 1700, angleDeg: 175, stanceId: 'spindle', commanderId: 'cmd_avg_empire' },
+      { id: 'r3', name: '帝國左前衛分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 3820, y: 2500, angleDeg: 185, stanceId: 'spindle', commanderId: 'cmd_avg_empire' },
+      { id: 'r4', name: '梅克林格分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_wing', divisionName: '帝國翼衛群', x: 4220, y: 1260, angleDeg: 170, stanceId: 'crane_wing', commanderId: 'cmd_mecklinger' },
+      { id: 'r5', name: '法倫海特突擊分隊', faction: 'red', templateId: 'empire_lancer_div', divisionId: 'r_wing', divisionName: '帝國翼衛群', x: 4220, y: 2940, angleDeg: 190, stanceId: 'spindle', commanderId: 'cmd_fahrenheit' },
+      { id: 'r6', name: '帝國第 6 分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 4580, y: 1840, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
+      { id: 'r7', name: '帝國第 7 分隊', faction: 'red', templateId: 'empire_line_div', divisionId: 'r_main', divisionName: '羅嚴克拉姆本隊', x: 4580, y: 2360, angleDeg: 180, stanceId: 'square_line', commanderId: 'cmd_avg_empire' },
     ],
   },
 
@@ -726,20 +726,20 @@ const LOGH_SCENARIOS: ScenarioConfig[] = [
     domain: 'land',
     fleetCommanders: { blue: 'cmd_yang', red: 'cmd_kircheis' },
     terrain: [
-      { id: 'amr_nebula_n', kind: 'forest', x: 3200, y: 1120, rx: 360, ry: 260 },
-      { id: 'amr_nebula_s', kind: 'forest', x: 3200, y: 3080, rx: 360, ry: 260 },
+      { id: 'amr_nebula_n', kind: 'nebula', x: 3200, y: 1120, rx: 360, ry: 260 },
+      { id: 'amr_nebula_s', kind: 'nebula', x: 3200, y: 3080, rx: 360, ry: 260 },
     ],
     timeLimitSec: 420,
     objectives: [
       {
         id: 'amr_hold',
         kind: 'hold_point',
-        label: '死守亞姆立札撤退航道咽喉（45 秒）',
+        label: '進駐並死守亞姆立札中央撤退航道咽喉（55 秒）',
         faction: 'blue',
-        x: 2650,
+        x: 3150,
         y: 2100,
         radius: 360,
-        holdSec: 45,
+        holdSec: 55,
       },
       { id: 'amr_elim', kind: 'eliminate', label: '擊退帝國追擊艦隊' },
     ],
@@ -813,7 +813,7 @@ const LOGH_SCENARIOS: ScenarioConfig[] = [
     domain: 'land',
     fleetCommanders: { blue: 'cmd_yang', red: 'cmd_reinhard' },
     terrain: [
-      { id: 'verm_corona', kind: 'hill', x: 3200, y: 1320, rx: 320, ry: 220 },
+      { id: 'verm_corona', kind: 'nebula', x: 3200, y: 1320, rx: 320, ry: 220 },
     ],
     timeLimitSec: 480,
     objectives: [
@@ -857,22 +857,22 @@ const LOGH_SCENARIOS: ScenarioConfig[] = [
     domain: 'land',
     fleetCommanders: { blue: 'cmd_yang', red: 'cmd_reinhard' },
     terrain: [
-      { id: 'corr_wall_n1', kind: 'forest', x: 2950, y: 1120, rx: 320, ry: 260 },
-      { id: 'corr_wall_n2', kind: 'forest', x: 3650, y: 1120, rx: 320, ry: 260 },
-      { id: 'corr_wall_s1', kind: 'forest', x: 2950, y: 3080, rx: 320, ry: 260 },
-      { id: 'corr_wall_s2', kind: 'forest', x: 3650, y: 3080, rx: 320, ry: 260 },
+      { id: 'corr_wall_n1', kind: 'asteroid', x: 2950, y: 1120, rx: 320, ry: 260 },
+      { id: 'corr_wall_n2', kind: 'asteroid', x: 3650, y: 1120, rx: 320, ry: 260 },
+      { id: 'corr_wall_s1', kind: 'asteroid', x: 2950, y: 3080, rx: 320, ry: 260 },
+      { id: 'corr_wall_s2', kind: 'asteroid', x: 3650, y: 3080, rx: 320, ry: 260 },
     ],
     timeLimitSec: 480,
     objectives: [
       {
         id: 'corr_hold',
         kind: 'hold_point',
-        label: '死守伊謝爾倫迴廊出口（50 秒）',
+        label: '搶佔並死守伊謝爾倫迴廊中央咽喉（60 秒）',
         faction: 'blue',
-        x: 2620,
+        x: 3180,
         y: 2100,
         radius: 340,
-        holdSec: 50,
+        holdSec: 60,
       },
       { id: 'corr_flag', kind: 'destroy_flagship', label: '擊破帝國進攻旗艦迫使停戰' },
     ],
@@ -915,7 +915,7 @@ const LOGH_SCENARIOS: ScenarioConfig[] = [
     domain: 'land',
     fleetCommanders: { blue: 'cmd_yang', red: 'cmd_avg_empire' },
     terrain: [
-      { id: 'is7_fort', kind: 'hill', x: 4650, y: 2100, rx: 320, ry: 320 },
+      { id: 'is7_fort', kind: 'asteroid', x: 4650, y: 2100, rx: 320, ry: 320 },
     ],
     timeLimitSec: 420,
     objectives: [
@@ -946,11 +946,11 @@ const LOGH_SCENARIOS: ScenarioConfig[] = [
     domain: 'land',
     fleetCommanders: { blue: 'cmd_yang', red: 'cmd_muller' },
     terrain: [
-      { id: 'is8_shield', kind: 'hill', x: 2450, y: 2100, rx: 340, ry: 340 },
+      { id: 'is8_shield', kind: 'nebula', x: 2450, y: 2100, rx: 340, ry: 340 },
     ],
     timeLimitSec: 450,
     objectives: [
-      { id: 'is8_hold', kind: 'hold_point', label: '死守伊謝爾倫要塞防線（45 秒）', faction: 'blue', x: 2650, y: 2100, radius: 360, holdSec: 45 },
+      { id: 'is8_hold', kind: 'hold_point', label: '爭奪並死守伊謝爾倫中央防線（55 秒）', faction: 'blue', x: 3220, y: 2100, radius: 360, holdSec: 55 },
       { id: 'is8_flag', kind: 'destroy_flagship', label: '擊破禿鷹之城進攻艦隊旗艦' },
     ],
     units: [
@@ -984,7 +984,7 @@ const LOGH_SCENARIOS: ScenarioConfig[] = [
     ],
     timeLimitSec: 450,
     objectives: [
-      { id: 'ma_hold', kind: 'hold_point', label: '死守馬爾・亞迪特防線（50 秒）', faction: 'blue', x: 2550, y: 2100, radius: 360, holdSec: 50 },
+      { id: 'ma_hold', kind: 'hold_point', label: '爭奪並死守馬爾・亞迪特中央防線（60 秒）', faction: 'blue', x: 3220, y: 2100, radius: 360, holdSec: 60 },
       { id: 'ma_flag', kind: 'destroy_flagship', label: '反擊擊破帝國前鋒旗艦' },
     ],
     units: [
@@ -1030,7 +1030,7 @@ export function buildLoghAlliancePack(): DataPack {
     engageRangeRatio: 0.68,
     exponentialHitFalloff: 1.75,
     overlapBrawlEnabled: true,
-    timePaceScale: 0.28,
+    timePaceScale: 0.62,
     speedPresets: [0.5, 1, 2, 4],
     defaultVisionRange: UNIT_LEN * 22,
     camera: {
