@@ -1,3 +1,4 @@
+import { getStudioStorage } from './storageBackend';
 import type {
   AssetRef,
   AssetSource,
@@ -93,7 +94,7 @@ function makeSharedId(prefix: string, seed: string): string {
 
 export function loadSharedLibrary(storage?: Pick<Storage, 'getItem'> | null): SharedAssetLibrary {
   try {
-    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+    const store = storage ?? getStudioStorage();
     const raw = store?.getItem(SHARED_LIB_KEY);
     if (!raw) return emptySharedLibrary();
     const parsed = JSON.parse(raw) as Partial<SharedAssetLibrary>;
@@ -115,7 +116,7 @@ export function saveSharedLibrary(
   storage?: Pick<Storage, 'setItem'> | null,
 ): { ok: boolean; error?: string } {
   try {
-    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+    const store = storage ?? getStudioStorage();
     store?.setItem(SHARED_LIB_KEY, JSON.stringify(lib));
     return { ok: true };
   } catch (err) {

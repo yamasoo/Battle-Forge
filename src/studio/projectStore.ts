@@ -2,6 +2,7 @@ import { getDataPack } from '../data';
 import { buildLoghAlliancePack } from '../data/loghAlliance';
 import { THREE_KINGDOMS_STRATEGIC_PACK } from '../data/threeKingdomsStrategic';
 import { buildBuiltinBgmAssets } from '../audio/builtinBgm';
+import { getStudioStorage } from './storageBackend';
 import {
   cloneDataPack,
   CURRENT_PACK_FORMAT_VERSION,
@@ -57,7 +58,7 @@ type BuiltInProjectKey = keyof typeof BUILTIN_IDS;
 
 function getStorage(storage?: Storage | null): Storage | null {
   if (storage) return storage;
-  return typeof localStorage !== 'undefined' ? localStorage : null;
+  return getStudioStorage();
 }
 
 

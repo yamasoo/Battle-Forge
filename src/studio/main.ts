@@ -9,6 +9,8 @@ import { findStrategicExportViolations } from '../strategy/pack';
 import type { DataPack, DomainId } from '../types';
 import { clearChildren, h } from '../ui/dom';
 import { installApiTimeouts } from './apiTimeout';
+import { initIdbStorage, setStorageErrorHandler, type StorageInitResult } from '../app/storageInit';
+import { setStudioStorage } from './storageBackend';
 import { renderCampaignsEditor } from './editors/campaignsEditor';
 import { renderCommandersEditor } from './editors/commandersEditor';
 import { renderDeploymentEditor } from './editors/deploymentEditor';
@@ -68,6 +70,8 @@ function studioToast(msg: string): void {
   document.body.appendChild(el);
   window.setTimeout(() => el.remove(), 2200);
 }
+
+let storageInit: StorageInitResult = { store: null, migrated: 0 };
 
 function bootstrapStudio(): void {
   const root = document.getElementById('studio-app');
@@ -525,6 +529,18 @@ function bootstrapStudio(): void {
   syncNavForCurrentProject();
 
   const jobs = new StudioJobsPanel(shell.panelEl);
+  if (storageInit.store) {
+    if (storageInit.migrated > 0) {
+      jobs.record('專案儲存位置', 'ok', `已把 ${storageInit.migrated} 筆專案資料從 localStorage（約 5 MB 上限）搬到 IndexedDB，容量不再受 5 MB 限制。`);
+    }
+  } else if (storageInit.fallbackReason) {
+    jobs.record('專案儲存位置', 'err', `無法使用 IndexedDB（${storageInit.fallbackReason}），暫時改用 localStorage，容量約 5 MB。`);
+  }
+  setStorageErrorHandler((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    jobs.record('本機儲存（IndexedDB）', 'err', msg);
+    showSaveErrorBanner(describeSaveError(msg));
+  });
   if (migratedLegacy.length > 0) {
     jobs.record(
       '整理舊版內建範本存檔',
@@ -1315,4 +1331,19 @@ function bootstrapStudio(): void {
 }
 
 installApiTimeouts();
-bootstrapStudio();
+// Projects live in IndexedDB (no ~5 MB localStorage limit). Open it, move any projects still in
+// localStorage, then start the Studio. If IndexedDB is unavailable, Studio uses localStorage.
+void initIdbStorage({ migrate: true }).then((res) => {
+  if (res.store) {
+    setStudioStorage(res.store);
+    const store = res.store;
+    // Writes are batched; push them out when the tab is hidden or closed.
+    const flushNow = () => void store.flush().catch(() => undefined);
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    });
+  }
+  storageInit = res;
+  bootstrapStudio();
+});

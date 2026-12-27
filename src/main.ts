@@ -36,6 +36,7 @@ import { mountLogh3CampaignView } from './logh3/ui/campaignApp';
 import { mountLogh3TacticalView } from './logh3/ui/tacticalApp';
 import { mountGenericStrategicCampaignView } from './strategy/ui/genericCampaignApp';
 import { readStudioPreviewAudio } from './app/previewAudio';
+import { initIdbStorage } from './app/storageInit';
 import type {
   CampaignChapterSpec,
   CampaignSpec,
@@ -919,4 +920,5 @@ function bootstrap(): void {
   }
 }
 
-bootstrap();
+// Read the latest preview pack from IndexedDB (written by Studio) before starting.
+void initIdbStorage({ migrate: false }).finally(bootstrap);
