@@ -1308,7 +1308,9 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
     def api_comfy_status(req: SingleServiceRequest) -> JSONResponse:
         try:
             base = validate_loopback_url(req.baseUrl)
-            stats = _http_get_json(f"{base}/system_stats", timeout=3.0)
+            ok, stats, err = _http_get_json_loopback(base, "/system_stats", timeout=3.0)
+            if not ok:
+                return JSONResponse({"ok": False, "detail": f"無法連線本機 ComfyUI：{err}"}, status_code=502)
             sys_info = stats.get("system", {}) if isinstance(stats, dict) else {}
             return JSONResponse(
                 {
@@ -1438,11 +1440,14 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
         img_meta: dict[str, Any] | None = None
         while time.time() < deadline:
             time.sleep(0.8)
-            try:
-                hist = _http_get_json(f"{base}/history/{urllib.parse.quote(prompt_id, safe='')}", timeout=5.0)
-            except Exception:
+            ok_hist, hist, _ = _http_get_json_loopback(
+                base,
+                f"/history/{urllib.parse.quote(prompt_id, safe='')}",
+                timeout=5.0,
+            )
+            if not ok_hist or not isinstance(hist, dict):
                 continue
-            entry = hist.get(prompt_id) if isinstance(hist, dict) else None
+            entry = hist.get(prompt_id)
             if not isinstance(entry, dict):
                 continue
             status = entry.get("status") if isinstance(entry.get("status"), dict) else {}
@@ -1454,6 +1459,11 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
             outputs = entry.get("outputs") if isinstance(entry.get("outputs"), dict) else {}
             save_out = outputs.get("10") if isinstance(outputs.get("10"), dict) else {}
             imgs = save_out.get("images") if isinstance(save_out.get("images"), list) else []
+            if not imgs:
+                for node_out in outputs.values():
+                    if isinstance(node_out, dict) and isinstance(node_out.get("images"), list) and node_out["images"]:
+                        imgs = node_out["images"]
+                        break
             if imgs and isinstance(imgs[0], dict):
                 img_meta = imgs[0]
                 break

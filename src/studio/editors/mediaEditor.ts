@@ -170,6 +170,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   let comfyQuality: 'turbo' | 'final' = 'turbo';
   let comfyBusy = false;
   let comfyStatusMsg = '';
+  let comfyStatusEl: HTMLElement | null = null;
   let comfyGenerated: {
     kind: MossAssetKind;
     dataUri: string;
@@ -191,6 +192,8 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   };
 
   const paint = () => {
+    const scrollParent = (container.closest('.studio-main') as HTMLElement | null) ?? (document.scrollingElement as HTMLElement | null);
+    const savedScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY;
     clearChildren(body);
     const currentSkin: PresentationSkin = pack.presentation?.skin ?? 'default';
     const bgAssetId = pack.presentation?.backgrounds?.[bgTargetKey];
@@ -1135,8 +1138,10 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
         if (!comfyBusy) return;
         const sec = Math.floor((Date.now() - started) / 1000);
         comfyStatusMsg = `⏳ ComfyUI MOSS 繪製中（+${sec}s，${builtMoss.width}×${builtMoss.height}・首次載入模型約需 20–40 秒）…`;
-        paint();
-      }, 2000);
+        if (comfyStatusEl) {
+          comfyStatusEl.textContent = comfyStatusMsg;
+        }
+      }, 1000);
 
       try {
         const res = await fetch('./api/integrations/comfy-generate', {
@@ -1546,33 +1551,43 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                         h('option', { value: String(f.id), selected: promptFactionFilter === f.id ? true : undefined }, `僅「${f.name}」`),
                       ),
                     ),
-                    h(
-                      'select',
-                      {
-                        className: 'select',
-                        style: { width: 'auto' },
-                        onChange: (e: Event) => {
-                          promptBatchIndex = Number((e.target as HTMLSelectElement).value) || 0;
-                          resetCustomLlm();
-                          paint();
-                        },
-                      },
-                      ...Array.from({ length: batchCount }, (_, i) =>
-                        h(
-                          'option',
-                          { value: String(i), selected: promptBatchIndex === i ? true : undefined },
-                          `第 ${i + 1} 批（#${i * perBatch + 1}–#${Math.min(totalCmdsForFilter, (i + 1) * perBatch)}）`,
-                        ),
-                      ),
-                    ),
-                    h(
-                      'span',
-                      { className: 'studio-muted' },
-                      `本批對位 ${builtMoss.matchedCommanders.length} 位：${builtMoss.matchedCommanders
-                        .slice(0, 6)
-                        .map((c) => c.name)
-                        .join('、')}${builtMoss.matchedCommanders.length > 6 ? '…' : ''}`,
-                    ),
+                    ...(totalCmdsForFilter > 0
+                      ? [
+                          h(
+                            'select',
+                            {
+                              className: 'select',
+                              style: { width: 'auto' },
+                              onChange: (e: Event) => {
+                                promptBatchIndex = Number((e.target as HTMLSelectElement).value) || 0;
+                                resetCustomLlm();
+                                paint();
+                              },
+                            },
+                            ...Array.from({ length: batchCount }, (_, i) =>
+                              h(
+                                'option',
+                                { value: String(i), selected: promptBatchIndex === i ? true : undefined },
+                                `第 ${i + 1} 批（#${i * perBatch + 1}–#${Math.min(totalCmdsForFilter, (i + 1) * perBatch)}）`,
+                              ),
+                            ),
+                          ),
+                          h(
+                            'span',
+                            { className: 'studio-muted' },
+                            `本批對位 ${builtMoss.matchedCommanders.length} 位：${builtMoss.matchedCommanders
+                              .slice(0, 6)
+                              .map((c) => c.name)
+                              .join('、')}${builtMoss.matchedCommanders.length > 6 ? '…' : ''}`,
+                          ),
+                        ]
+                      : [
+                          h(
+                            'span',
+                            { className: 'studio-muted' },
+                            '此篩選下全部將領皆已有頭像，將自動改以時代原型產出通用頭像',
+                          ),
+                        ]),
                   ]
                 : []),
             ),
@@ -1684,18 +1699,19 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
         ),
         h('a', { className: 'btn btn-sm', href: '#/shared' }, '🌐 前往全區共用素材庫'),
       ),
-      ...(comfyStatusMsg
-        ? [
-            h(
-              'div',
-              {
-                className: 'studio-muted',
-                style: { marginTop: '8px', fontSize: '12px', fontWeight: '600' },
-              },
-              comfyStatusMsg,
-            ),
-          ]
-        : []),
+      (comfyStatusEl = h(
+        'div',
+        {
+          className: 'studio-muted',
+          style: {
+            marginTop: '8px',
+            fontSize: '12px',
+            fontWeight: '600',
+            display: comfyStatusMsg ? 'block' : 'none',
+          },
+        },
+        comfyStatusMsg,
+      )),
       ...(previewResultBox ? [previewResultBox] : []),
     );
 
@@ -1794,6 +1810,12 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
     );
 
     body.append(artCard, bgmCard, sfxCard, specCard, promptCard, frontpageCard);
+    if (scrollParent && savedScrollTop > 0) {
+      scrollParent.scrollTop = savedScrollTop;
+      requestAnimationFrame(() => {
+        scrollParent.scrollTop = savedScrollTop;
+      });
+    }
   };
 
   paint();
