@@ -17,6 +17,7 @@ describe('Stage D: TX Suite Cross-Service Integrations', () => {
       vnUrl: 'http://127.0.0.1:7866',
       asUrl: 'http://127.0.0.1:8030',
       csUrl: 'http://127.0.0.1:8020',
+      comfyUrl: 'http://127.0.0.1:8188',
     });
     expect(parseStudioHash('#/catalog')).toBe('catalog');
   });

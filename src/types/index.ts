@@ -129,6 +129,8 @@ export interface FormationEntity {
   divisionId: string;
   divisionName: string;
   divisionRoleIndex: number; // 0 = flagship / lead, 1..N = subordinates
+  /** +1: slots extend to the flagship's right (default); -1: mirrored to its left, set at spawn from the deployment layout. */
+  divisionHandedness?: 1 | -1;
   alive: boolean;
   routing: boolean;
   /** Seconds left in the wavering countdown before a land unit breaks; 0 = steady. */

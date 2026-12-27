@@ -35,6 +35,10 @@ CONFIG_FILE = STUDIO_DIR / "llm_config.json"
 
 KEYRING_SERVICE = "battle-forge-studio"
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# Fallback env vars must look like an API-key variable, so a provider record can never be
+# pointed at unrelated secrets on the machine (e.g. GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY).
+_KEY_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,62}_API_KEY$")
+_PROVIDER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
 
 DEFAULT_LLM_PROVIDERS: list[dict[str, Any]] = [
     {
@@ -194,6 +198,8 @@ def _keyring_delete(provider_id: str) -> None:
 
 
 def _resolve_effective_key(provider: dict[str, Any]) -> tuple[str, str]:
+    if provider.get("adHoc"):
+        return "", "none"
     pid = str(provider.get("id") or "").strip()
     # 1. Project-scoped OS Keyring (highest priority, isolated to battle-forge-studio)
     if pid:
@@ -202,12 +208,12 @@ def _resolve_effective_key(provider: dict[str, Any]) -> tuple[str, str]:
             return kr_val, f"keyring:{KEYRING_SERVICE}"
     # 2. Project-scoped environment variable (e.g. BF_LLM_GEMINI_API_KEY)
     proj_env = _project_env_name(pid)
-    proj_val = (os.environ.get(proj_env) or "").strip()
+    proj_val = (os.environ.get(proj_env) or "").strip() if pid else ""
     if proj_val:
         return proj_val, f"env:{proj_env}"
     # 3. Optional generic fallback env (e.g. GEMINI_API_KEY) if configured
     env_name = str(provider.get("keyEnv") or "").strip()
-    if env_name:
+    if env_name and _KEY_ENV_RE.match(env_name):
         env_val = (os.environ.get(env_name) or "").strip()
         if env_val:
             return env_val, f"env:{env_name}"
@@ -273,6 +279,14 @@ def upsert_llm_provider(payload: dict[str, Any], set_active: bool = False) -> di
     pid = str(payload.get("id") or "").strip()
     if not pid:
         raise HTTPException(status_code=400, detail="缺少供應商 id")
+    if not _PROVIDER_ID_RE.match(pid):
+        raise HTTPException(status_code=400, detail="供應商 id 只能使用英數字、底線、點與連字號（最多 48 字）")
+    key_env = str(payload.get("keyEnv") or "").strip()
+    if key_env and not _KEY_ENV_RE.match(key_env):
+        raise HTTPException(
+            status_code=400,
+            detail="備援環境變數名稱必須是大寫並以 _API_KEY 結尾（例如 OPENAI_API_KEY）",
+        )
     ptype = str(payload.get("type") or "openai").strip().lower()
     if ptype not in {"openai", "gemini", "anthropic"}:
         raise HTTPException(status_code=400, detail=f"不支援的協定類型：{ptype}")
@@ -293,7 +307,7 @@ def upsert_llm_provider(payload: dict[str, Any], set_active: bool = False) -> di
         "type": ptype,
         "baseUrl": base_url,
         "model": str(payload.get("model") or "").strip(),
-        "keyEnv": str(payload.get("keyEnv") or "").strip(),
+        "keyEnv": key_env,
         "temperature": float(payload.get("temperature") if payload.get("temperature") is not None else 0.4),
     }
     if existing is not None:
@@ -331,24 +345,37 @@ def delete_llm_provider(provider_id: str) -> dict[str, Any]:
 
 
 def resolve_provider(provider_id: str | None = None, base_url_override: str | None = None, model_override: str | None = None) -> dict[str, Any]:
+    """Return the provider record to call.
+
+    A saved provider always keeps its own baseUrl: its API key must only ever travel to the
+    endpoint the user configured in Settings. A request-level `baseUrl` is honoured only for an
+    ad-hoc endpoint (no saved record), and such endpoints never receive a stored key.
+    """
     cfg = load_llm_config()
-    target_id = (provider_id or "").strip() or cfg["activeId"]
-    found = next((p for p in cfg["providers"] if p.get("id") == target_id), None)
+    override = (base_url_override or "").strip()
+    target_id = (provider_id or "").strip()
+    if not target_id and not override:
+        target_id = cfg["activeId"]
+    found = next((p for p in cfg["providers"] if p.get("id") == target_id), None) if target_id else None
     if found:
         prov = dict(found)
+        if override and override.rstrip("/") != str(prov.get("baseUrl") or "").rstrip("/"):
+            raise HTTPException(
+                status_code=400,
+                detail="已儲存的 LLM 供應商不可在請求中改寫 API 位址；請到設定頁修改，或改用臨時端點",
+            )
     else:
         prov = {
-            "id": target_id or "ad_hoc",
+            "id": "",  # empty id => no keyring / project env lookup
             "name": "臨時端點",
             "type": "openai",
-            "baseUrl": base_url_override or "http://127.0.0.1:8020/v1",
+            "baseUrl": override or "http://127.0.0.1:8020/v1",
             "model": model_override or "local-model",
             "keyEnv": "",
             "temperature": 0.4,
             "apiKey": "",
+            "adHoc": True,
         }
-    if base_url_override and base_url_override.strip():
-        prov["baseUrl"] = base_url_override.strip()
     if model_override and model_override.strip():
         prov["model"] = model_override.strip()
     return prov
@@ -394,7 +421,8 @@ def call_llm_provider(
         if not api_key:
             raise RuntimeError("Google Gemini API 缺少 API Key（請於設定頁填入或設定環境變數 GEMINI_API_KEY）")
         model_path = model if model.startswith("models/") else f"models/{model}"
-        url = f"{base}/{model_path}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
+        # Send the key as a header (not ?key=) so it never lands in URLs, logs or error text.
+        url = f"{base}/{model_path}:generateContent"
         gen_cfg: dict[str, Any] = {"temperature": temp}
         if json_mode:
             gen_cfg["responseMimeType"] = "application/json"
@@ -403,7 +431,7 @@ def call_llm_provider(
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": gen_cfg,
         }
-        raw = _post_json(url, payload, {}, timeout)
+        raw = _post_json(url, payload, {"x-goog-api-key": api_key}, timeout)
         candidates = raw.get("candidates") or []
         parts = (((candidates[0] or {}).get("content") or {}).get("parts") or []) if candidates else []
         text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))

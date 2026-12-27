@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import html as html_lib
 import concurrent.futures
 import io
 import json
@@ -16,6 +17,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,6 +48,8 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8780
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 WATCHDOG_SECONDS = 180
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+MAX_UPLOAD_BYTES = 35 * 1024 * 1024
 
 ROOT_DIR = Path(__file__).resolve().parent
 DIST_DIR = ROOT_DIR / "dist"
@@ -181,6 +185,7 @@ def default_suite_endpoints() -> dict[str, str]:
         "vnUrl": (os.environ.get("T2VN_URL") or "http://127.0.0.1:7866").strip().rstrip("/"),
         "asUrl": (os.environ.get("AS_URL") or "http://127.0.0.1:8030").strip().rstrip("/"),
         "csUrl": (os.environ.get("CS_URL") or "http://127.0.0.1:8020").strip().rstrip("/"),
+        "comfyUrl": (os.environ.get("COMFY_URL") or "http://127.0.0.1:8188").strip().rstrip("/"),
     }
 
 
@@ -305,12 +310,61 @@ def _safe_json_for_script(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
 
 
+def _is_within(target: Path, root: Path) -> bool:
+    """True when `target` (already resolved) sits inside `root`.
+
+    Uses Path.is_relative_to instead of a string prefix test, which would wrongly accept a
+    sibling folder such as `shared-assets-evil/` for the root `shared-assets/`.
+    """
+    try:
+        return target.is_relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _host_without_port(raw: str) -> str:
+    raw = (raw or "").strip().lower()
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[1:end] if end > 0 else raw
+    return raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+
+
+def _is_loopback_origin(origin: str) -> bool:
+    if not origin or origin == "null":
+        # `null` comes from file:// pages and sandboxed frames; treat it as foreign.
+        return False
+    parsed = urllib.parse.urlparse(origin)
+    return parsed.scheme in {"http", "https"} and (parsed.hostname or "").lower() in ALLOWED_LOOPBACK_HOSTS
+
+
+def _range_response(request: Request, content: bytes, ctype: str, extra_headers: dict[str, str] | None = None) -> Response:
+    """Serve `content` honouring a single `bytes=start-end` Range header (needed for audio seeking)."""
+    out_headers = {"Accept-Ranges": "bytes", **(extra_headers or {})}
+    range_hdr = request.headers.get("range")
+    total = len(content)
+    if range_hdr and range_hdr.startswith("bytes=") and total > 0:
+        m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
+        if m:
+            start_s, end_s = m.group(1), m.group(2)
+            if not start_s and end_s:
+                # Suffix range: last N bytes
+                start = max(0, total - int(end_s))
+                end = total - 1
+            else:
+                start = max(0, min(int(start_s) if start_s else 0, total - 1))
+                end = max(start, min(int(end_s) if end_s else total - 1, total - 1))
+            out_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+            return Response(content=content[start : end + 1], status_code=206, media_type=ctype, headers=out_headers)
+    return Response(content=content, status_code=200, media_type=ctype, headers=out_headers)
+
+
 def _resolve_dist_asset(rel_ref: str) -> Path:
     rel = rel_ref.lstrip("./")
     if "studio" in Path(rel).name.lower():
         raise HTTPException(status_code=500, detail="Refused to bundle Studio asset into Runtime export.")
     path = (DIST_DIR / rel).resolve()
-    if not str(path).startswith(str(DIST_DIR.resolve())) or not path.is_file():
+    if not _is_within(path, DIST_DIR) or not path.is_file():
         raise HTTPException(status_code=503, detail=f"Missing built Runtime asset: {rel}")
     return path
 
@@ -445,7 +499,7 @@ def _inline_local_as_audio_assets(pack: dict[str, Any], max_bytes: int = 30 * 10
 def _resolve_local_bgm_file(rel_path: str) -> Path:
     root = LOCAL_BGM_DIR.resolve()
     target = (root / rel_path.lstrip("/\\")).resolve()
-    if not str(target).startswith(str(root)) or not target.is_file():
+    if not _is_within(target, root) or not target.is_file():
         raise HTTPException(status_code=404, detail="Local BGM file not found")
     return target
 
@@ -490,7 +544,7 @@ def _ext_for_mime(mime: str, label: str) -> str:
 def _resolve_shared_asset_file(rel_path: str) -> Path:
     root = SHARED_ASSETS_DIR.resolve()
     target = (root / rel_path.lstrip("/\\")).resolve()
-    if not str(target).startswith(str(root)) or not target.is_file():
+    if not _is_within(target, root) or not target.is_file():
         raise HTTPException(status_code=404, detail="Shared asset file not found")
     return target
 
@@ -530,17 +584,20 @@ def _save_shared_asset_to_disk(category: str, label: str, data_uri: str, tags: l
     if not data_uri.startswith("data:") or "," not in data_uri:
         raise HTTPException(status_code=400, detail="Expected base64 data: URI")
     header, b64_part = data_uri.split(",", 1)
-    mime_hint = header[5:].split(";", 1)[0].strip() if header.startswith("data:") else ""
+    # Reject oversized payloads before decoding (base64 inflates by ~4/3).
+    if len(b64_part) * 3 // 4 > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Asset exceeds 35 MB limit")
     try:
-        raw = base64.b64decode(b64_part)
+        raw = base64.b64decode(b64_part, validate=False)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid base64 payload: {exc}") from exc
-    if len(raw) > 35 * 1024 * 1024:
+    if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Asset exceeds 35 MB limit")
 
-    mime = _detect_shared_mime(raw, label, mime_hint)
+    # Detect type from the bytes and file name only; the client-supplied data: URI type is not trusted.
+    mime = _detect_shared_mime(raw, label, None)
     ext = _ext_for_mime(mime, label)
-    item_id = f"disk_{category[:3]}_{int(time.time() * 1000)}_{len(raw) % 9973:04d}"
+    item_id = f"disk_{category[:3]}_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
     cat_dir = SHARED_ASSETS_DIR / category
     cat_dir.mkdir(parents=True, exist_ok=True)
     rel = f"{category}/{item_id}{ext}"
@@ -600,13 +657,91 @@ def list_local_bgm_tracks() -> list[dict[str, Any]]:
     return tracks
 
 
+_BUILTIN_PREFIXES = ("./assets/builtin/", "assets/builtin/", "/assets/builtin/")
+PUBLIC_DIR = ROOT_DIR / "public"
+
+
+def _builtin_rel(uri: str) -> str | None:
+    """Return `builtin/...` sub-path for a bundled built-in asset URI, else None."""
+    clean = uri.split("?", 1)[0].split("#", 1)[0]
+    for prefix in _BUILTIN_PREFIXES:
+        if clean.startswith(prefix):
+            return "builtin/" + urllib.parse.unquote(clean[len(prefix):])
+    return None
+
+
+def _resolve_builtin_file(rel: str) -> Path | None:
+    """Find a built-in asset in dist/assets (after build) or public/assets (source)."""
+    for base in (DIST_DIR / "assets", PUBLIC_DIR / "assets"):
+        target = (base / rel).resolve()
+        if _is_within(target, base) and target.is_file():
+            return target
+    return None
+
+
+def _walk_strings(obj: Any, fn) -> Any:
+    """Return a copy of `obj` with every string passed through `fn`."""
+    if isinstance(obj, dict):
+        return {k: _walk_strings(v, fn) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_walk_strings(v, fn) for v in obj]
+    if isinstance(obj, str):
+        return fn(obj)
+    return obj
+
+
+def collect_builtin_asset_refs(pack: dict[str, Any]) -> dict[str, Path]:
+    """Map every built-in asset sub-path the pack references to its file on disk."""
+    found: dict[str, Path] = {}
+
+    def _visit(value: str) -> str:
+        rel = _builtin_rel(value)
+        if rel and rel not in found:
+            fp = _resolve_builtin_file(rel)
+            if fp is not None:
+                found[rel] = fp
+        return value
+
+    _walk_strings(pack, _visit)
+    return found
+
+
+def _mime_for_builtin(fp: Path, raw: bytes) -> str:
+    suffix = fp.suffix.lower()
+    if suffix in {".png", ".jpg", ".jpeg", ".webp", ".svg"}:
+        return _detect_shared_mime(raw, fp.name)
+    return _detect_audio_mime(raw, fp.name, None)
+
+
+def inline_builtin_assets(pack: dict[str, Any], max_bytes: int = 30 * 1024 * 1024) -> dict[str, Any]:
+    """Replace built-in asset URIs with data: URIs so a single-file HTML plays from file://."""
+    refs = collect_builtin_asset_refs(pack)
+    if not refs:
+        return pack
+    cache: dict[str, str] = {}
+
+    def _swap(value: str) -> str:
+        rel = _builtin_rel(value)
+        if not rel or rel not in refs:
+            return value
+        if rel not in cache:
+            fp = refs[rel]
+            raw = fp.read_bytes()
+            if len(raw) > max_bytes:
+                return value
+            cache[rel] = f"data:{_mime_for_builtin(fp, raw)};base64,{base64.b64encode(raw).decode('ascii')}"
+        return cache[rel]
+
+    return _walk_strings(pack, _swap)
+
+
 def build_single_file_html(pack: dict[str, Any]) -> str:
     """Inline pure-Runtime dist/index.html + CSS + JS chunks + embedded pack into one double-clickable file:// HTML."""
     index_path = DIST_DIR / "index.html"
     if not index_path.is_file():
         raise HTTPException(status_code=503, detail="dist/index.html not found. Run npm.cmd run build first.")
 
-    export_pack = _inline_local_as_audio_assets(pack)
+    export_pack = inline_builtin_assets(_inline_local_as_audio_assets(pack))
     html = index_path.read_text(encoding="utf-8")
 
     # 1. Inline stylesheets referenced by index.html
@@ -662,7 +797,8 @@ def build_single_file_html(pack: dict[str, Any]) -> str:
     campaigns = pack.get("campaigns") or []
     camp_title = campaigns[0].get("title") if campaigns and isinstance(campaigns[0], dict) else None
     title = str(camp_title or pack.get("rules", {}).get("title") or "Battle-Forge")
-    html = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", html, count=1, flags=re.S)
+    safe_title = html_lib.escape(title, quote=True)
+    html = re.sub(r"<title>.*?</title>", lambda _m: f"<title>{safe_title}</title>", html, count=1, flags=re.S)
     return html
 
 
@@ -711,7 +847,9 @@ def build_portable_folder_zip(pack: dict[str, Any]) -> bytes:
             detail="dist/index.html 尚未建置，請先執行 npm.cmd run build 後再匯出可攜版。",
         )
 
-    clean_pack = _sanitize_pack_for_portable_export(pack)
+    # Studio-only URLs (./api/shared-assets, ./api/local-bgm, Audio Studio proxy) do not exist in
+    # the portable server, so inline them like the single-file export does.
+    clean_pack = _inline_local_as_audio_assets(_sanitize_pack_for_portable_export(pack))
     title = str(
         (clean_pack.get("strategic") or {}).get("title")
         or f"Battle-Forge ({(clean_pack.get('rules') or {}).get('domain', 'game')})"
@@ -719,7 +857,8 @@ def build_portable_folder_zip(pack: dict[str, Any]) -> bytes:
     pack_json_safe = json.dumps(clean_pack, ensure_ascii=False).replace("</", "<\\/")
 
     raw_html = index_path.read_text(encoding="utf-8")
-    raw_html = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", raw_html, count=1, flags=re.S)
+    safe_title = html_lib.escape(title, quote=True)
+    raw_html = re.sub(r"<title>.*?</title>", lambda _m: f"<title>{safe_title}</title>", raw_html, count=1, flags=re.S)
     boot_script = (
         "<script>"
         "window.__BF_RELEASE_MODE__=true;"
@@ -803,6 +942,10 @@ def build_portable_folder_zip(pack: dict[str, Any]) -> bytes:
             if f.name.startswith("studio-"):
                 continue
             zf.write(f, arcname=f"www/assets/{f.name}")
+        # Built-in art / BGM live in dist/assets/builtin/<kind>/ sub-folders: copy only the files
+        # this pack actually references (copying all of them would add ~70 MB).
+        for rel, fp in sorted(collect_builtin_asset_refs(clean_pack).items()):
+            zf.write(fp, arcname=f"www/assets/{rel}")
         zf.writestr("serve.py", serve_py.encode("utf-8"))
         zf.writestr("啟動遊戲.bat", bat_text.encode("utf-8"))
         zf.writestr("README.txt", readme_text.encode("utf-8"))
@@ -812,6 +955,29 @@ def build_portable_folder_zip(pack: dict[str, Any]) -> bytes:
 
 def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
     app = FastAPI(title="Battle-Forge Studio", version=APP_VERSION)
+
+    @app.middleware("http")
+    async def loopback_guard(request: Request, call_next):
+        """Block DNS-rebinding and cross-site requests.
+
+        Binding to 127.0.0.1 is not enough: a malicious page can re-point its own domain at
+        127.0.0.1, after which the browser treats it as same-origin. Checking the Host header
+        defeats that, and checking Origin / Sec-Fetch-Site on state-changing requests stops
+        other sites from driving the API (e.g. spending or leaking stored LLM keys).
+        """
+        host_hdr = _host_without_port(request.headers.get("host", ""))
+        if host_hdr not in ALLOWED_LOOPBACK_HOSTS:
+            return JSONResponse({"ok": False, "detail": "Invalid Host header (loopback only)."}, status_code=400)
+        if request.method.upper() not in _SAFE_METHODS:
+            origin = request.headers.get("origin")
+            if origin is not None and not _is_loopback_origin(origin):
+                return JSONResponse({"ok": False, "detail": "Cross-origin request refused."}, status_code=403)
+            if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+                return JSONResponse({"ok": False, "detail": "Cross-site request refused."}, status_code=403)
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
 
     @app.get("/api/health")
     def api_health() -> JSONResponse:
@@ -1235,7 +1401,7 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
                 rel = str(it.get("relativePath") or "")
                 if rel:
                     fp = (SHARED_ASSETS_DIR / rel).resolve()
-                    if str(fp).startswith(str(SHARED_ASSETS_DIR.resolve())) and fp.is_file():
+                    if _is_within(fp, SHARED_ASSETS_DIR) and fp.is_file():
                         try:
                             fp.unlink()
                         except OSError:
@@ -1251,36 +1417,19 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
         fp = _resolve_shared_asset_file(path)
         content = fp.read_bytes()
         ctype = _detect_shared_mime(content, fp.name)
-        range_hdr = request.headers.get("range")
-        out_headers = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=3600"}
-        if range_hdr and range_hdr.startswith("bytes="):
-            m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
-            total = len(content)
-            if m and total > 0:
-                start_s, end_s = m.group(1), m.group(2)
-                start = max(0, min(int(start_s) if start_s else 0, total - 1))
-                end = max(start, min(int(end_s) if end_s else total - 1, total - 1))
-                out_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-                return Response(content=content[start : end + 1], status_code=206, media_type=ctype, headers=out_headers)
-        return Response(content=content, status_code=200, media_type=ctype, headers=out_headers)
+        return _range_response(
+            request,
+            content,
+            ctype,
+            {"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"},
+        )
 
     @app.get("/api/local-bgm/file")
     def api_local_bgm_file(request: Request, path: str = Query(...)) -> Response:
         fp = _resolve_local_bgm_file(path)
         content = fp.read_bytes()
         ctype = _detect_audio_mime(content, fp.name, None)
-        range_hdr = request.headers.get("range")
-        out_headers = {"Accept-Ranges": "bytes"}
-        if range_hdr and range_hdr.startswith("bytes="):
-            m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
-            total = len(content)
-            if m and total > 0:
-                start_s, end_s = m.group(1), m.group(2)
-                start = max(0, min(int(start_s) if start_s else 0, total - 1))
-                end = max(start, min(int(end_s) if end_s else total - 1, total - 1))
-                out_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-                return Response(content=content[start : end + 1], status_code=206, media_type=ctype, headers=out_headers)
-        return Response(content=content, status_code=200, media_type=ctype, headers=out_headers)
+        return _range_response(request, content, ctype, {"X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/integrations/as-audio")
     def api_integrations_as_audio(
@@ -1304,22 +1453,8 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
                         out_headers["Content-Range"] = cr
                     return Response(content=content, status_code=206, media_type=ctype, headers=out_headers)
 
-                # If browser requested a byte range (common for large FLAC files) and upstream returned full 200,
-                # slice it locally as 206 Partial Content so HTMLAudioElement seeks & plays smoothly.
-                if range_hdr and range_hdr.startswith("bytes="):
-                    m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
-                    total = len(content)
-                    if m and total > 0:
-                        start_s, end_s = m.group(1), m.group(2)
-                        start = int(start_s) if start_s else 0
-                        end = int(end_s) if end_s else total - 1
-                        start = max(0, min(start, total - 1))
-                        end = max(start, min(end, total - 1))
-                        chunk = content[start : end + 1]
-                        out_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-                        return Response(content=chunk, status_code=206, media_type=ctype, headers=out_headers)
-
-                return Response(content=content, status_code=200, media_type=ctype, headers=out_headers)
+                # Upstream returned the full file: slice locally so HTMLAudioElement can seek.
+                return _range_response(request, content, ctype)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Audio Studio stream unavailable: {exc}") from exc
 

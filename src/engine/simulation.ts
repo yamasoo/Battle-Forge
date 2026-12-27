@@ -18,7 +18,7 @@ import type {
 import { CombatEventBus, VisualCueBus } from './eventBus';
 import { computeSteeringIntent, pickBestTarget } from './ai';
 import { resolveUnitState, tryFireWeapons, updateProjectiles, type CombatContext } from './combat';
-import { getDivisionFlagship, getDivisionFormationLabel } from './division';
+import { assignDivisionSlotsByLayout, getDivisionFlagship, getDivisionFormationLabel } from './division';
 import { clamp, dist, headingTo, SeededRng } from './math';
 import {
   applySkillToModifiers,
@@ -126,6 +126,7 @@ export class BattleSimulation {
 
     const divCounter = new Map<string, number>();
     this.entities = scenario.units.map((u) => this.createEntity(u, divCounter));
+    assignDivisionSlotsByLayout(this.entities, this.pack.rules.divisionSpacing);
 
     const { blueTotal, redTotal } = this.getCounts();
     this.contested = blueTotal > 0 && redTotal > 0;
