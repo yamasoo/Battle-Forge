@@ -1059,3 +1059,28 @@ html, body, #studio-app {
     scroll-behavior: auto !important;
   }
 }
+
+/* Sticky banner shown while the latest edit could not be saved. */
+.save-error-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 170;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  max-width: min(860px, calc(100vw - 24px));
+  padding: 10px 14px;
+  border-radius: var(--radius-lg, 10px);
+  border: 1px solid #b45309;
+  background: #fff7ed;
+  color: #7c2d12;
+  box-shadow: var(--shadow-2);
+  font-size: 13px;
+}
+[data-theme='dark'] .save-error-banner {
+  background: #3b1d0b;
+  color: #fed7aa;
+}

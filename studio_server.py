@@ -43,7 +43,7 @@ from llm_providers import (
 )
 from update_check import check_for_updates
 
-APP_VERSION = "0.3.2"
+APP_VERSION = "0.3.3"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8780
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -733,6 +733,83 @@ def inline_builtin_assets(pack: dict[str, Any], max_bytes: int = 30 * 1024 * 102
         return cache[rel]
 
     return _walk_strings(pack, _swap)
+
+
+def export_preflight(pack: dict[str, Any]) -> dict[str, Any]:
+    """Look at every asset URL in `pack` before exporting and say what will (not) make it.
+
+    Returns an estimate of the inlined size plus lists of references that will be missing in
+    the exported game: built-in files that do not exist, Studio-only URLs whose file is gone,
+    Audio Studio streams (need that service running), and external web links (need internet).
+    """
+    seen: set[str] = set()
+    report: dict[str, Any] = {
+        "estimatedBytes": 0,
+        "inlined": 0,
+        "missing": [],
+        "needsService": [],
+        "external": [],
+        "localOnlyStripped": 0,
+    }
+
+    def _add_size(n: int) -> None:
+        report["estimatedBytes"] += n * 4 // 3  # base64 in the single-file HTML
+
+    def _visit(value: str) -> str:
+        if value in seen:
+            return value
+        seen.add(value)
+        rel = _builtin_rel(value)
+        if rel:
+            fp = _resolve_builtin_file(rel)
+            if fp is None:
+                report["missing"].append(value)
+            else:
+                report["inlined"] += 1
+                _add_size(fp.stat().st_size)
+            return value
+        for prefix, resolver in (
+            ("./api/shared-assets/file?", _resolve_shared_asset_file),
+            ("./api/local-bgm/file?", _resolve_local_bgm_file),
+        ):
+            if value.startswith(prefix):
+                path = (urllib.parse.parse_qs(urllib.parse.urlparse(value).query).get("path") or [""])[0]
+                try:
+                    fp = resolver(path)
+                    report["inlined"] += 1
+                    _add_size(fp.stat().st_size)
+                except HTTPException:
+                    report["missing"].append(value)
+                return value
+        if value.startswith("./api/integrations/as-audio?"):
+            report["needsService"].append(value)
+        elif value.startswith("data:") and ";base64," in value[:80]:
+            report["inlined"] += 1
+            report["estimatedBytes"] += len(value)
+        elif re.match(r"^https?://", value):
+            host = (urllib.parse.urlparse(value).hostname or "").lower()
+            if host not in ALLOWED_LOOPBACK_HOSTS:
+                report["external"].append(value)
+            else:
+                report["missing"].append(value)  # another local server: not reachable for players
+        return value
+
+    assets = pack.get("assets") if isinstance(pack.get("assets"), dict) else {}
+    for a in (assets or {}).values():
+        if isinstance(a, dict) and isinstance(a.get("uri"), str):
+            _visit(a["uri"])
+    strat = pack.get("strategic") if isinstance(pack.get("strategic"), dict) else None
+    for a in (strat or {}).get("assets") or []:
+        if not isinstance(a, dict):
+            continue
+        if a.get("localOnly"):
+            report["localOnlyStripped"] += 1
+        elif isinstance(a.get("path"), str):
+            _visit(a["path"])
+    # Built-in references can also appear outside `assets` (e.g. presets); count those too.
+    _walk_strings(pack, lambda v: _visit(v) if _builtin_rel(v) else v)
+    report["estimatedBytes"] += len(json.dumps(pack, ensure_ascii=False).encode("utf-8"))
+    return report
 
 
 def build_single_file_html(pack: dict[str, Any]) -> str:
@@ -1918,6 +1995,10 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
             return JSONResponse({"ok": True, "content": content, "providerId": prov.get("id")})
         except Exception as exc:
             return JSONResponse({"ok": False, "content": "", "error": str(exc)}, status_code=502)
+
+    @app.post("/api/export/preflight")
+    def api_export_preflight(req: ExportPackRequest) -> JSONResponse:
+        return JSONResponse({"ok": True, **export_preflight(req.pack)})
 
     @app.post("/api/export/single-html")
     def api_export_single_html(req: ExportPackRequest) -> Response:

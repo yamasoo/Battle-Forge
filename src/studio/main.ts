@@ -1,5 +1,6 @@
 import './studio.css';
 import { installApiTimeouts } from './apiTimeout';
+import { openForkDialog } from './forkDialog';
 import { writeStudioPreviewAudio } from '../app/previewAudio';
 import { getDataPack } from '../data';
 import { ERA_CATALOG, importEraIntoPack } from '../data/eraCatalog';
@@ -76,7 +77,7 @@ import {
   type VnBookBrief,
   type VnLibraryBrief,
 } from './integrations';
-import { downloadBfPack, downloadServerExport } from './packager';
+import { describePreflightProblems, downloadBfPack, downloadServerExport, fetchExportPreflight, formatBytes } from './packager';
 import { BattleSimulation } from '../engine/simulation';
 import type { DataPack, DomainId, UnitTemplate, WeaponMount, WeaponSpec } from '../types';
 import { clearChildren, h } from '../ui/dom';
@@ -656,6 +657,20 @@ function bootstrapStudio(): void {
       ...pack,
       formatVersion: pack.formatVersion ?? CURRENT_PACK_FORMAT_VERSION,
     };
+    // Preflight: say how big the file will be and what it will lack, before building it.
+    const pf = await fetchExportPreflight(exportPack);
+    if (pf) {
+      const problems = describePreflightProblems(pf);
+      jobs.record(
+        `匯出前檢查（${label}）`,
+        problems.length ? 'err' : 'ok',
+        `約 ${formatBytes(pf.estimatedBytes)}，內嵌 ${pf.inlined} 個素材${pf.localOnlyStripped ? `，略過 ${pf.localOnlyStripped} 個本機限定素材` : ''}${problems.length ? `。${problems.join('；')}` : '，沒有缺少的素材'}`,
+      );
+      if (problems.length && !window.confirm(`匯出前檢查發現：\n\n• ${problems.join('\n• ')}\n\n仍要繼續匯出嗎？`)) {
+        studioToast('已取消匯出');
+        return;
+      }
+    }
     const res = await downloadServerExport(kind, exportPack);
     if (!res.ok) {
       jobs.record(`匯出${label}`, 'err', res.error ?? '匯出失敗');
@@ -676,28 +691,7 @@ function bootstrapStudio(): void {
   ]);
 
   const forkCurrentBuiltInProject = () => {
-    const baseName = pack.rules.title || pack.strategic?.title || '內建專案';
-    let created: ReturnType<typeof createStudioProject>;
-    try {
-      created = createStudioProject({
-        name: `${baseName}（我的副本）`,
-        preset: 'clone_current',
-        currentPack: pack,
-      });
-    } catch (err) {
-      studioToast(describeSaveError(err instanceof Error ? err.message : String(err)));
-      return;
-    }
-    activeProjectId = created.meta.id;
-    saveActiveProjectId(activeProjectId);
-    pack = created.pack;
-    resetHistory();
-    syncFromPack();
-    refreshProjectPicker();
-    syncNavForCurrentProject();
-    jobs.record('參照內建建立獨立副本', 'ok', `已從內建範本建立獨立專案：${created.meta.name}`);
-    studioToast(`已建立可編輯的獨立副本：${created.meta.name}`);
-    renderCurrentRoute();
+    requestBuiltInFork(pack, 'manual');
   };
 
   const deleteCurrentCustomProject = () => {
@@ -728,29 +722,61 @@ function bootstrapStudio(): void {
   };
 
   /**
-   * Built-in templates are read-only. Instead of rejecting the first edit, copy the template
-   * (with the edit already applied) into a new project and switch to it: copy-on-write.
+   * Built-in templates are read-only. When the user edits one (or presses the copy button),
+   * ask first: explain that a copy will be made, let them name it, and only then create it.
+   * Cancelling an edit throws the change away and reloads the untouched template.
    */
-  const autoForkBuiltIn = (edited: DataPack): boolean => {
+  let forkDialogOpen = false;
+  let pendingForkPack: DataPack | null = null;
+  function requestBuiltInFork(edited: DataPack, reason: 'edit' | 'manual'): void {
+    pendingForkPack = edited;
+    if (forkDialogOpen) return; // further edits while the dialog is open just update the pending pack
+    forkDialogOpen = true;
+    const templateId = activeProjectId;
     const baseName = edited.rules.title || edited.strategic?.title || '內建專案';
-    try {
-      const created = createStudioProject({ name: `${baseName}（我的副本）`, preset: 'clone_current', currentPack: edited });
-      activeProjectId = created.meta.id;
-      saveActiveProjectId(activeProjectId);
-      pack = created.pack;
-      resetHistory();
-      syncFromPack();
-      refreshProjectPicker();
-      syncNavForCurrentProject();
-      jobs.record('自動建立可編輯副本', 'ok', `內建範本為唯讀，已把這次修改存進新專案「${created.meta.name}」`);
-      studioToast(`內建範本是唯讀的，已自動建立可編輯副本「${created.meta.name}」，修改都會存在這裡`);
-      renderCurrentRoute();
-      return true;
-    } catch (err) {
-      studioToast(`無法建立副本：${describeSaveError(err instanceof Error ? err.message : String(err))}`);
-      return false;
-    }
-  };
+    openForkDialog({
+      templateName: baseName,
+      defaultName: `${baseName}（我的副本）`,
+      existingNames: listStudioProjects()
+        .filter((p) => !p.builtIn)
+        .map((p) => p.name),
+      reason,
+      onConfirm: (name) => {
+        forkDialogOpen = false;
+        const source = pendingForkPack ?? edited;
+        pendingForkPack = null;
+        let created: ReturnType<typeof createStudioProject>;
+        try {
+          created = createStudioProject({ name, preset: 'clone_current', currentPack: source });
+        } catch (err) {
+          studioToast(`無法建立副本：${describeSaveError(err instanceof Error ? err.message : String(err))}`);
+          return;
+        }
+        activeProjectId = created.meta.id;
+        saveActiveProjectId(activeProjectId);
+        pack = created.pack;
+        resetHistory();
+        syncFromPack();
+        refreshProjectPicker();
+        syncNavForCurrentProject();
+        jobs.record('建立可編輯副本', 'ok', `已從內建範本建立「${created.meta.name}」${reason === 'edit' ? '，並保留剛才的修改' : ''}`);
+        studioToast(`已建立副本「${created.meta.name}」，之後的修改都會存在這裡`);
+        renderCurrentRoute();
+      },
+      onCancel: () => {
+        forkDialogOpen = false;
+        pendingForkPack = null;
+        if (reason === 'edit' && activeProjectId === templateId) {
+          // Drop the unsaved edit: reload the template exactly as it ships.
+          pack = loadProjectPack(activeProjectId);
+          applyBuiltInSharedHydration();
+          syncFromPack();
+          renderCurrentRoute();
+          studioToast('已取消，內建範本沒有被修改');
+        }
+      },
+    });
+  }
 
   const HISTORY_LIMIT = 30;
   const HISTORY_BYTE_BUDGET = 48 * 1024 * 1024;
@@ -772,6 +798,33 @@ function bootstrapStudio(): void {
     while (bytes > HISTORY_BYTE_BUDGET && history.undo.length > 1) bytes -= history.undo.shift()!.length;
   };
 
+  /**
+   * A failed save must not disappear like a toast: the edit is only in memory. Keep a banner
+   * on screen until a save succeeds, with a one-click backup download.
+   */
+  let saveErrorBanner: HTMLElement | null = null;
+  function hideSaveErrorBanner(): void {
+    saveErrorBanner?.remove();
+    saveErrorBanner = null;
+  }
+  function showSaveErrorBanner(message: string): void {
+    hideSaveErrorBanner();
+    saveErrorBanner = h(
+      'div',
+      { className: 'save-error-banner', role: 'alert' },
+      h('strong', null, '⚠ 這次修改還沒存進瀏覽器'),
+      h('span', null, message),
+      h(
+        'button',
+        { type: 'button', className: 'btn btn-sm btn-primary', onClick: () => downloadBfPack(pack) },
+        '⬇ 先下載 .bfpack 備份',
+      ),
+      h('button', { type: 'button', className: 'btn btn-sm', onClick: () => persistPack() }, '再試一次'),
+      h('button', { type: 'button', className: 'btn btn-ghost btn-sm', 'aria-label': '關閉提示', onClick: hideSaveErrorBanner }, '✕'),
+    );
+    document.body.appendChild(saveErrorBanner);
+  }
+
   /** Friendlier wording for the browser's storage-full error. */
   function describeSaveError(error: string | undefined): string {
     const raw = error ?? '未知錯誤';
@@ -783,7 +836,7 @@ function bootstrapStudio(): void {
 
   const persistPack = (opts: { recordHistory?: boolean } = {}) => {
     if (isBuiltInProjectId(activeProjectId)) {
-      autoForkBuiltIn(pack);
+      requestBuiltInFork(pack, 'edit');
       return;
     }
     if (history.projectId !== activeProjectId) resetHistory();
@@ -791,10 +844,11 @@ function bootstrapStudio(): void {
     const res = saveProjectPack(activeProjectId, pack);
     if (!res.ok) {
       jobs.record('本機儲存', 'err', describeSaveError(res.error));
-      studioToast(`本機儲存失敗：${describeSaveError(res.error)}`);
+      showSaveErrorBanner(describeSaveError(res.error));
       refreshProjectPicker();
       return;
     }
+    hideSaveErrorBanner();
     const after = JSON.stringify(pack);
     if (opts.recordHistory !== false && before !== after) {
       history.undo.push(before);
@@ -854,13 +908,56 @@ function bootstrapStudio(): void {
 
   const commitEditorPack = (nextPack: DataPack, jobTitle: string, detail: string) => {
     if (isBuiltInProjectId(activeProjectId)) {
-      if (autoForkBuiltIn(nextPack)) jobs.record(jobTitle, 'ok', detail);
+      pack = nextPack; // keep the edit on screen while the dialog asks for a name
+      requestBuiltInFork(nextPack, 'edit');
       return;
     }
     pack = nextPack;
     persistPack();
     jobs.record(jobTitle, 'ok', detail);
   };
+
+  /**
+   * One line per local service with a live online/offline chip, so the overview says whether
+   * NS / CS / VN / AS / ComfyUI are actually running instead of only listing their addresses.
+   */
+  function serviceStatusRows(): HTMLElement[] {
+    const specs: Array<{ key: 'cs' | 'ns' | 'vn' | 'as' | 'comfy'; label: string; url: string }> = [
+      { key: 'cs', label: 'CS（知識庫）', url: endpoints.csUrl },
+      { key: 'ns', label: 'NS（Wiki / 書庫）', url: endpoints.nsUrl },
+      { key: 'vn', label: 'VN（美術 / SFX）', url: endpoints.vnUrl },
+      { key: 'as', label: 'AS（BGM / OST）', url: endpoints.asUrl },
+      { key: 'comfy', label: 'ComfyUI（生圖 / 作曲）', url: endpoints.comfyUrl ?? 'http://127.0.0.1:8188' },
+    ];
+    const chips = new Map<string, HTMLElement>();
+    const rows = specs.map(({ key, label, url }) => {
+      const chip = h('span', { className: 'chip', style: { fontSize: '11px', marginLeft: '6px' } }, '檢查中…');
+      chips.set(key, chip);
+      return h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)', display: 'flex', alignItems: 'center', flexWrap: 'wrap' } }, `${label}：${url}`, chip);
+    });
+    const setChip = (key: string, online: boolean, detail: string) => {
+      const chip = chips.get(key);
+      if (!chip) return;
+      chip.className = online ? 'chip chip-ok' : 'chip';
+      chip.textContent = online ? `● 已連線${detail}` : '○ 未啟動';
+      chip.title = online ? '' : '這個服務目前沒有在本機執行；不影響工坊其他功能';
+    };
+    void fetchSuiteStatus(endpoints).then((res) => {
+      for (const key of ['cs', 'ns', 'vn', 'as'] as const) {
+        const svc = res?.services?.[key];
+        setChip(key, Boolean(svc?.online), svc?.count ? `（${svc.count} 筆）` : '');
+      }
+    });
+    void fetch('./api/integrations/comfy-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: endpoints.comfyUrl ?? 'http://127.0.0.1:8188' }),
+    })
+      .then(async (r) => (r.ok ? ((await r.json()) as { ok?: boolean }) : null))
+      .catch(() => null)
+      .then((data) => setChip('comfy', Boolean(data?.ok), ''));
+    return rows;
+  }
 
   function renderOverview(): void {
     const { errors } = parseDataPack(pack);
@@ -943,11 +1040,8 @@ function bootstrapStudio(): void {
         h(
           'div',
           { className: 'card' },
-          h('strong', null, '跨站服務連線（CS / NS / VN / AS）'),
-          h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `CS（知識庫）：${endpoints.csUrl}`),
-          h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `NS（Wiki / 書庫）：${endpoints.nsUrl}`),
-          h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `VN（美術 / SFX）：${endpoints.vnUrl}`),
-          h('div', { style: { fontSize: '12px', color: 'var(--fg-muted)' } }, `AS（BGM / OST）：${endpoints.asUrl}`),
+          h('strong', null, '跨站服務連線（CS / NS / VN / AS / ComfyUI）'),
+          ...serviceStatusRows(),
           h('a', { className: 'btn btn-sm', href: '#/settings' }, '調整服務設定'),
         ),
       ),
@@ -2519,7 +2613,7 @@ function bootstrapStudio(): void {
               fontSize: '13px',
             },
           },
-          h('span', null, '🔒 這是內建範本（唯讀）。直接開始編輯即可：第一次修改時會自動建立你的可編輯副本。'),
+          h('span', null, '🔒 這是內建範本（唯讀）。要修改時會先詢問並建立你自己命名的副本，內建範本保持原樣。'),
           h(
             'button',
             { type: 'button', className: 'btn btn-primary btn-sm', onClick: forkCurrentBuiltInProject },

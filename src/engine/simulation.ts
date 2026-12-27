@@ -266,6 +266,7 @@ export class BattleSimulation {
       rng: this.rng,
       terrain: this.scenario.terrain,
       nextProjectileId: () => this.projSeq++,
+      entityById: new Map(this.entities.map((e) => [e.id, e])),
     };
 
     // Decide, move, then fire, each for everyone at once, so that neither side gains

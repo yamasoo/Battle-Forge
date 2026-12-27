@@ -55,3 +55,43 @@ export async function downloadServerExport(
     };
   }
 }
+
+export interface ExportPreflight {
+  estimatedBytes: number;
+  inlined: number;
+  missing: string[];
+  needsService: string[];
+  external: string[];
+  localOnlyStripped: number;
+}
+
+/** Ask the Studio server what an export of `pack` will contain and what it will lack. */
+export async function fetchExportPreflight(pack: DataPack): Promise<ExportPreflight | null> {
+  try {
+    const res = await fetch('./api/export/preflight', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pack }),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as ExportPreflight;
+  } catch {
+    return null;
+  }
+}
+
+export function formatBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+/** Plain-language list of problems found by the preflight, or [] if there are none. */
+export function describePreflightProblems(pf: ExportPreflight): string[] {
+  const short = (u: string) => decodeURIComponent(u).replace(/^.*[/?=]/, '').slice(0, 60) || u.slice(0, 60);
+  const out: string[] = [];
+  if (pf.missing.length) out.push(`找不到檔案，匯出後會缺（${pf.missing.length}）：${pf.missing.slice(0, 4).map(short).join('、')}`);
+  if (pf.needsService.length) out.push(`Audio Studio 曲目（${pf.needsService.length}）：匯出時 Audio Studio 必須開著才能內嵌，否則會缺`);
+  if (pf.external.length) out.push(`外部網址素材（${pf.external.length}）：玩家要連上網路才看得到／聽得到`);
+  return out;
+}

@@ -234,3 +234,27 @@ def test_portable_zip_copies_only_referenced_builtin_assets(tmp_path, monkeypatc
 def test_builtin_rel_rejects_traversal(tmp_path, monkeypatch):
     _minimal_dist(tmp_path, monkeypatch)
     assert studio_server._resolve_builtin_file("builtin/../../index.html") is None
+
+
+# --- Export preflight --------------------------------------------------------------------------
+
+
+def test_preflight_reports_missing_external_and_size(tmp_path, monkeypatch):
+    _minimal_dist(tmp_path, monkeypatch)
+    pack = _pack()
+    pack["assets"]["gone"] = {"id": "gone", "kind": "sprite", "uri": "./assets/builtin/sprites/nope.png"}
+    pack["assets"]["web"] = {"id": "web", "kind": "bgm", "uri": "https://example.com/a.mp3"}
+    pack["assets"]["as"] = {"id": "as", "kind": "bgm", "uri": "./api/integrations/as-audio?base=x&path=y"}
+    pack["strategic"] = {"assets": [{"id": "x", "kind": "portrait", "path": "./secret.png", "localOnly": True}]}
+    rep = studio_server.export_preflight(pack)
+    assert rep["inlined"] == 1
+    assert rep["missing"] == ["./assets/builtin/sprites/nope.png"]
+    assert rep["external"] == ["https://example.com/a.mp3"]
+    assert len(rep["needsService"]) == 1
+    assert rep["localOnlyStripped"] == 1
+    assert rep["estimatedBytes"] > 0
+
+
+def test_preflight_endpoint(client):
+    resp = client.post("/api/export/preflight", json={"pack": {"rules": {"domain": "naval"}, "assets": {}}})
+    assert resp.status_code == 200 and resp.json()["missing"] == []
