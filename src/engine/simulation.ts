@@ -152,6 +152,7 @@ export class BattleSimulation {
       faction: u.faction,
       domain: this.pack.rules.domain,
       unitClass: tpl.unitClass,
+      templateId: u.templateId,
       divisionId: u.divisionId,
       divisionName: u.divisionName,
       divisionRoleIndex: roleIdx,

@@ -243,6 +243,7 @@ export const AI_BRIGHTNESS_TONE_OPTIONS: Array<{
 
 export function recommendedBrightnessForKind(kind: MossAssetKind, era?: AiPromptEraKey): AiBrightnessToneKey {
   if (kind === 'portrait_4x4' || kind === 'portrait_3x3') return 'dark_cinematic';
+  if (kind === 'unit_sprites_3x3' || kind === 'unit_sprites_2x2') return 'bright_daylight';
   if (kind === 'battle_cutin') return 'moonlit_night';
   if (era === 'logh_empire' || era === 'logh_alliance' || era === 'scifi_space') {
     return 'moonlit_night';
@@ -411,6 +412,8 @@ export function buildAiArtPrompt(opts: {
 export type MossAssetKind =
   | 'portrait_4x4'
   | 'portrait_3x3'
+  | 'unit_sprites_3x3'
+  | 'unit_sprites_2x2'
   | 'strategic_map'
   | 'tactical_bg'
   | 'battle_cutin';
@@ -423,11 +426,13 @@ export const MOSS_ASSET_KIND_OPTIONS: Array<{
   width: number;
   height: number;
   ratioLabel: string;
-  gridSize?: 3 | 4;
+  gridSize?: 2 | 3 | 4;
 }> = [
   { key: 'portrait_4x4', label: '👤 武將頭像 4×4 網格（16 位不撞臉）', width: 1024, height: 1024, ratioLabel: '1:1', gridSize: 4 },
   { key: 'portrait_3x3', label: '👤 武將頭像 3×3 網格（9 位不撞臉）', width: 1024, height: 1024, ratioLabel: '1:1', gridSize: 3 },
-  { key: 'strategic_map', label: '🗺 大戰略全域輿圖底圖（深色無字）', width: 1344, height: 768, ratioLabel: '16:9' },
+  { key: 'unit_sprites_3x3', label: '🚀 單位／艦艇精靈 3×3（綠幕去背・縮放 128px）', width: 1024, height: 1024, ratioLabel: '1:1', gridSize: 3 },
+  { key: 'unit_sprites_2x2', label: '🚀 單位／艦艇精靈 2×2（旗艦／要塞・綠幕去背）', width: 1024, height: 1024, ratioLabel: '1:1', gridSize: 2 },
+  { key: 'strategic_map', label: '🗺 大戰略全域輿圖底圖（無字）', width: 1344, height: 768, ratioLabel: '16:9' },
   { key: 'tactical_bg', label: '⚔ 即時會戰戰場底圖（高空俯視）', width: 1344, height: 768, ratioLabel: '16:9' },
   { key: 'battle_cutin', label: '🔥 會戰演出 Cut-in 橫幅（電影寬景）', width: 1536, height: 640, ratioLabel: '21:9' },
 ];
@@ -671,12 +676,13 @@ export interface MossPromptBuildResult {
   width: number;
   height: number;
   ratioLabel: string;
-  gridSize?: 3 | 4;
+  gridSize?: 2 | 3 | 4;
   jsonObject: Record<string, unknown>;
   jsonText: string;
   compiledPrompt: string;
   negativePrompt: string;
   matchedCommanders: Array<{ id: number; name: string; faction: number }>;
+  matchedTemplates?: Array<{ id: string; label: string }>;
 }
 
 /** Pick a commander's visual archetype bucket from their strategic stats (5-stat or 10-stat). */
@@ -860,6 +866,139 @@ export function buildMossStructuredPrompt(opts: {
       compiledPrompt,
       negativePrompt: negativeList.join(', '),
       matchedCommanders,
+    };
+  }
+
+  if (opts.kind === 'unit_sprites_3x3' || opts.kind === 'unit_sprites_2x2') {
+    const grid = kindMeta.gridSize ?? 3;
+    const total = grid * grid;
+    const isSpace = eraDomain === 'space';
+    const isNaval = eraDomain === 'naval';
+    const tplEntries = Object.entries(opts.pack.templates ?? {}).slice(0, total);
+    const matchedTemplates = tplEntries.map(([id, tpl]) => ({
+      id,
+      label: tpl.classLabel || id,
+    }));
+
+    const describeUnitSprite = (idx: number, tplId?: string, label?: string): string => {
+      const hint = `${tplId ?? ''} ${label ?? ''}`.toLowerCase();
+      if (isSpace) {
+        const isEmpire = /empire|帝國|imperial|lancer/.test(hint);
+        const hullTone = isEmpire
+          ? 'sleek silver-white and black armored Galactic Empire dreadnought hull with sharp needle prow'
+          : 'rugged angular dark slate-blue and gunmetal space alliance cruiser hull with twin cannon nacelles';
+        if (/carrier|空母|航母/.test(hint)) return `top-down ${hullTone}, wide flat flight-deck space carrier with launch bays, facing strictly right`;
+        if (/heavy|旗艦|重砲|重裝|flagship/.test(hint)) return `top-down ${hullTone}, massive heavy flagship dreadnought with prominent forward beam arrays, facing strictly right`;
+        if (/fast|高速|突擊|槍騎|lancer|destroyer/.test(hint)) return `top-down ${hullTone}, slim streamlined high-speed strike cruiser with twin thrusters, facing strictly right`;
+        return `top-down ${hullTone}, standard main battle line starship with balanced forward turrets, facing strictly right`;
+      }
+      if (isNaval) {
+        if (/carrier|航母/.test(hint)) return 'top-down early 20th-century steel aircraft carrier with long flat flight deck, facing strictly right';
+        if (/destroyer|驅逐|torpedo/.test(hint)) return 'top-down sleek narrow steel destroyer warship with torpedo tubes and twin funnels, facing strictly right';
+        if (/cruiser|巡洋/.test(hint)) return 'top-down armored steel battlecruiser with twin main gun turrets and superstructure, facing strictly right';
+        return 'top-down heavy steel dreadnought battleship with quadruple main gun turrets and armored deck, facing strictly right';
+      }
+      // Land tactical unit token/sprite
+      if (/cav|騎|hussar|lancer|dragoon/.test(hint)) {
+        return `top-down overhead miniature wargame token of armored ${eraMeta.eraLabel} heavy cavalry riders with lances and banner, facing strictly right`;
+      }
+      if (/art|砲|炮|cannon|gun|siege/.test(hint)) {
+        return `top-down overhead miniature wargame token of ${eraMeta.eraLabel} heavy bronze/iron field artillery cannon battery with crew, facing strictly right`;
+      }
+      if (/arch|bow|弓|弩|musket|火槍|銃|skirmish/.test(hint)) {
+        return `top-down overhead miniature wargame token of ${eraMeta.eraLabel} ranged archers/musketeers skirmish formation, facing strictly right`;
+      }
+      if (/guard|重|elite|flag|親衛|督/.test(hint)) {
+        return `top-down overhead miniature wargame token of elite heavy armored ${eraMeta.eraLabel} imperial guard infantry with tall crimson war banner, facing strictly right`;
+      }
+      const fallbackRoles = [
+        'mainline pike and shield infantry formation',
+        'heavy armored shock vanguard formation',
+        'fast flanking cavalry squadron',
+        'heavy field artillery battery',
+        'ranged crossbow and arquebus unit',
+        'command headquarters banner guard',
+        'fortified siege assault detachment',
+        'light reconnaissance scouts',
+        'veteran reserve battalion',
+      ];
+      return `top-down overhead miniature wargame token of ${eraMeta.eraLabel} ${fallbackRoles[idx % fallbackRoles.length]}, facing strictly right`;
+    };
+
+    const cellSpecsByRow: Record<string, Array<{ cell: string; templateId?: string; unitLabel?: string; subject: string }>> = {};
+    const rowSummaries: string[] = [];
+
+    for (let r = 0; r < grid; r += 1) {
+      const rowKey = `row_${r + 1}`;
+      const rowItems: Array<{ cell: string; templateId?: string; unitLabel?: string; subject: string }> = [];
+      const rowParts: string[] = [];
+      for (let c = 0; c < grid; c += 1) {
+        const idx = r * grid + c;
+        const tpl = matchedTemplates[idx];
+        const desc = describeUnitSprite(idx, tpl?.id, tpl?.label);
+        rowItems.push({
+          cell: `${idx + 1}`,
+          ...(tpl ? { templateId: tpl.id, unitLabel: tpl.label } : {}),
+          subject: desc,
+        });
+        rowParts.push(`(${idx + 1}) ${desc}`);
+      }
+      cellSpecsByRow[rowKey] = rowItems;
+      rowSummaries.push(`Row ${r + 1}: ${rowParts.join('; ')}.`);
+    }
+
+    const negativeList = [
+      'no text, no labels, no numbers, no letters, no watermarks, no grid lines inside sprites',
+      'no drop shadow, no cast shadow, no ground floor, no water waves, no stars in background, no glow halo',
+      'no green paint on the unit itself, no tilted angle, no left-facing units, no cropped edges',
+    ];
+    const compiledPrompt = [
+      `A strictly aligned ${grid}x${grid} square grid of ${total} isolated top-down orthogonal wargame unit sprites for ${eraMeta.eraLabel}, every single unit centered cleanly inside its square cell with generous margin and facing strictly to the RIGHT (heading 0 degrees right).`,
+      `CRITICAL BACKGROUND: solid uniform flat chroma-key bright green screen (#00FF00) background in every cell, completely flat unlit chroma green with zero shadows, zero gradients, zero textures, separated by razor-thin uniform dark borders so each sprite can be cleanly cut out to transparent PNG.`,
+      focus ? `Faction/theme focus: ${focus}.` : '',
+      rowSummaries.join(' '),
+      `${styleText}, crisp hard edges, clean high-contrast miniature silhouette, even top-down studio lighting. Strictly no text, no shadows, no background scenery, no green on the units.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const jsonObject: Record<string, unknown> = {
+      task: 'unit_sprite_sheet_grid',
+      era: eraMeta.eraLabel,
+      domain: eraDomain,
+      ...(focus ? { custom_focus: focus } : {}),
+      layout: {
+        grid_type: `${grid}x${grid}`,
+        total_subjects: total,
+        aspect_ratio: '1:1 square',
+        resolution_hint: `${kindMeta.width}x${kindMeta.height} (slice & downscale to 128x128 transparent PNG)`,
+        perspective: 'strictly top-down orthogonal 90-degree overhead game sprite view',
+        orientation: 'ALL units strictly facing RIGHT (nose/front pointing right, 3 o-clock)',
+        margin: 'centered in each cell with 15% empty green padding around every silhouette',
+      },
+      style: {
+        medium: `clean top-down strategy game sprite art, ${styleText}`,
+        lighting: 'even neutral top-down studio illumination, zero cast shadows',
+        background: 'flat solid chroma-key bright neon green (#00FF00) background for clean alpha cutout',
+        edges: 'crisp sharp silhouettes with zero glowing aura or fog',
+      },
+      cell_specifications: cellSpecsByRow,
+      constraints: { negative: negativeList },
+      compiled_prompt: compiledPrompt,
+    };
+
+    return {
+      kind: opts.kind,
+      width: kindMeta.width,
+      height: kindMeta.height,
+      ratioLabel: kindMeta.ratioLabel,
+      gridSize: grid,
+      jsonObject,
+      jsonText: JSON.stringify(jsonObject, null, 2),
+      compiledPrompt,
+      negativePrompt: negativeList.join(', '),
+      matchedCommanders: [],
+      matchedTemplates,
     };
   }
 

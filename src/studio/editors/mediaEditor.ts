@@ -129,6 +129,153 @@ function readFileAsDataUri(file: File, maxBytes: number): Promise<string> {
   });
 }
 
+function sliceUnitSpritesWithChromaKey(
+  dataUri: string,
+  gridSize: 2 | 3,
+  labels: string[],
+  outSize = 128,
+): Promise<Array<{ label: string; dataUri: string }>> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const cellW = img.naturalWidth / gridSize;
+        const cellH = img.naturalHeight / gridSize;
+        const trimX = cellW * 0.035;
+        const trimY = cellH * 0.035;
+        const workW = Math.max(64, Math.round(cellW - trimX * 2));
+        const workH = Math.max(64, Math.round(cellH - trimY * 2));
+
+        const workCanvas = document.createElement('canvas');
+        workCanvas.width = workW;
+        workCanvas.height = workH;
+        const wg = workCanvas.getContext('2d', { willReadFrequently: true });
+
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outSize;
+        outCanvas.height = outSize;
+        const og = outCanvas.getContext('2d');
+        if (!wg || !og) throw new Error('無法建立 Canvas 去背環境');
+
+        const results: Array<{ label: string; dataUri: string }> = [];
+        let seq = 0;
+
+        for (let r = 0; r < gridSize; r += 1) {
+          for (let c = 0; c < gridSize; c += 1) {
+            wg.clearRect(0, 0, workW, workH);
+            wg.drawImage(
+              img,
+              c * cellW + trimX,
+              r * cellH + trimY,
+              Math.max(1, cellW - trimX * 2),
+              Math.max(1, cellH - trimY * 2),
+              0,
+              0,
+              workW,
+              workH,
+            );
+
+            const imgData = wg.getImageData(0, 0, workW, workH);
+            const px = imgData.data;
+
+            // Sample corner background color to adapt to MOSS green screen hue
+            const corners = [
+              0,
+              (workW - 1) * 4,
+              (workH - 1) * workW * 4,
+              ((workH - 1) * workW + (workW - 1)) * 4,
+            ];
+            let bgR = 0;
+            let bgG = 255;
+            let bgB = 0;
+            let samples = 0;
+            for (const off of corners) {
+              if (px[off + 1] > px[off] + 20 && px[off + 1] > px[off + 2] + 20) {
+                bgR += px[off];
+                bgG += px[off + 1];
+                bgB += px[off + 2];
+                samples += 1;
+              }
+            }
+            if (samples > 0) {
+              bgR /= samples;
+              bgG /= samples;
+              bgB /= samples;
+            }
+
+            const isBgPixel = (idx: number): boolean => {
+              const r0 = px[idx];
+              const g0 = px[idx + 1];
+              const b0 = px[idx + 2];
+              const greenDom = g0 - Math.max(r0, b0);
+              const distSq = (r0 - bgR) ** 2 + (g0 - bgG) ** 2 + (b0 - bgB) ** 2;
+              return greenDom > 26 || (greenDom > 14 && distSq < 9000);
+            };
+
+            // BFS flood-fill from all 4 edges so interior colors stay protected
+            const visited = new Uint8Array(workW * workH);
+            const queue = new Int32Array(workW * workH);
+            let qHead = 0;
+            let qTail = 0;
+            const push = (x: number, y: number) => {
+              const p = y * workW + x;
+              if (visited[p]) return;
+              if (!isBgPixel(p * 4)) return;
+              visited[p] = 1;
+              queue[qTail++] = p;
+            };
+            for (let x = 0; x < workW; x += 1) {
+              push(x, 0);
+              push(x, workH - 1);
+            }
+            for (let y = 0; y < workH; y += 1) {
+              push(0, y);
+              push(workW - 1, y);
+            }
+            while (qHead < qTail) {
+              const p = queue[qHead++];
+              px[p * 4 + 3] = 0;
+              const x = p % workW;
+              const y = (p - x) / workW;
+              if (x > 0) push(x - 1, y);
+              if (x + 1 < workW) push(x + 1, y);
+              if (y > 0) push(x, y - 1);
+              if (y + 1 < workH) push(x, y + 1);
+            }
+
+            // Soft green despill on remaining edge pixels
+            for (let i = 0; i < workW * workH; i += 1) {
+              const off = i * 4;
+              if (px[off + 3] === 0) continue;
+              const maxRB = Math.max(px[off], px[off + 2]);
+              if (px[off + 1] > maxRB + 12) {
+                px[off + 1] = Math.round((px[off + 1] + maxRB) * 0.5);
+              }
+            }
+
+            wg.putImageData(imgData, 0, 0);
+
+            // Supersample downscale to crisp 128x128 transparent PNG
+            og.clearRect(0, 0, outSize, outSize);
+            og.imageSmoothingEnabled = true;
+            og.imageSmoothingQuality = 'high';
+            og.drawImage(workCanvas, 0, 0, workW, workH, 0, 0, outSize, outSize);
+
+            const label = labels[seq] || `unit_${String(seq + 1).padStart(2, '0')}`;
+            results.push({ label, dataUri: outCanvas.toDataURL('image/png') });
+            seq += 1;
+          }
+        }
+        resolve(results);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('無法載入生成的單位精靈圖進行去背切割'));
+    img.src = dataUri;
+  });
+}
+
 function slicePortraitDataUri(
   dataUri: string,
   gridSize: 3 | 4,
@@ -256,8 +403,9 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
     height: number;
     seed: number;
     elapsedSec: number;
-    gridSize?: 3 | 4;
+    gridSize?: 2 | 3 | 4;
     matchedCommanders: Array<{ id: number; name: string; faction: number }>;
+    matchedTemplates?: Array<{ id: string; label: string }>;
   } | null = null;
   let asStatusText = '尚未載入（若本機有開 Audio Studio，可點右側按鈕載入曲庫）';
 
@@ -1595,6 +1743,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
           elapsedSec: data.elapsedSec || 0,
           gridSize: builtMoss.gridSize,
           matchedCommanders: [...builtMoss.matchedCommanders],
+          matchedTemplates: [...(builtMoss.matchedTemplates ?? [])],
         };
         comfyStatusMsg = `✅ 出圖完成！耗時 ${comfyGenerated.elapsedSec}s（${comfyGenerated.width}×${comfyGenerated.height}，Seed ${comfyGenerated.seed}）`;
         ctx.onToast(`🎨 ComfyUI MOSS 出圖完成（${comfyGenerated.elapsedSec}s）`);
@@ -1663,7 +1812,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                       className: 'btn btn-primary btn-sm',
                       onClick: async () => {
                         if (!comfyGenerated) return;
-                        const gSize = comfyGenerated.gridSize ?? 4;
+                        const gSize = (comfyGenerated.gridSize === 3 ? 3 : 4) as 3 | 4;
                         const prefix = (promptFocus.trim() || promptEra).slice(0, 18);
                         try {
                           const slices = await slicePortraitDataUri(comfyGenerated.dataUri, gSize, prefix);
@@ -1702,7 +1851,55 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                       : `✂ 立即切出 ${(comfyGenerated.gridSize ?? 4) ** 2} 張並存入全區頭像庫`,
                   ),
                 ]
-              : comfyGenerated.kind === 'strategic_map' || comfyGenerated.kind === 'tactical_bg'
+              : comfyGenerated.kind === 'unit_sprites_3x3' || comfyGenerated.kind === 'unit_sprites_2x2'
+                ? [
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-primary btn-sm',
+                        onClick: async () => {
+                          if (!comfyGenerated) return;
+                          const gSize = (comfyGenerated.gridSize === 2 ? 2 : 3) as 2 | 3;
+                          const targets =
+                            comfyGenerated.matchedTemplates && comfyGenerated.matchedTemplates.length > 0
+                              ? comfyGenerated.matchedTemplates
+                              : Object.entries(pack.templates)
+                                  .slice(0, gSize * gSize)
+                                  .map(([id, t]) => ({ id, label: t.classLabel || id }));
+                          try {
+                            const slices = await sliceUnitSpritesWithChromaKey(
+                              comfyGenerated.dataUri,
+                              gSize,
+                              targets.map((t) => t.label),
+                              128,
+                            );
+                            const bindCount = Math.min(slices.length, targets.length);
+                            pack.assets = { ...(pack.assets ?? {}) };
+                            for (let i = 0; i < bindCount; i += 1) {
+                              const tpl = targets[i];
+                              const assetId = `unit_${tpl.id}`;
+                              pack.assets[assetId] = {
+                                id: assetId,
+                                kind: 'sprite',
+                                uri: slices[i].dataUri,
+                                mimeType: 'image/png',
+                                source: 'inline',
+                                label: `${tpl.label}（128px 去背精靈）`,
+                              };
+                            }
+                            ctx.onCommit(pack, 'MOSS 切圖去背並綁定單位精靈', `${bindCount} 種兵種／艦種`);
+                            ctx.onToast(`✂ 已自動去背並縮放成 128×128 透明 PNG，依序綁定 ${bindCount} 種兵種／艦種！`);
+                            paint();
+                          } catch (err) {
+                            ctx.onToast(`單位精靈切圖去背失敗：${err instanceof Error ? err.message : String(err)}`);
+                          }
+                        },
+                      },
+                      `✂ 自動切圖＋綠幕去背＋縮放 128×128，並依序綁定本專案 ${Math.min((comfyGenerated.gridSize ?? 3) ** 2, (comfyGenerated.matchedTemplates?.length || Object.keys(pack.templates).length))} 種兵種／艦種`,
+                    ),
+                  ]
+                : comfyGenerated.kind === 'strategic_map' || comfyGenerated.kind === 'tactical_bg'
                 ? [
                     h(
                       'button',
@@ -2028,7 +2225,31 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                 : []),
             ),
           ]
-        : []),
+        : (promptKind === 'unit_sprites_3x3' || promptKind === 'unit_sprites_2x2') && (builtMoss.matchedTemplates?.length ?? 0) > 0
+          ? [
+              h(
+                'div',
+                {
+                  style: {
+                    marginTop: '8px',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    background: 'var(--bg-sunken)',
+                    border: '1px solid var(--line)',
+                    fontSize: '12px',
+                  },
+                },
+                h('strong', null, `🚀 本批自動對位 ${builtMoss.matchedTemplates?.length ?? 0} 種兵種／艦種（純綠幕俯視朝右・切圖去背後縮放為 128×128 透明 PNG）：`),
+                h(
+                  'div',
+                  { className: 'studio-muted', style: { marginTop: '4px' } },
+                  (builtMoss.matchedTemplates ?? [])
+                    .map((t, i) => `(${i + 1}) ${t.label}`)
+                    .join(' ｜ '),
+                ),
+              ),
+            ]
+          : []),
       h(
         'div',
         { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginTop: '10px' } },

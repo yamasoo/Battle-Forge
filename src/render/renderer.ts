@@ -347,15 +347,54 @@ export class TacticalRenderer {
       if (p.x < -120 || p.x > canvasW + 120 || p.y < -120 || p.y > canvasH + 120) continue;
 
       const isSel = ent.id === selectedId || (divisionMode && selected !== null && ent.divisionId === selected.divisionId);
-      if (visualDomain === 'naval') {
-        drawNavalEntity(ctx, ent, p.x, p.y, scale, isSel, sim.time);
-      } else if (visualDomain === 'land') {
-        drawLandEntity(ctx, ent, p.x, p.y, scale, isSel);
-      } else if (domain === 'land') {
-        // Land formations under the space skin: each unit is a whole fleet, not one ship.
-        drawSpaceFleet(ctx, ent, p.x, p.y, scale, isSel);
-      } else {
-        drawSpaceEntity(ctx, ent, p.x, p.y, scale, isSel);
+      const customSpriteUri = sim.pack.assets?.[`unit_${ent.templateId}`]?.uri;
+      let drewCustomSprite = false;
+      if (customSpriteUri && typeof Image !== 'undefined') {
+        let spriteImg = this.bgImgCache.get(customSpriteUri);
+        if (!spriteImg) {
+          spriteImg = new Image();
+          spriteImg.src = customSpriteUri;
+          this.bgImgCache.set(customSpriteUri, spriteImg);
+        }
+        if (spriteImg.complete && spriteImg.naturalWidth > 0) {
+          const drawSize = Math.max(
+            32,
+            Math.min(80, Math.max(ent.geometry.currentLength, ent.geometry.currentWidth) * scale * 1.18),
+          );
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          if (!ent.alive) ctx.globalAlpha = 0.35;
+          // Subtle faction ring under sprite for instant IFF readability
+          ctx.beginPath();
+          ctx.arc(0, 0, drawSize * 0.46, 0, Math.PI * 2);
+          ctx.strokeStyle =
+            ent.faction === 'blue'
+              ? isSel
+                ? 'rgba(56, 189, 248, 0.92)'
+                : 'rgba(56, 189, 248, 0.48)'
+              : isSel
+                ? 'rgba(248, 113, 113, 0.92)'
+                : 'rgba(248, 113, 113, 0.48)';
+          ctx.lineWidth = isSel ? 2.4 : 1.4;
+          ctx.stroke();
+          ctx.rotate(ent.transform.angle);
+          ctx.drawImage(spriteImg, -drawSize * 0.5, -drawSize * 0.5, drawSize, drawSize);
+          ctx.restore();
+          drewCustomSprite = true;
+        }
+      }
+
+      if (!drewCustomSprite) {
+        if (visualDomain === 'naval') {
+          drawNavalEntity(ctx, ent, p.x, p.y, scale, isSel, sim.time);
+        } else if (visualDomain === 'land') {
+          drawLandEntity(ctx, ent, p.x, p.y, scale, isSel);
+        } else if (domain === 'land') {
+          // Land formations under the space skin: each unit is a whole fleet, not one ship.
+          drawSpaceFleet(ctx, ent, p.x, p.y, scale, isSel);
+        } else {
+          drawSpaceEntity(ctx, ent, p.x, p.y, scale, isSel);
+        }
       }
 
       // Directional armor arc (selected unit) & flank/rear hit warning flash

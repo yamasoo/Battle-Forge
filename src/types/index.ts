@@ -120,6 +120,7 @@ export interface EntityOrders {
 
 export interface FormationEntity {
   id: string;
+  templateId?: string;
   name: string;
   classLabel: string;
   faction: FactionId;
