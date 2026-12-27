@@ -1,19 +1,37 @@
 import { getDataPack } from '../data';
 import { buildLoghAlliancePack } from '../data/loghAlliance';
+import { THREE_KINGDOMS_STRATEGIC_PACK } from '../data/threeKingdomsStrategic';
 import { cloneDataPack, CURRENT_PACK_FORMAT_VERSION, parseDataPack, savePackOverride } from '../engine/forgeStore';
 import type { DataPack, DomainId } from '../types';
+import { createStarterStrategicPack } from './strategicAiWriter';
+
+export type ProjectKind = 'tactical' | 'strategic';
 
 export interface StudioProjectMeta {
   id: string;
   name: string;
+  projectKind: ProjectKind;
   domain: DomainId;
   skin: string;
   scenarioCount: number;
+  regionCount?: number;
   updatedAt: string;
   builtIn?: boolean;
 }
 
-export type NewProjectPreset = 'naval' | 'land' | 'space' | 'space_opera_land' | 'clone_current';
+export type NewProjectPreset =
+  | 'naval'
+  | 'land'
+  | 'space'
+  | 'space_opera_land'
+  | 'strategic_three_kingdoms'
+  | 'strategic_logh_turn'
+  | 'strategic_space_realtime'
+  | 'clone_current';
+
+export function inferProjectKind(pack: Pick<DataPack, 'strategic'>): ProjectKind {
+  return pack.strategic ? 'strategic' : 'tactical';
+}
 
 const INDEX_KEY = 'bf.studio.projects.index.v1';
 const PACK_PREFIX = 'bf.studio.projects.pack.v1.';
@@ -24,6 +42,8 @@ const BUILTIN_IDS = {
   land: 'builtin_land',
   space: 'builtin_space',
   logh_alliance: 'builtin_logh_alliance',
+  strategic_three_kingdoms: 'builtin_strategic_three_kingdoms',
+  strategic_logh3: 'builtin_strategic_logh3',
 } as const;
 
 type BuiltInProjectKey = keyof typeof BUILTIN_IDS;
@@ -33,8 +53,202 @@ function getStorage(storage?: Storage | null): Storage | null {
   return typeof localStorage !== 'undefined' ? localStorage : null;
 }
 
+const BUILTIN_BGM_SLOTS = [
+  ['menu', '主選單'],
+  ['deploy', '佈陣待機'],
+  ['battle', '常態交戰'],
+  ['climax', '決戰高潮'],
+  ['victory', '戰役勝利'],
+  ['defeat', '戰役敗北'],
+] as const;
+
+function buildBuiltinBgmAssets(profile: string, profileLabel: string) {
+  const assets: NonNullable<DataPack['assets']> = {};
+  const bgm: Record<string, string> = {};
+  for (const [slot, slotLabel] of BUILTIN_BGM_SLOTS) {
+    const id = `builtin_bgm_${profile}_${slot}`;
+    assets[id] = {
+      id,
+      kind: 'bgm',
+      uri: `./assets/builtin/bgm/${profile}_${slot}.mp3`,
+      mimeType: 'audio/mpeg',
+      source: 'pack',
+      label: `${profileLabel}・${slotLabel}`,
+    };
+    bgm[slot] = id;
+  }
+  return { assets, bgm };
+}
+
+function buildStrategicThreeKingdomsProjectPack(): DataPack {
+  const base = cloneDataPack(getDataPack('land'));
+  base.formatVersion = CURRENT_PACK_FORMAT_VERSION;
+  base.rules.title = '三國群雄・十城大戰略';
+  base.rules.subtitle = '10 城池 3 勢力（魏／蜀／吳）× Battle-Forge 30Hz 即時陸戰會戰';
+  base.rules.tacticalMode = 'realtime';
+  const easternBgm = buildBuiltinBgmAssets('eastern_war', '東方戰鼓・五聲古戰場');
+  base.assets = {
+    builtin_bg_tk_tactical: {
+      id: 'builtin_bg_tk_tactical',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/tk_tactical_bg.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國群雄・戰場底圖',
+    },
+    builtin_map_tk: {
+      id: 'builtin_map_tk',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/tk_strategic_map.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國群雄・大戰略輿圖',
+    },
+    builtin_cutin_tk: {
+      id: 'builtin_cutin_tk',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/tk_cutin.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國群雄・會戰 Cut-in',
+    },
+    unit_infantry: {
+      id: 'unit_infantry',
+      kind: 'sprite',
+      uri: './assets/builtin/sprites/tk_infantry.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國重步兵精靈圖',
+    },
+    unit_cavalry: {
+      id: 'unit_cavalry',
+      kind: 'sprite',
+      uri: './assets/builtin/sprites/tk_cavalry.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國鐵騎精靈圖',
+    },
+    unit_artillery: {
+      id: 'unit_artillery',
+      kind: 'sprite',
+      uri: './assets/builtin/sprites/tk_artillery.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國投石車精靈圖',
+    },
+    unit_longbowmen: {
+      id: 'unit_longbowmen',
+      kind: 'sprite',
+      uri: './assets/builtin/sprites/tk_longbowmen.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '三國勁弩手精靈圖',
+    },
+    ...easternBgm.assets,
+  };
+  base.presentation = {
+    ...(base.presentation ?? {}),
+    bgmProfile: 'eastern_war',
+    backgrounds: {
+      default: 'builtin_bg_tk_tactical',
+    },
+    bgm: easternBgm.bgm,
+  };
+  base.strategic = JSON.parse(JSON.stringify(THREE_KINGDOMS_STRATEGIC_PACK));
+  return base;
+}
+
+function buildStrategicLogh3ProjectPack(): DataPack {
+  const base = cloneDataPack(getDataPack('space'));
+  base.formatVersion = CURRENT_PACK_FORMAT_VERSION;
+  base.rules.title = '星海雙迴廊・大戰略示範範本';
+  base.rules.subtitle = '6 星域 × 雙勢力 × 4 位示範提督 × 回合制 41 槽位艦隊會戰（純 JSON 精簡教學範本，非完整 18 星域戰役）';
+  base.rules.tacticalMode = 'turn_based_fleet';
+  const symphonicBgm = buildBuiltinBgmAssets('symphonic_space', '古典交響・星海史詩');
+  base.assets = {
+    ...(base.assets ?? {}),
+    builtin_bg_logh_tactical: {
+      id: 'builtin_bg_logh_tactical',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/logh_tactical_bg.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '銀河英雄傳說・戰場底圖',
+    },
+    builtin_map_logh: {
+      id: 'builtin_map_logh',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/logh_strategic_map.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '銀河英雄傳說・大戰略輿圖',
+    },
+    builtin_cutin_logh: {
+      id: 'builtin_cutin_logh',
+      kind: 'background',
+      uri: './assets/builtin/backgrounds/logh_cutin.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '銀河英雄傳說・會戰 Cut-in',
+    },
+    ...symphonicBgm.assets,
+  };
+  base.presentation = {
+    ...(base.presentation ?? {}),
+    skin: 'space-opera',
+    bgmProfile: 'symphonic_space',
+    backgrounds: {
+      default: 'builtin_bg_logh_tactical',
+    },
+    bgm: symphonicBgm.bgm,
+  };
+  const strategic = createStarterStrategicPack({
+    title: '星海雙迴廊・大戰略示範範本（6 星域 × 41 槽位回合制）',
+    genre: 'logh_dual',
+    domain: 'space',
+    tacticalMode: 'turn_based_fleet',
+  });
+  const builtinPortraitMap: Record<number, string> = {
+    0: './assets/builtin/portraits/logh_empire_01.png',
+    1: './assets/builtin/portraits/logh_empire_02.png',
+    10: './assets/builtin/portraits/logh_alliance_01.png',
+    11: './assets/builtin/portraits/logh_alliance_02.png',
+  };
+  strategic.assets = [
+    ...(strategic.assets ?? []),
+    {
+      id: 'builtin_map_logh',
+      kind: 'strategy_map',
+      path: './assets/builtin/backgrounds/logh_strategic_map.png',
+      localOnly: false,
+    },
+    {
+      id: 'builtin_cutin_logh',
+      kind: 'material',
+      path: './assets/builtin/backgrounds/logh_cutin.png',
+      localOnly: false,
+    },
+    ...strategic.commanders
+      .filter((c) => builtinPortraitMap[c.id])
+      .map((c) => {
+        const assetId = `portrait_cmd_${c.id}`;
+        c.portraitAssetId = assetId;
+        return {
+          id: assetId,
+          kind: 'portrait' as const,
+          path: builtinPortraitMap[c.id],
+          localOnly: false,
+        };
+      }),
+  ];
+  base.strategic = strategic;
+  return base;
+}
+
 function getDefaultBuiltInPack(key: BuiltInProjectKey): DataPack {
   if (key === 'logh_alliance') return buildLoghAlliancePack();
+  if (key === 'strategic_three_kingdoms') return buildStrategicThreeKingdomsProjectPack();
+  if (key === 'strategic_logh3') return buildStrategicLogh3ProjectPack();
   return cloneDataPack(getDataPack(key));
 }
 
@@ -57,12 +271,21 @@ function loadBuiltInSavedPack(key: BuiltInProjectKey, storage?: Storage | null):
 
 function makeBuiltInMeta(key: BuiltInProjectKey, storage?: Storage | null): StudioProjectMeta {
   const effective = loadBuiltInSavedPack(key, storage);
+  const projectKind = inferProjectKind(effective);
   return {
     id: BUILTIN_IDS[key],
-    name: effective.campaigns?.[0]?.title || effective.rules.title,
+    name:
+      projectKind === 'strategic'
+        ? effective.rules.title || effective.strategic?.title || key
+        : effective.campaigns?.[0]?.title || effective.rules.title,
+    projectKind,
     domain: effective.rules.domain,
     skin: effective.presentation?.skin ?? 'default',
-    scenarioCount: effective.scenarios.length,
+    scenarioCount:
+      projectKind === 'strategic'
+        ? effective.strategic?.scenarios.length ?? effective.scenarios.length
+        : effective.scenarios.length,
+    regionCount: effective.strategic?.regions.length,
     updatedAt: new Date(0).toISOString(),
     builtIn: true,
   };
@@ -73,6 +296,8 @@ export function isBuiltInProjectId(id: string): DomainId | null {
   if (id === BUILTIN_IDS.land) return 'land';
   if (id === BUILTIN_IDS.space) return 'space';
   if (id === BUILTIN_IDS.logh_alliance) return 'land';
+  if (id === BUILTIN_IDS.strategic_three_kingdoms) return 'land';
+  if (id === BUILTIN_IDS.strategic_logh3) return 'space';
   return null;
 }
 
@@ -81,6 +306,8 @@ function getBuiltInKey(id: string): BuiltInProjectKey | null {
   if (id === BUILTIN_IDS.land) return 'land';
   if (id === BUILTIN_IDS.space) return 'space';
   if (id === BUILTIN_IDS.logh_alliance) return 'logh_alliance';
+  if (id === BUILTIN_IDS.strategic_three_kingdoms) return 'strategic_three_kingdoms';
+  if (id === BUILTIN_IDS.strategic_logh3) return 'strategic_logh3';
   return null;
 }
 
@@ -91,14 +318,28 @@ export function listStudioProjects(storage?: Storage | null): StudioProjectMeta[
     makeBuiltInMeta('naval', store),
     makeBuiltInMeta('land', store),
     makeBuiltInMeta('space', store),
+    makeBuiltInMeta('strategic_three_kingdoms', store),
+    makeBuiltInMeta('strategic_logh3', store),
   ];
   if (!store) return builtIns;
   try {
     const raw = store.getItem(INDEX_KEY);
     if (!raw) return builtIns;
-    const custom = JSON.parse(raw) as StudioProjectMeta[];
+    const custom = JSON.parse(raw) as Array<Partial<StudioProjectMeta>>;
     if (!Array.isArray(custom)) return builtIns;
-    return [...custom.filter((p) => p && p.id && !p.builtIn), ...builtIns];
+    const normalized: StudioProjectMeta[] = custom
+      .filter((p): p is Partial<StudioProjectMeta> & { id: string } => Boolean(p && p.id && !p.builtIn))
+      .map((p) => ({
+        id: p.id,
+        name: p.name ?? p.id,
+        projectKind: p.projectKind === 'strategic' ? 'strategic' : 'tactical',
+        domain: p.domain ?? 'naval',
+        skin: p.skin ?? 'default',
+        scenarioCount: p.scenarioCount ?? 0,
+        regionCount: p.regionCount,
+        updatedAt: p.updatedAt ?? new Date(0).toISOString(),
+      }));
+    return [...normalized, ...builtIns];
   } catch {
     return builtIns;
   }
@@ -167,12 +408,21 @@ export function saveProjectPack(
     }
     const all = listStudioProjects(store).filter((p) => !p.builtIn);
     const idx = all.findIndex((p) => p.id === id);
+    const projectKind = inferProjectKind(pack);
     const nextMeta: StudioProjectMeta = {
       id,
-      name: pack.campaigns?.[0]?.title || pack.rules.title || id,
+      name:
+        projectKind === 'strategic'
+          ? pack.rules.title || pack.strategic?.title || id
+          : pack.campaigns?.[0]?.title || pack.rules.title || id,
+      projectKind,
       domain: pack.rules.domain,
       skin: pack.presentation?.skin ?? 'default',
-      scenarioCount: pack.scenarios.length,
+      scenarioCount:
+        projectKind === 'strategic'
+          ? pack.strategic?.scenarios.length ?? pack.scenarios.length
+          : pack.scenarios.length,
+      regionCount: pack.strategic?.regions.length,
       updatedAt: new Date().toISOString(),
     };
     if (idx >= 0) all[idx] = nextMeta;
@@ -200,6 +450,33 @@ export function createStudioProject(
   if (opts.preset === 'clone_current' && opts.currentPack) {
     pack = cloneDataPack(opts.currentPack);
     pack.rules.title = cleanName;
+    if (pack.strategic) pack.strategic.title = cleanName;
+  } else if (opts.preset === 'strategic_three_kingdoms') {
+    pack = buildStrategicThreeKingdomsProjectPack();
+    pack.rules.title = cleanName;
+    if (pack.strategic) {
+      pack.strategic.id = `strat_${id}`;
+      pack.strategic.title = cleanName;
+    }
+  } else if (opts.preset === 'strategic_logh_turn') {
+    pack = buildStrategicLogh3ProjectPack();
+    pack.rules.title = cleanName;
+    if (pack.strategic) {
+      pack.strategic.id = `strat_${id}`;
+      pack.strategic.title = cleanName;
+    }
+  } else if (opts.preset === 'strategic_space_realtime') {
+    pack = cloneDataPack(getDataPack('space'));
+    pack.formatVersion = CURRENT_PACK_FORMAT_VERSION;
+    pack.rules.title = cleanName;
+    pack.rules.subtitle = '即時宇宙大戰略專案';
+    pack.rules.tacticalMode = 'realtime';
+    pack.strategic = createStarterStrategicPack({
+      title: cleanName,
+      genre: 'logh_dual',
+      domain: 'space',
+      tacticalMode: 'realtime',
+    });
   } else if (opts.preset === 'space_opera_land') {
     pack = buildLoghAlliancePack();
     pack.rules.title = cleanName;
@@ -240,12 +517,18 @@ export function createStudioProject(
 
   saveProjectPack(id, pack, storage);
   saveActiveProjectId(id, storage);
+  const projectKind = inferProjectKind(pack);
   const meta: StudioProjectMeta = {
     id,
     name: cleanName,
+    projectKind,
     domain: pack.rules.domain,
     skin: pack.presentation?.skin ?? 'default',
-    scenarioCount: pack.scenarios.length,
+    scenarioCount:
+      projectKind === 'strategic'
+        ? pack.strategic?.scenarios.length ?? pack.scenarios.length
+        : pack.scenarios.length,
+    regionCount: pack.strategic?.regions.length,
     updatedAt: new Date().toISOString(),
   };
   return { meta, pack };

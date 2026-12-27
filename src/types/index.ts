@@ -1,3 +1,12 @@
+import type { Logh3Pack } from '../logh3/types';
+import type { StrategicCampaignPack, TacticalMode } from '../strategy/pack';
+import type { FlagshipTransferConfig } from '../tactical/flagshipTransfer';
+
+export type { TacticalMode };
+
+/** Distinguishes Studio preview (debug tools visible) from player release builds. */
+export type RuntimeProfile = 'studio_preview' | 'player_release';
+
 export type DomainId = 'naval' | 'land' | 'space';
 
 export type FactionId = 'blue' | 'red';
@@ -111,6 +120,7 @@ export interface EntityOrders {
 
 export interface FormationEntity {
   id: string;
+  templateId?: string;
   name: string;
   classLabel: string;
   faction: FactionId;
@@ -141,6 +151,10 @@ export interface FormationEntity {
   visionRange: number;
   /** Optional resolved Fleet + Division commanders and their combined multipliers. */
   commanders?: EntityCommanders;
+  /** Seconds remaining until a temporarily routed land unit rallies & regroups. */
+  rallyTimer?: number;
+  /** Number of times this unit has already rallied from a rout (max 2; 3rd rout shatters permanently). */
+  rallyCount?: number;
   /** Last hit arc & simulation time for rendering flank/rear warning arcs. */
   lastHitArc?: { arc: 'front' | 'flank' | 'rear'; time: number };
 }
@@ -272,6 +286,10 @@ export interface DomainRules {
   timePaceScale?: number;
   /** Custom 4-step speed gear presets shown on HUD and mapped to keys 1-4 (e.g. [1, 3, 6, 12] for naval). */
   speedPresets?: number[];
+  /** Tactical engine axis: 'realtime' (default BF 30Hz physics) or 'turn_based_fleet' (LOGH3 5-phase turn-based). */
+  tacticalMode?: TacticalMode;
+  /** Optional flagship transfer rule when a division flagship is destroyed in realtime battles. */
+  flagshipTransfer?: FlagshipTransferConfig;
 }
 
 export interface UnitTemplate {
@@ -319,6 +337,8 @@ export interface CommanderSpec {
   mobility: number;
   melee: number;
   bio?: string;
+  /** Optional asset ID in pack.assets pointing to this commander's portrait image. */
+  portraitAssetId?: string;
   /** Optional active tactical skills usable by this commander in battle. */
   skills?: CommanderSkillSpec[];
 }
@@ -450,6 +470,19 @@ export type BgmProfileId =
   | 'napoleonic_fife'
   | 'scifi_ambient';
 
+export interface FrontpagePresentation {
+  /** Show the Intro Splash ("Press Any Key") & Title Screen before entering the strategic map. */
+  enabled?: boolean;
+  /** Subtitle displayed beneath the main game title. */
+  subtitle?: string;
+  /** Short atmospheric tagline shown on the Intro Splash. */
+  introTagline?: string;
+  /** Custom victory epilogue message shown on the ending overlay. */
+  victoryMessage?: string;
+  /** Custom defeat epilogue message shown on the ending overlay. */
+  defeatMessage?: string;
+}
+
 export interface PackPresentation {
   skin?: PresentationSkin;
   termPackId?: string;
@@ -470,6 +503,8 @@ export interface PackPresentation {
   /** Per-scenario built-in orchestral synthesizer theme override: scenarioId -> BgmProfileId. */
   scenarioBgmProfiles?: Record<string, BgmProfileId>;
   sfxProfile?: string;
+  /** Optional Intro Splash, Title Screen, and Ending Overlay packaging (GIN3 feedback). */
+  frontpage?: FrontpagePresentation;
 }
 
 export interface CampaignChapterSpec {
@@ -520,6 +555,10 @@ export interface DataPack {
   presentation?: PackPresentation;
   /** Optional roster of fleet & division commanders. */
   commanders?: Record<string, CommanderSpec>;
+  /** Optional domain-agnostic grand-strategy campaign payload. */
+  strategic?: StrategicCampaignPack;
+  /** Optional turn-based LOGH3 mode payload; omitted in standard realtime BF packs. */
+  logh3?: Logh3Pack;
 }
 
 export interface Projectile {

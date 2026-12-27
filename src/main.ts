@@ -32,6 +32,9 @@ import { openTutorial, shouldShowTutorial } from './ui/tutorial';
 import { InputController, type InputAction } from './ui/input';
 import { dockModeLabel } from './ui/dockState';
 import { resolveMapClick } from './app/mapClick';
+import { mountLogh3CampaignView } from './logh3/ui/campaignApp';
+import { mountLogh3TacticalView } from './logh3/ui/tacticalApp';
+import { mountGenericStrategicCampaignView } from './strategy/ui/genericCampaignApp';
 import type {
   CampaignChapterSpec,
   CampaignSpec,
@@ -70,6 +73,50 @@ function getEmbeddedInitialPack(): DataPack | null {
 function bootstrap(): void {
   const appRoot = document.getElementById('app');
   if (!appRoot) return;
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const embeddedInitial = getEmbeddedInitialPack();
+  const isStandaloneLogh3 = Boolean(
+    (window as unknown as { __LOGH3_STANDALONE__?: boolean }).__LOGH3_STANDALONE__ ||
+      urlParams.get('standalone') === '1',
+  );
+  const isReleaseProfile = Boolean(
+    isStandaloneLogh3 ||
+      (window as unknown as { __BF_RELEASE_MODE__?: boolean }).__BF_RELEASE_MODE__ ||
+      urlParams.get('release') === '1' ||
+      embeddedInitial,
+  );
+  const runtimeProfile = isReleaseProfile ? 'player_release' : 'studio_preview';
+
+  if (urlParams.get('mode') === 'three-kingdoms' || urlParams.get('mode') === 'strategy' || embeddedInitial?.strategic) {
+    let previewStrategic = embeddedInitial?.strategic;
+    if (!previewStrategic && urlParams.get('from') === 'studio') {
+      try {
+        const raw = localStorage.getItem('bf.studio.strategic.preview.v1');
+        if (raw) previewStrategic = JSON.parse(raw);
+      } catch {
+        // fallback to default Three Kingdoms pack
+      }
+    }
+    mountGenericStrategicCampaignView(appRoot, {
+      pack: previewStrategic,
+      runtimeProfile,
+      frontpage: embeddedInitial?.presentation?.frontpage,
+    });
+    return;
+  }
+  if (urlParams.get('mode') === 'logh3-battle') {
+    mountLogh3TacticalView(appRoot, { pack: embeddedInitial?.logh3 });
+    return;
+  }
+  if (urlParams.get('mode') === 'logh3' || embeddedInitial?.logh3 || isStandaloneLogh3) {
+    mountLogh3CampaignView(appRoot, {
+      pack: embeddedInitial?.logh3,
+      standalone: isStandaloneLogh3,
+      runtimeProfile,
+    });
+    return;
+  }
 
   const canvas = h('canvas', { className: 'bf-canvas' }) as HTMLCanvasElement;
   const ctx = canvas.getContext('2d');

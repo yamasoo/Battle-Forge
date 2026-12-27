@@ -1,0 +1,536 @@
+{
+  "last_node_id": 11,
+  "last_link_id": 10,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [
+        40,
+        80
+      ],
+      "size": [
+        340,
+        82
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "hassakuMoss2_int8_convrot.safetensors",
+        "default"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        40,
+        210
+      ],
+      "size": [
+        340,
+        82
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "MOSS 4-Step Turbo LoRA (Ctrl+B 繞過可改 25步精修)",
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      },
+      "widgets_values": [
+        "moss_image_sft_4step_v2.0.safetensors",
+        1.0
+      ]
+    },
+    {
+      "id": 3,
+      "type": "CLIPLoader",
+      "pos": [
+        40,
+        340
+      ],
+      "size": [
+        340,
+        106
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            3,
+            4
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen3.5_9b_w4a8_gptq.safetensors",
+        "moss_image",
+        "default"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "VAELoader",
+      "pos": [
+        40,
+        495
+      ],
+      "size": [
+        340,
+        58
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            9
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "flux2-vae_small.safetensors"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "EmptyFlux2LatentImage",
+      "pos": [
+        40,
+        600
+      ],
+      "size": [
+        340,
+        106
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            7
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "解析度設定 (1024x1024)",
+      "properties": {
+        "Node name for S&R": "EmptyFlux2LatentImage"
+      },
+      "widgets_values": [
+        1024,
+        1024,
+        1
+      ]
+    },
+    {
+      "id": 6,
+      "type": "CLIPTextEncode",
+      "pos": [
+        440,
+        80
+      ],
+      "size": [
+        480,
+        360
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            5
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "正向提示詞（MOSS JSON）",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "{\n  \"task\": \"character_portrait_grid\",\n  \"era\": \"1640s late Ming Dynasty (明末 崇禎年間)\",\n  \"layout\": {\n    \"grid_type\": \"4x4\",\n    \"total_subjects\": 16,\n    \"aspect_ratio\": \"1:1 square\",\n    \"framing\": \"tight head-and-shoulders bust portraits, centered, individual square frames\",\n    \"border\": \"thin uniform dark charcoal borders separating 16 equal square cells\"\n  },\n  \"style\": {\n    \"medium\": \"dramatic classical oil painting infused with traditional Chinese ink-wash (shuimo) brushwork\",\n    \"lighting\": \"warm lantern rim lighting, deep chiaroscuro, flickering embers glow on metal\",\n    \"background\": \"dark muted slate-grey background with subtle aged ink patina\",\n    \"texture\": \"visible canvas grain, rich mineral pigment impasto, weathered brushstrokes\"\n  },\n  \"cell_specifications\": {\n    \"row_1\": [\n      {\n        \"cell\": \"1 (top-left)\",\n        \"role\": \"Young fiery Ming vanguard officer, late 20s\",\n        \"features\": \"sharp intense gaze, clean-shaven except thin mustache, determined jaw, battle scar on cheek\",\n        \"attire\": \"iron conical helmet with tall red horsehair tassel, dark studded brigandine armor (bujia) with brass rivets, red fabric trim\"\n      },\n      {\n        \"cell\": \"2\",\n        \"role\": \"Rugged battlefield veteran general, late 40s\",\n        \"features\": \"dense black beard, wind-chapped skin, fierce penetrating stare, furrowed brow\",\n        \"attire\": \"ornate iron phoenix-crest helmet (fengchi kui) with brass wing embellishments, heavy scale armor (shanwen jia), lion-head pauldron\"\n      },\n      {\n        \"cell\": \"3\",\n        \"role\": \"Late Ming scholar-official and defense inspector, early 50s\",\n        \"features\": \"scholarly, solemn face, dignified thin goatee and mustache, observant tired eyes\",\n        \"attire\": \"black gauze official cap (futou) with horizontal wings, deep red mandarin silk robe with embroidered rank patch, white inner collar\"\n      },\n      {\n        \"cell\": \"4\",\n        \"role\": \"Frontier cavalry commander, early 40s\",\n        \"features\": \"rugged, sun-darkened face, thick full beard, squinting eyes from northern sands\",\n        \"attire\": \"broad-brimmed Ming iron helmet with red tassel and chin strap, dark studded brigandine armor with leather neck guard\"\n      }\n    ],\n    \"row_2\": [\n      {\n        \"cell\": \"5\",\n        \"role\": \"Elderly grand marshal, late 60s\",\n        \"features\": \"weathered wizened face, long flowing white beard and mustache, wise battle-hardened eyes\",\n        \"attire\": \"tall gilded ceremonial iron helmet with red plume, gold-lacquered mountain-pattern armor, brocade shoulder guards\"\n      },\n      {\n        \"cell\": \"6\",\n        \"role\": \"Determined middle-aged garrison commander, mid-40s\",\n        \"features\": \"broad face, bushy dark eyebrows, trimmed beard, stern stoic mouth\",\n        \"attire\": \"riveted iron helmet with ear flaps, heavy dark metal lamellar armor, green silk collar wrap\"\n      },\n      {\n        \"cell\": \"7\",\n        \"role\": \"Grand Secretary / military governor in wartime, 60s\",\n        \"features\": \"aged intellectual face, long wispy salt-and-pepper beard, deep eye wrinkles\",\n        \"attire\": \"Ming black official hat (futou), deep indigo-purple silk robe with golden embroidered crane patch, visible layered silk collar\"\n      },\n      {\n        \"cell\": \"8\",\n        \"role\": \"Battle-scarred siege commander, late 50s\",\n        \"features\": \"severe face with prominent diagonal scar across cheek, grey-streaked beard, grizzled appearance\",\n        \"attire\": \"dented iron helmet with brass rivets and chin guard, heavy iron brigandine armor with tarnished studs, weathered wool scarf\"\n      }\n    ],\n    \"row_3\": [\n      {\n        \"cell\": \"9\",\n        \"role\": \"Young martial commander / hereditary noble general, early 30s\",\n        \"features\": \"noble fierce features, young mustache, high cheekbones, intense gaze\",\n        \"attire\": \"conical iron helmet with flowing crimson tassel, ornate brigandine armor with vermilion and gold trim, circular brass breastplate\"\n      },\n      {\n        \"cell\": \"10\",\n        \"role\": \"Middle-aged tactical commander, mid-50s\",\n        \"features\": \"lean weathered face, salt-and-pepper beard, sharp discerning eyes, furrowed forehead\",\n        \"attire\": \"winged iron helmet with red crest, lamellar armor overlapping with studded leather, patterned neck scarf\"\n      },\n      {\n        \"cell\": \"11\",\n        \"role\": \"Scholar-general / inspector-general of the army, late 40s\",\n        \"features\": \"refined yet hardened face, neat mustache and trimmed goatee, calm resolute expression\",\n        \"attire\": \"Ming scholar cap, dark violet embroidered silk robe worn over subtle inner brigandine collar, brass belt fitting visible\"\n      },\n      {\n        \"cell\": \"12\",\n        \"role\": \"Grizzled frontier veteran, early 60s\",\n        \"features\": \"rough windburned skin, patchy grey-white beard, intense squinting gaze\",\n        \"attire\": \"broad-brimmed late Ming iron helmet with tarnished rivets, heavy quilted dark brigandine armor, frayed collar\"\n      }\n    ],\n    \"row_4\": [\n      {\n        \"cell\": \"13\",\n        \"role\": \"Veteran defense minister / elder marshal, early 70s\",\n        \"features\": \"deep wrinkles, long thin white beard and mustache, heavy eyelids, solemn resolute face\",\n        \"attire\": \"elaborate iron helmet with gold spire and red tassel, antique mountain-scale armor with dragon medallions\"\n      },\n      {\n        \"cell\": \"14\",\n        \"role\": \"Young eager vanguard captain, late 20s\",\n        \"features\": \"lean energetic face, youthful fierce expression, slight stubble, sharp eyes\",\n        \"attire\": \"conical helmet with chin guards and small red tassel, studded brigandine armor with red cloth borders\"\n      },\n      {\n        \"cell\": \"15\",\n        \"role\": \"High-ranking scholar-governor, 50s\",\n        \"features\": \"thoughtful, grave expression, well-kept dark beard, dignified demeanor\",\n        \"attire\": \"black official cap, dark crimson silk robe with detailed embroidered rank badge, layered inner robe visible\"\n      },\n      {\n        \"cell\": \"16 (bottom-right)\",\n        \"role\": \"Hardened garrison commander, late 40s\",\n        \"features\": \"thick square jaw, prominent mustache and chin beard, piercing resolute gaze\",\n        \"attire\": \"iron helmet with brass rivets and red horsehair plume, dark iron lamellar armor with studded neck guards\"\n      }\n    ]\n  },\n  \"constraints\": {\n    \"negative\": [\n      \"no text, no names, no letters, no numbers, no watermarks, no logos\",\n      \"no identical faces, no cloned features, no misaligned cells, no bright white background\"\n    ]\n  }\n}"
+      ],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 7,
+      "type": "CLIPTextEncode",
+      "pos": [
+        440,
+        480
+      ],
+      "size": [
+        480,
+        130
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            6
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "負向提示詞（cfg=1 時自動略過；25步 cfg=2.5 時生效）",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "text, watermark, logo, letters, numbers, bright white background, misaligned grid, uneven borders, duplicate faces, anime, modern elements"
+      ],
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 8,
+      "type": "KSampler",
+      "pos": [
+        970,
+        80
+      ],
+      "size": [
+        320,
+        262
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 5
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 6
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            8
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        16440001,
+        "randomize",
+        4,
+        1.0,
+        "euler",
+        "simple",
+        1.0
+      ]
+    },
+    {
+      "id": 9,
+      "type": "VAEDecode",
+      "pos": [
+        1330,
+        80
+      ],
+      "size": [
+        210,
+        46
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 8
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            10
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 10,
+      "type": "SaveImage",
+      "pos": [
+        1330,
+        175
+      ],
+      "size": [
+        360,
+        340
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 10
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "BattleForge/portrait_4x4"
+      ]
+    },
+    {
+      "id": 11,
+      "type": "Note",
+      "pos": [
+        970,
+        390
+      ],
+      "size": [
+        320,
+        220
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "使用與長寬比說明",
+      "properties": {
+        "text": ""
+      },
+      "widgets_values": [
+        "【Battle-Forge 武將頭像 4×4 示範（純官方節點）】\n• 建議比例：1:1 正方形（1024×1024 單格 256px；若需高解析可改 1536×1536）\n• 產出後可直接到工坊「全區共用素材庫 → 將領頭像庫 → ✂ 網格切圖匯入 (4×4)」一鍵切成 16 張獨立頭像。\n• 4-step Turbo 預設：LoRA 開啟、steps=4、cfg=1.0、euler / simple。\n• 切換 25-step 精修：對 LoraLoaderModelOnly 按 Ctrl+B 繞過，KSampler 改 steps=25、cfg=2.5、er_sde / simple。"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      2,
+      0,
+      8,
+      0,
+      "MODEL"
+    ],
+    [
+      3,
+      3,
+      0,
+      6,
+      0,
+      "CLIP"
+    ],
+    [
+      4,
+      3,
+      0,
+      7,
+      0,
+      "CLIP"
+    ],
+    [
+      5,
+      6,
+      0,
+      8,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      6,
+      7,
+      0,
+      8,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      7,
+      5,
+      0,
+      8,
+      3,
+      "LATENT"
+    ],
+    [
+      8,
+      8,
+      0,
+      9,
+      0,
+      "LATENT"
+    ],
+    [
+      9,
+      4,
+      0,
+      9,
+      1,
+      "VAE"
+    ],
+    [
+      10,
+      9,
+      0,
+      10,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "① MOSS 模型載入（純官方節點）",
+      "bounding": [
+        20,
+        20,
+        385,
+        705
+      ],
+      "color": "#3f789e",
+      "font_size": 20
+    },
+    {
+      "id": 2,
+      "title": "② 01 武將頭像 4x4 網格（1:1・1024x1024）",
+      "bounding": [
+        420,
+        20,
+        1290,
+        620
+      ],
+      "color": "#8a5a44",
+      "font_size": 20
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.85,
+      "offset": [
+        40,
+        40
+      ]
+    },
+    "battle_forge_workflow": "01 武將頭像 4x4 網格（1:1・1024x1024）"
+  },
+  "version": 0.4
+}

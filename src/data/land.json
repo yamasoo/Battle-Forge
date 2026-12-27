@@ -23,8 +23,14 @@
     "shieldAbsorb": 0.7,
     "splashDamageMult": 0.35,
     "engageRangeRatio": 0.88,
+    "exponentialHitFalloff": 1.65,
     "defaultVisionRange": 900,
-    "camera": { "follow": 420, "highlight": 380, "track": 520, "focus": 480 },
+    "camera": {
+      "follow": 420,
+      "highlight": 380,
+      "track": 520,
+      "focus": 480
+    },
     "labels": {
       "unitTab": "團",
       "followBtn": "跟隨",
@@ -44,14 +50,70 @@
       "aiAuto": "AI 接管"
     },
     "terrainRules": {
-      "open": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "平原" },
-      "hill": { "speedMult": 0.82, "defenseBonus": 14, "rangeBonus": 0.18, "cavalryPenalty": 0.18, "cohesionDrain": 0, "label": "高地" },
-      "forest": { "speedMult": 0.66, "defenseBonus": 18, "rangeBonus": -0.2, "cavalryPenalty": 0.5, "cohesionDrain": 0, "label": "樹林" },
-      "river": { "speedMult": 0.42, "defenseBonus": -14, "rangeBonus": 0, "cavalryPenalty": 0.55, "cohesionDrain": 4.0, "label": "河流" },
-      "shoal": { "speedMult": 0.7, "defenseBonus": -5, "rangeBonus": 0, "cavalryPenalty": 0.2, "cohesionDrain": 1.0, "label": "淺灘" },
-      "reef": { "speedMult": 0.4, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0.5, "cohesionDrain": 2.0, "label": "沼澤" },
-      "asteroid": { "speedMult": 0.5, "defenseBonus": 10, "rangeBonus": 0, "cavalryPenalty": 0.5, "cohesionDrain": 0, "label": "亂石" },
-      "nebula": { "speedMult": 0.9, "defenseBonus": 6, "rangeBonus": -0.2, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "硝煙" }
+      "open": {
+        "speedMult": 1.0,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0,
+        "label": "平原"
+      },
+      "hill": {
+        "speedMult": 0.82,
+        "defenseBonus": 14,
+        "rangeBonus": 0.18,
+        "cavalryPenalty": 0.18,
+        "cohesionDrain": 0,
+        "label": "高地"
+      },
+      "forest": {
+        "speedMult": 0.66,
+        "defenseBonus": 18,
+        "rangeBonus": -0.2,
+        "cavalryPenalty": 0.5,
+        "cohesionDrain": 0,
+        "label": "樹林"
+      },
+      "river": {
+        "speedMult": 0.42,
+        "defenseBonus": -14,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0.55,
+        "cohesionDrain": 4.0,
+        "label": "河流"
+      },
+      "shoal": {
+        "speedMult": 0.7,
+        "defenseBonus": -5,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0.2,
+        "cohesionDrain": 1.0,
+        "label": "淺灘"
+      },
+      "reef": {
+        "speedMult": 0.4,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0.5,
+        "cohesionDrain": 2.0,
+        "label": "沼澤"
+      },
+      "asteroid": {
+        "speedMult": 0.5,
+        "defenseBonus": 10,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0.5,
+        "cohesionDrain": 0,
+        "label": "亂石"
+      },
+      "nebula": {
+        "speedMult": 0.9,
+        "defenseBonus": 6,
+        "rangeBonus": -0.2,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0,
+        "label": "硝煙"
+      }
     }
   },
   "formations": {
@@ -59,7 +121,10 @@
       "id": "line",
       "name": "橫隊（Line）",
       "shortLabel": "橫隊",
-      "geometryScale": { "width": 2.2, "length": 0.55 },
+      "geometryScale": {
+        "width": 2.2,
+        "length": 0.55
+      },
       "transitionDuration": 4.0,
       "modifiers": {
         "speed": 0.78,
@@ -67,14 +132,21 @@
         "rangedAttack": 1.5,
         "meleeAttack": 1.1,
         "chargeDefense": 0.68,
-        "defenseArc": { "front": 1.0, "flank": 0.48, "rear": 0.28 }
+        "defenseArc": {
+          "front": 1.0,
+          "flank": 0.48,
+          "rear": 0.28
+        }
       }
     },
     "column": {
       "id": "column",
       "name": "縱隊（Column）",
       "shortLabel": "縱隊",
-      "geometryScale": { "width": 0.65, "length": 1.85 },
+      "geometryScale": {
+        "width": 0.65,
+        "length": 1.85
+      },
       "transitionDuration": 3.0,
       "modifiers": {
         "speed": 1.35,
@@ -83,14 +155,21 @@
         "meleeAttack": 1.05,
         "chargeImpact": 1.65,
         "chargeDefense": 0.9,
-        "defenseArc": { "front": 1.1, "flank": 0.7, "rear": 0.4 }
+        "defenseArc": {
+          "front": 1.1,
+          "flank": 0.7,
+          "rear": 0.4
+        }
       }
     },
     "square": {
       "id": "square",
       "name": "方陣（Square）",
       "shortLabel": "方陣",
-      "geometryScale": { "width": 1.15, "length": 1.15 },
+      "geometryScale": {
+        "width": 1.15,
+        "length": 1.15
+      },
       "transitionDuration": 5.0,
       "modifiers": {
         "speed": 0.18,
@@ -99,14 +178,21 @@
         "meleeAttack": 1.1,
         "chargeDefense": 2.4,
         "artilleryVulnerability": 1.9,
-        "defenseArc": { "front": 1.25, "flank": 1.25, "rear": 1.25 }
+        "defenseArc": {
+          "front": 1.25,
+          "flank": 1.25,
+          "rear": 1.25
+        }
       }
     },
     "wedge": {
       "id": "wedge",
       "name": "鋒矢陣（突擊衝陣）",
       "shortLabel": "鋒矢",
-      "geometryScale": { "width": 0.62, "length": 1.7 },
+      "geometryScale": {
+        "width": 0.62,
+        "length": 1.7
+      },
       "transitionDuration": 3.5,
       "modifiers": {
         "speed": 1.38,
@@ -115,14 +201,21 @@
         "meleeAttack": 1.42,
         "chargeImpact": 1.85,
         "chargeDefense": 0.85,
-        "defenseArc": { "front": 1.3, "flank": 0.45, "rear": 0.28 }
+        "defenseArc": {
+          "front": 1.3,
+          "flank": 0.45,
+          "rear": 0.28
+        }
       }
     },
     "crane_wing": {
       "id": "crane_wing",
       "name": "鶴翼陣（包夾齊射）",
       "shortLabel": "鶴翼",
-      "geometryScale": { "width": 1.9, "length": 0.62 },
+      "geometryScale": {
+        "width": 1.9,
+        "length": 0.62
+      },
       "transitionDuration": 5.0,
       "modifiers": {
         "speed": 0.68,
@@ -130,7 +223,11 @@
         "rangedAttack": 1.65,
         "meleeAttack": 0.85,
         "chargeDefense": 0.55,
-        "defenseArc": { "front": 0.9, "flank": 0.42, "rear": 0.24 }
+        "defenseArc": {
+          "front": 0.9,
+          "flank": 0.42,
+          "rear": 0.24
+        }
       }
     }
   },
@@ -148,8 +245,8 @@
       "salvoCount": 7,
       "spreadDeg": 9.5,
       "damage": 9.0,
-      "cohesionDamage": 12.5,
-      "shockMorale": 6,
+      "cohesionDamage": 9.5,
+      "shockMorale": 4,
       "penetration": 34,
       "splashRadius": 18,
       "subsystemChance": 0.24,
@@ -188,8 +285,8 @@
       "salvoCount": 8,
       "spreadDeg": 10.0,
       "damage": 6.2,
-      "cohesionDamage": 8.5,
-      "shockMorale": 4,
+      "cohesionDamage": 6.5,
+      "shockMorale": 2.5,
       "penetration": 28,
       "splashRadius": 20,
       "subsystemChance": 0.18,
@@ -221,18 +318,18 @@
       "era": "火藥線列時代",
       "kind": "artillery",
       "caliberLabel": "12磅實心彈",
-      "range": 1250,
-      "minRange": 160,
-      "reloadTime": 10.5,
-      "projectileSpeed": 390,
-      "salvoCount": 3,
-      "spreadDeg": 3.2,
-      "damage": 14,
-      "cohesionDamage": 16,
-      "shockMorale": 10,
-      "penetration": 72,
-      "splashRadius": 40,
-      "subsystemChance": 0.4,
+      "range": 720,
+      "minRange": 150,
+      "reloadTime": 13.5,
+      "projectileSpeed": 360,
+      "salvoCount": 2,
+      "spreadDeg": 9.0,
+      "damage": 8.5,
+      "cohesionDamage": 7.5,
+      "shockMorale": 4.0,
+      "penetration": 48,
+      "splashRadius": 28,
+      "subsystemChance": 0.28,
       "ammoDefault": -1
     },
     "canister_shot": {
@@ -241,18 +338,18 @@
       "era": "火藥線列時代",
       "kind": "volley",
       "caliberLabel": "砲兵霰彈",
-      "range": 260,
+      "range": 155,
       "minRange": 25,
-      "reloadTime": 7.5,
-      "projectileSpeed": 320,
-      "salvoCount": 9,
-      "spreadDeg": 14.0,
-      "damage": 11,
-      "cohesionDamage": 18,
-      "shockMorale": 16,
-      "penetration": 42,
-      "splashRadius": 30,
-      "subsystemChance": 0.35,
+      "reloadTime": 11.0,
+      "projectileSpeed": 300,
+      "salvoCount": 5,
+      "spreadDeg": 16.0,
+      "damage": 6.5,
+      "cohesionDamage": 9.0,
+      "shockMorale": 7.5,
+      "penetration": 34,
+      "splashRadius": 24,
+      "subsystemChance": 0.25,
       "ammoDefault": 45
     }
   },
@@ -262,18 +359,62 @@
       "classLabel": "線列步兵團",
       "unitClass": "infantry",
       "era": "1815",
-      "geometry": { "shape": "rect", "baseWidth": 76, "baseLength": 36, "heightLayer": 0 },
-      "physics": { "mass": 240, "maxSpeed": 4.8, "acceleration": 2.0, "turnRate": 0.55, "dragMode": "directional", "lateralDrag": 0.96, "forwardDrag": 0.35 },
+      "geometry": {
+        "shape": "rect",
+        "baseWidth": 76,
+        "baseLength": 36,
+        "heightLayer": 0
+      },
+      "physics": {
+        "mass": 240,
+        "maxSpeed": 4.8,
+        "acceleration": 2.0,
+        "turnRate": 0.55,
+        "dragMode": "directional",
+        "lateralDrag": 0.96,
+        "forwardDrag": 0.35
+      },
       "defaultStance": "line",
-      "stats": { "maxIntegrity": 120, "maxCohesion": 100, "defenseArcs": { "front": 30, "flank": 14, "rear": 7 }, "troopCount": 800, "maxTroopCount": 800 },
+      "stats": {
+        "maxIntegrity": 120,
+        "maxCohesion": 100,
+        "defenseArcs": {
+          "front": 30,
+          "flank": 14,
+          "rear": 7
+        },
+        "troopCount": 800,
+        "maxTroopCount": 800
+      },
       "subsystems": [
-        { "id": "command", "label": "指揮官／旗手", "maxHp": 80, "affects": "commandEfficiency" },
-        { "id": "propulsion", "label": "隊形整肅", "maxHp": 90, "affects": "maxSpeed" },
-        { "id": "offense", "label": "齊射火力線", "maxHp": 85, "affects": "firepower" }
+        {
+          "id": "command",
+          "label": "指揮官／旗手",
+          "maxHp": 80,
+          "affects": "commandEfficiency"
+        },
+        {
+          "id": "propulsion",
+          "label": "隊形整肅",
+          "maxHp": 90,
+          "affects": "maxSpeed"
+        },
+        {
+          "id": "offense",
+          "label": "齊射火力線",
+          "maxHp": 85,
+          "affects": "firepower"
+        }
       ],
       "weapons": [
-        { "weaponId": "musket_volley", "mountArc": "front" },
-        { "weaponId": "bayonet_melee", "mountArc": "all" }
+        {
+          "weaponId": "musket_volley",
+          "mountArc": "front"
+        },
+        {
+          "weaponId": "bayonet_melee",
+          "mountArc": "all"
+        }
       ]
     },
     "cavalry": {
@@ -281,18 +422,62 @@
       "classLabel": "胸甲重騎兵團",
       "unitClass": "cavalry",
       "era": "1815",
-      "geometry": { "shape": "rect", "baseWidth": 48, "baseLength": 58, "heightLayer": 0 },
-      "physics": { "mass": 180, "maxSpeed": 12.2, "acceleration": 4.0, "turnRate": 0.95, "dragMode": "directional", "lateralDrag": 0.9, "forwardDrag": 0.16 },
+      "geometry": {
+        "shape": "rect",
+        "baseWidth": 48,
+        "baseLength": 58,
+        "heightLayer": 0
+      },
+      "physics": {
+        "mass": 180,
+        "maxSpeed": 12.2,
+        "acceleration": 4.0,
+        "turnRate": 0.95,
+        "dragMode": "directional",
+        "lateralDrag": 0.9,
+        "forwardDrag": 0.16
+      },
       "defaultStance": "column",
-      "stats": { "maxIntegrity": 95, "maxCohesion": 100, "defenseArcs": { "front": 36, "flank": 18, "rear": 8 }, "troopCount": 360, "maxTroopCount": 360 },
+      "stats": {
+        "maxIntegrity": 95,
+        "maxCohesion": 100,
+        "defenseArcs": {
+          "front": 36,
+          "flank": 18,
+          "rear": 8
+        },
+        "troopCount": 360,
+        "maxTroopCount": 360
+      },
       "subsystems": [
-        { "id": "command", "label": "騎兵隊長", "maxHp": 75, "affects": "commandEfficiency" },
-        { "id": "propulsion", "label": "戰馬體力", "maxHp": 85, "affects": "maxSpeed" },
-        { "id": "offense", "label": "衝鋒騎槍列", "maxHp": 80, "affects": "firepower" }
+        {
+          "id": "command",
+          "label": "騎兵隊長",
+          "maxHp": 75,
+          "affects": "commandEfficiency"
+        },
+        {
+          "id": "propulsion",
+          "label": "戰馬體力",
+          "maxHp": 85,
+          "affects": "maxSpeed"
+        },
+        {
+          "id": "offense",
+          "label": "衝鋒騎槍列",
+          "maxHp": 80,
+          "affects": "firepower"
+        }
       ],
       "weapons": [
-        { "weaponId": "heavy_lance_charge", "mountArc": "front" },
-        { "weaponId": "bayonet_melee", "mountArc": "all" }
+        {
+          "weaponId": "heavy_lance_charge",
+          "mountArc": "front"
+        },
+        {
+          "weaponId": "bayonet_melee",
+          "mountArc": "all"
+        }
       ]
     },
     "artillery": {
@@ -300,18 +485,62 @@
       "classLabel": "野戰砲兵連",
       "unitClass": "artillery",
       "era": "1815",
-      "geometry": { "shape": "rect", "baseWidth": 62, "baseLength": 24, "heightLayer": 0 },
-      "physics": { "mass": 300, "maxSpeed": 2.8, "acceleration": 1.0, "turnRate": 0.3, "dragMode": "directional", "lateralDrag": 0.98, "forwardDrag": 0.5 },
+      "geometry": {
+        "shape": "rect",
+        "baseWidth": 62,
+        "baseLength": 24,
+        "heightLayer": 0
+      },
+      "physics": {
+        "mass": 300,
+        "maxSpeed": 2.8,
+        "acceleration": 1.0,
+        "turnRate": 0.3,
+        "dragMode": "directional",
+        "lateralDrag": 0.98,
+        "forwardDrag": 0.5
+      },
       "defaultStance": "line",
-      "stats": { "maxIntegrity": 68, "maxCohesion": 90, "defenseArcs": { "front": 16, "flank": 10, "rear": 5 }, "troopCount": 140, "maxTroopCount": 140 },
+      "stats": {
+        "maxIntegrity": 68,
+        "maxCohesion": 90,
+        "defenseArcs": {
+          "front": 16,
+          "flank": 10,
+          "rear": 5
+        },
+        "troopCount": 140,
+        "maxTroopCount": 140
+      },
       "subsystems": [
-        { "id": "command", "label": "觀測軍官", "maxHp": 60, "affects": "commandEfficiency" },
-        { "id": "propulsion", "label": "砲車挽馬", "maxHp": 65, "affects": "maxSpeed" },
-        { "id": "offense", "label": "火砲陣列", "maxHp": 75, "affects": "firepower" }
+        {
+          "id": "command",
+          "label": "觀測軍官",
+          "maxHp": 60,
+          "affects": "commandEfficiency"
+        },
+        {
+          "id": "propulsion",
+          "label": "砲車挽馬",
+          "maxHp": 65,
+          "affects": "maxSpeed"
+        },
+        {
+          "id": "offense",
+          "label": "火砲陣列",
+          "maxHp": 75,
+          "affects": "firepower"
+        }
       ],
       "weapons": [
-        { "weaponId": "field_cannon_12", "mountArc": "front" },
-        { "weaponId": "canister_shot", "mountArc": "front" }
+        {
+          "weaponId": "field_cannon_12",
+          "mountArc": "front"
+        },
+        {
+          "weaponId": "canister_shot",
+          "mountArc": "front"
+        }
       ]
     },
     "longbowmen": {
@@ -319,18 +548,62 @@
       "classLabel": "英格蘭長弓手團",
       "unitClass": "infantry",
       "era": "1415",
-      "geometry": { "shape": "rect", "baseWidth": 72, "baseLength": 30, "heightLayer": 0 },
-      "physics": { "mass": 200, "maxSpeed": 5.2, "acceleration": 2.2, "turnRate": 0.65, "dragMode": "directional", "lateralDrag": 0.96, "forwardDrag": 0.35 },
+      "geometry": {
+        "shape": "rect",
+        "baseWidth": 72,
+        "baseLength": 30,
+        "heightLayer": 0
+      },
+      "physics": {
+        "mass": 200,
+        "maxSpeed": 5.2,
+        "acceleration": 2.2,
+        "turnRate": 0.65,
+        "dragMode": "directional",
+        "lateralDrag": 0.96,
+        "forwardDrag": 0.35
+      },
       "defaultStance": "line",
-      "stats": { "maxIntegrity": 95, "maxCohesion": 95, "defenseArcs": { "front": 20, "flank": 10, "rear": 5 }, "troopCount": 600, "maxTroopCount": 600 },
+      "stats": {
+        "maxIntegrity": 95,
+        "maxCohesion": 95,
+        "defenseArcs": {
+          "front": 20,
+          "flank": 10,
+          "rear": 5
+        },
+        "troopCount": 600,
+        "maxTroopCount": 600
+      },
       "subsystems": [
-        { "id": "command", "label": "弓兵隊長", "maxHp": 70, "affects": "commandEfficiency" },
-        { "id": "propulsion", "label": "陣列秩序", "maxHp": 75, "affects": "maxSpeed" },
-        { "id": "offense", "label": "長弓弦線", "maxHp": 80, "affects": "firepower" }
+        {
+          "id": "command",
+          "label": "弓兵隊長",
+          "maxHp": 70,
+          "affects": "commandEfficiency"
+        },
+        {
+          "id": "propulsion",
+          "label": "陣列秩序",
+          "maxHp": 75,
+          "affects": "maxSpeed"
+        },
+        {
+          "id": "offense",
+          "label": "長弓弦線",
+          "maxHp": 80,
+          "affects": "firepower"
+        }
       ],
       "weapons": [
-        { "weaponId": "longbow_volley", "mountArc": "front" },
-        { "weaponId": "bayonet_melee", "mountArc": "all" }
+        {
+          "weaponId": "longbow_volley",
+          "mountArc": "front"
+        },
+        {
+          "weaponId": "bayonet_melee",
+          "mountArc": "all"
+        }
       ]
     }
   },
@@ -343,27 +616,203 @@
       "domain": "land",
       "timeLimitSec": 420,
       "objectives": [
-        { "id": "hold_center_hill", "kind": "hold_point", "label": "佔領中央高地 10 秒", "x": 1400, "y": 1400, "radius": 320, "holdSec": 10 }
+        {
+          "id": "hold_center_hill",
+          "kind": "hold_point",
+          "label": "佔領中央高地 10 秒",
+          "x": 1400,
+          "y": 1400,
+          "radius": 320,
+          "holdSec": 10
+        }
       ],
       "terrain": [
-        { "id": "hill_center", "kind": "hill", "x": 1400, "y": 1400, "rx": 320, "ry": 210, "angle": 0, "elevation": 2 },
-        { "id": "forest_west", "kind": "forest", "x": 860, "y": 1400, "rx": 230, "ry": 300, "angle": 0 },
-        { "id": "river_east", "kind": "river", "x": 2060, "y": 1400, "rx": 95, "ry": 780, "angle": 0 }
+        {
+          "id": "hill_center",
+          "kind": "hill",
+          "x": 1400,
+          "y": 1400,
+          "rx": 320,
+          "ry": 210,
+          "angle": 0,
+          "elevation": 2
+        },
+        {
+          "id": "forest_west",
+          "kind": "forest",
+          "x": 860,
+          "y": 1400,
+          "rx": 230,
+          "ry": 300,
+          "angle": 0
+        },
+        {
+          "id": "river_east",
+          "kind": "river",
+          "x": 2060,
+          "y": 1400,
+          "rx": 95,
+          "ry": 780,
+          "angle": 0
+        }
       ],
       "units": [
-        { "id": "l_b_inf1", "name": "第一近衛步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_div_b1", "divisionName": "中央步兵旅", "divisionFormation": "line_abreast", "x": 1280, "y": 1820, "angleDeg": -90, "stanceId": "line" },
-        { "id": "l_b_inf2", "name": "第二線列步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_div_b1", "divisionName": "中央步兵旅", "divisionFormation": "line_abreast", "x": 1520, "y": 1820, "angleDeg": -90, "stanceId": "line" },
-        { "id": "l_b_inf3", "name": "第三獵兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_div_b1", "divisionName": "中央步兵旅", "divisionFormation": "line_abreast", "x": 1040, "y": 1820, "angleDeg": -85, "stanceId": "line" },
-        { "id": "l_b_cav1", "name": "第一近衛重騎團", "faction": "blue", "templateId": "cavalry", "divisionId": "l_div_b2", "divisionName": "右翼騎兵旅", "divisionFormation": "wedge", "x": 1800, "y": 1840, "angleDeg": -100, "stanceId": "column" },
-        { "id": "l_b_cav2", "name": "輕騎兵偵察隊", "faction": "blue", "templateId": "cavalry", "divisionId": "l_div_b2", "divisionName": "右翼騎兵旅", "divisionFormation": "wedge", "x": 1910, "y": 1910, "angleDeg": -100, "stanceId": "column" },
-        { "id": "l_b_art1", "name": "皇家野戰砲兵連", "faction": "blue", "templateId": "artillery", "divisionId": "l_div_b3", "divisionName": "支援砲兵", "divisionFormation": "line_abreast", "x": 1400, "y": 2040, "angleDeg": -90, "stanceId": "line" },
-
-        { "id": "l_r_inf1", "name": "帝國第一擲彈團", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1280, "y": 980, "angleDeg": 90, "stanceId": "line" },
-        { "id": "l_r_inf2", "name": "帝國第二線列團", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1520, "y": 980, "angleDeg": 90, "stanceId": "line" },
-        { "id": "l_r_inf3", "name": "西翼步兵縱隊", "faction": "red", "templateId": "infantry", "divisionId": "l_div_r1", "divisionName": "敵中央旅", "divisionFormation": "line_abreast", "x": 1040, "y": 980, "angleDeg": 85, "stanceId": "line" },
-        { "id": "l_r_cav1", "name": "黑鷹胸甲騎兵", "faction": "red", "templateId": "cavalry", "divisionId": "l_div_r2", "divisionName": "敵騎兵旅", "divisionFormation": "wedge", "x": 1800, "y": 960, "angleDeg": 100, "stanceId": "column" },
-        { "id": "l_r_cav2", "name": "驃騎兵突擊隊", "faction": "red", "templateId": "cavalry", "divisionId": "l_div_r2", "divisionName": "敵騎兵旅", "divisionFormation": "wedge", "x": 1910, "y": 890, "angleDeg": 100, "stanceId": "column" },
-        { "id": "l_r_art1", "name": "帝國重砲兵連", "faction": "red", "templateId": "artillery", "divisionId": "l_div_r3", "divisionName": "敵砲兵", "divisionFormation": "line_abreast", "x": 1400, "y": 760, "angleDeg": 90, "stanceId": "line" }
+        {
+          "id": "l_b_inf1",
+          "name": "第一近衛步兵團",
+          "faction": "blue",
+          "templateId": "infantry",
+          "divisionId": "l_div_b1",
+          "divisionName": "中央步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1280,
+          "y": 1820,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_b_inf2",
+          "name": "第二線列步兵團",
+          "faction": "blue",
+          "templateId": "infantry",
+          "divisionId": "l_div_b1",
+          "divisionName": "中央步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1520,
+          "y": 1820,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_b_inf3",
+          "name": "第三獵兵團",
+          "faction": "blue",
+          "templateId": "infantry",
+          "divisionId": "l_div_b1",
+          "divisionName": "中央步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1040,
+          "y": 1820,
+          "angleDeg": -85,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_b_cav1",
+          "name": "第一近衛重騎團",
+          "faction": "blue",
+          "templateId": "cavalry",
+          "divisionId": "l_div_b2",
+          "divisionName": "右翼騎兵旅",
+          "divisionFormation": "wedge",
+          "x": 1800,
+          "y": 1840,
+          "angleDeg": -100,
+          "stanceId": "column"
+        },
+        {
+          "id": "l_b_cav2",
+          "name": "輕騎兵偵察隊",
+          "faction": "blue",
+          "templateId": "cavalry",
+          "divisionId": "l_div_b2",
+          "divisionName": "右翼騎兵旅",
+          "divisionFormation": "wedge",
+          "x": 1910,
+          "y": 1910,
+          "angleDeg": -100,
+          "stanceId": "column"
+        },
+        {
+          "id": "l_b_art1",
+          "name": "皇家野戰砲兵連",
+          "faction": "blue",
+          "templateId": "artillery",
+          "divisionId": "l_div_b3",
+          "divisionName": "支援砲兵",
+          "divisionFormation": "line_abreast",
+          "x": 1400,
+          "y": 2040,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_inf1",
+          "name": "帝國第一擲彈團",
+          "faction": "red",
+          "templateId": "infantry",
+          "divisionId": "l_div_r1",
+          "divisionName": "敵中央旅",
+          "divisionFormation": "line_abreast",
+          "x": 1280,
+          "y": 980,
+          "angleDeg": 90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_inf2",
+          "name": "帝國第二線列團",
+          "faction": "red",
+          "templateId": "infantry",
+          "divisionId": "l_div_r1",
+          "divisionName": "敵中央旅",
+          "divisionFormation": "line_abreast",
+          "x": 1520,
+          "y": 980,
+          "angleDeg": 90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_inf3",
+          "name": "西翼步兵縱隊",
+          "faction": "red",
+          "templateId": "infantry",
+          "divisionId": "l_div_r1",
+          "divisionName": "敵中央旅",
+          "divisionFormation": "line_abreast",
+          "x": 1040,
+          "y": 980,
+          "angleDeg": 85,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_cav1",
+          "name": "黑鷹胸甲騎兵",
+          "faction": "red",
+          "templateId": "cavalry",
+          "divisionId": "l_div_r2",
+          "divisionName": "敵騎兵旅",
+          "divisionFormation": "wedge",
+          "x": 1800,
+          "y": 960,
+          "angleDeg": 100,
+          "stanceId": "column"
+        },
+        {
+          "id": "l_r_cav2",
+          "name": "驃騎兵突擊隊",
+          "faction": "red",
+          "templateId": "cavalry",
+          "divisionId": "l_div_r2",
+          "divisionName": "敵騎兵旅",
+          "divisionFormation": "wedge",
+          "x": 1910,
+          "y": 890,
+          "angleDeg": 100,
+          "stanceId": "column"
+        },
+        {
+          "id": "l_r_art1",
+          "name": "帝國重砲兵連",
+          "faction": "red",
+          "templateId": "artillery",
+          "divisionId": "l_div_r3",
+          "divisionName": "敵砲兵",
+          "divisionFormation": "line_abreast",
+          "x": 1400,
+          "y": 760,
+          "angleDeg": 90,
+          "stanceId": "line"
+        }
       ]
     },
     {
@@ -374,24 +823,163 @@
       "domain": "land",
       "timeLimitSec": 300,
       "objectives": [
-        { "id": "eliminate_enemy", "kind": "eliminate", "label": "殲滅敵軍" }
+        {
+          "id": "eliminate_enemy",
+          "kind": "eliminate",
+          "label": "殲滅敵軍"
+        }
       ],
       "terrain": [
-        { "id": "forest_left", "kind": "forest", "x": 920, "y": 1400, "rx": 240, "ry": 360, "angle": 0 },
-        { "id": "forest_right", "kind": "forest", "x": 1880, "y": 1400, "rx": 240, "ry": 360, "angle": 0 }
+        {
+          "id": "forest_left",
+          "kind": "forest",
+          "x": 920,
+          "y": 1400,
+          "rx": 240,
+          "ry": 360,
+          "angle": 0
+        },
+        {
+          "id": "forest_right",
+          "kind": "forest",
+          "x": 1880,
+          "y": 1400,
+          "rx": 240,
+          "ry": 360,
+          "angle": 0
+        }
       ],
       "units": [
-        { "id": "a_b1", "name": "威爾斯第一長弓隊", "faction": "blue", "templateId": "longbowmen", "divisionId": "a_div_b1", "divisionName": "長弓主陣", "divisionFormation": "line_abreast", "x": 1240, "y": 1760, "angleDeg": -90, "stanceId": "line" },
-        { "id": "a_b2", "name": "約克第二長弓隊", "faction": "blue", "templateId": "longbowmen", "divisionId": "a_div_b1", "divisionName": "長弓主陣", "divisionFormation": "line_abreast", "x": 1560, "y": 1760, "angleDeg": -90, "stanceId": "line" },
-        { "id": "a_b3", "name": "重裝步兵中軍", "faction": "blue", "templateId": "infantry", "divisionId": "a_div_b1", "divisionName": "長弓主陣", "divisionFormation": "line_abreast", "x": 1400, "y": 1720, "angleDeg": -90, "stanceId": "square" },
-        { "id": "a_b4", "name": "王室護衛騎兵", "faction": "blue", "templateId": "cavalry", "divisionId": "a_div_b2", "divisionName": "預備騎兵", "divisionFormation": "wedge", "x": 1400, "y": 1920, "angleDeg": -90, "stanceId": "column" },
-        { "id": "a_b5", "name": "側翼長弓哨", "faction": "blue", "templateId": "longbowmen", "divisionId": "a_div_b2", "divisionName": "預備騎兵", "divisionFormation": "line_abreast", "x": 1080, "y": 1790, "angleDeg": -80, "stanceId": "line" },
-
-        { "id": "a_r1", "name": "法蘭西重騎先鋒", "faction": "red", "templateId": "cavalry", "divisionId": "a_div_r1", "divisionName": "騎士先鋒", "divisionFormation": "wedge", "x": 1320, "y": 1120, "angleDeg": 90, "stanceId": "column" },
-        { "id": "a_r2", "name": "勃艮第重騎團", "faction": "red", "templateId": "cavalry", "divisionId": "a_div_r1", "divisionName": "騎士先鋒", "divisionFormation": "wedge", "x": 1480, "y": 1120, "angleDeg": 90, "stanceId": "column" },
-        { "id": "a_r3", "name": "貴族下馬重步兵", "faction": "red", "templateId": "infantry", "divisionId": "a_div_r2", "divisionName": "敵主力步兵", "divisionFormation": "line_abreast", "x": 1400, "y": 960, "angleDeg": 90, "stanceId": "column" },
-        { "id": "a_r4", "name": "弩兵支援隊", "faction": "red", "templateId": "longbowmen", "divisionId": "a_div_r2", "divisionName": "敵主力步兵", "divisionFormation": "line_abreast", "x": 1220, "y": 940, "angleDeg": 90, "stanceId": "line" },
-        { "id": "a_r5", "name": "右翼騎兵縱隊", "faction": "red", "templateId": "cavalry", "divisionId": "a_div_r2", "divisionName": "敵主力步兵", "divisionFormation": "wedge", "x": 1620, "y": 1080, "angleDeg": 95, "stanceId": "column" }
+        {
+          "id": "a_b1",
+          "name": "威爾斯第一長弓隊",
+          "faction": "blue",
+          "templateId": "longbowmen",
+          "divisionId": "a_div_b1",
+          "divisionName": "長弓主陣",
+          "divisionFormation": "line_abreast",
+          "x": 1240,
+          "y": 1760,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "a_b2",
+          "name": "約克第二長弓隊",
+          "faction": "blue",
+          "templateId": "longbowmen",
+          "divisionId": "a_div_b1",
+          "divisionName": "長弓主陣",
+          "divisionFormation": "line_abreast",
+          "x": 1560,
+          "y": 1760,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "a_b3",
+          "name": "重裝步兵中軍",
+          "faction": "blue",
+          "templateId": "infantry",
+          "divisionId": "a_div_b1",
+          "divisionName": "長弓主陣",
+          "divisionFormation": "line_abreast",
+          "x": 1400,
+          "y": 1720,
+          "angleDeg": -90,
+          "stanceId": "square"
+        },
+        {
+          "id": "a_b4",
+          "name": "王室護衛騎兵",
+          "faction": "blue",
+          "templateId": "cavalry",
+          "divisionId": "a_div_b2",
+          "divisionName": "預備騎兵",
+          "divisionFormation": "wedge",
+          "x": 1400,
+          "y": 1920,
+          "angleDeg": -90,
+          "stanceId": "column"
+        },
+        {
+          "id": "a_b5",
+          "name": "側翼長弓哨",
+          "faction": "blue",
+          "templateId": "longbowmen",
+          "divisionId": "a_div_b2",
+          "divisionName": "預備騎兵",
+          "divisionFormation": "line_abreast",
+          "x": 1080,
+          "y": 1790,
+          "angleDeg": -80,
+          "stanceId": "line"
+        },
+        {
+          "id": "a_r1",
+          "name": "法蘭西重騎先鋒",
+          "faction": "red",
+          "templateId": "cavalry",
+          "divisionId": "a_div_r1",
+          "divisionName": "騎士先鋒",
+          "divisionFormation": "wedge",
+          "x": 1320,
+          "y": 1120,
+          "angleDeg": 90,
+          "stanceId": "column"
+        },
+        {
+          "id": "a_r2",
+          "name": "勃艮第重騎團",
+          "faction": "red",
+          "templateId": "cavalry",
+          "divisionId": "a_div_r1",
+          "divisionName": "騎士先鋒",
+          "divisionFormation": "wedge",
+          "x": 1480,
+          "y": 1120,
+          "angleDeg": 90,
+          "stanceId": "column"
+        },
+        {
+          "id": "a_r3",
+          "name": "貴族下馬重步兵",
+          "faction": "red",
+          "templateId": "infantry",
+          "divisionId": "a_div_r2",
+          "divisionName": "敵主力步兵",
+          "divisionFormation": "line_abreast",
+          "x": 1400,
+          "y": 960,
+          "angleDeg": 90,
+          "stanceId": "column"
+        },
+        {
+          "id": "a_r4",
+          "name": "弩兵支援隊",
+          "faction": "red",
+          "templateId": "longbowmen",
+          "divisionId": "a_div_r2",
+          "divisionName": "敵主力步兵",
+          "divisionFormation": "line_abreast",
+          "x": 1220,
+          "y": 940,
+          "angleDeg": 90,
+          "stanceId": "line"
+        },
+        {
+          "id": "a_r5",
+          "name": "右翼騎兵縱隊",
+          "faction": "red",
+          "templateId": "cavalry",
+          "divisionId": "a_div_r2",
+          "divisionName": "敵主力步兵",
+          "divisionFormation": "wedge",
+          "x": 1620,
+          "y": 1080,
+          "angleDeg": 95,
+          "stanceId": "column"
+        }
       ]
     },
     {
@@ -402,29 +990,320 @@
       "domain": "land",
       "timeLimitSec": 420,
       "objectives": [
-        { "id": "hold_ford", "kind": "hold_point", "label": "佔領中央淺灘 8 秒", "x": 1400, "y": 1400, "radius": 220, "holdSec": 8 },
-        { "id": "eliminate_enemy", "kind": "eliminate", "label": "殲滅敵軍" }
+        {
+          "id": "hold_ford",
+          "kind": "hold_point",
+          "label": "佔領中央淺灘 8 秒",
+          "x": 1400,
+          "y": 1400,
+          "radius": 220,
+          "holdSec": 8
+        },
+        {
+          "id": "eliminate_enemy",
+          "kind": "eliminate",
+          "label": "殲滅敵軍"
+        }
       ],
       "terrain": [
-        { "id": "river_west", "kind": "river", "x": 1050, "y": 1400, "rx": 140, "ry": 1100, "angle": 0 },
-        { "id": "river_east", "kind": "river", "x": 1750, "y": 1400, "rx": 140, "ry": 1100, "angle": 0 },
-        { "id": "shoal_ford", "kind": "shoal", "x": 1400, "y": 1400, "rx": 230, "ry": 170, "angle": 0 }
+        {
+          "id": "river_west",
+          "kind": "river",
+          "x": 1050,
+          "y": 1400,
+          "rx": 140,
+          "ry": 1100,
+          "angle": 0
+        },
+        {
+          "id": "river_east",
+          "kind": "river",
+          "x": 1750,
+          "y": 1400,
+          "rx": 140,
+          "ry": 1100,
+          "angle": 0
+        },
+        {
+          "id": "shoal_ford",
+          "kind": "shoal",
+          "x": 1400,
+          "y": 1400,
+          "rx": 230,
+          "ry": 170,
+          "angle": 0
+        }
       ],
       "units": [
-        { "id": "l_r_b_inf1", "name": "南岸第一步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_r_div_b1", "divisionName": "渡河步兵旅", "divisionFormation": "line_abreast", "x": 1220, "y": 1950, "angleDeg": -90, "stanceId": "line" },
-        { "id": "l_r_b_inf2", "name": "南岸第二步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_r_div_b1", "divisionName": "渡河步兵旅", "divisionFormation": "line_abreast", "x": 1340, "y": 1950, "angleDeg": -90, "stanceId": "line" },
-        { "id": "l_r_b_inf3", "name": "南岸第三步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_r_div_b1", "divisionName": "渡河步兵旅", "divisionFormation": "line_abreast", "x": 1460, "y": 1950, "angleDeg": -90, "stanceId": "line" },
-        { "id": "l_r_b_inf4", "name": "南岸第四步兵團", "faction": "blue", "templateId": "infantry", "divisionId": "l_r_div_b1", "divisionName": "渡河步兵旅", "divisionFormation": "line_abreast", "x": 1580, "y": 1950, "angleDeg": -90, "stanceId": "line" },
-        { "id": "l_r_b_cav1", "name": "渡河騎兵團", "faction": "blue", "templateId": "cavalry", "divisionId": "l_r_div_b2", "divisionName": "渡河騎兵隊", "divisionFormation": "wedge", "x": 1400, "y": 2080, "angleDeg": -90, "stanceId": "column" },
-        { "id": "l_r_b_art1", "name": "渡河砲兵連", "faction": "blue", "templateId": "artillery", "divisionId": "l_r_div_b3", "divisionName": "渡河砲兵隊", "divisionFormation": "line_abreast", "x": 1400, "y": 2140, "angleDeg": -90, "stanceId": "line" },
-
-        { "id": "l_r_r_inf1", "name": "北岸第一步兵團", "faction": "red", "templateId": "infantry", "divisionId": "l_r_div_r1", "divisionName": "敵北岸步兵旅", "divisionFormation": "line_abreast", "x": 1220, "y": 850, "angleDeg": 90, "stanceId": "line" },
-        { "id": "l_r_r_inf2", "name": "北岸第二步兵團", "faction": "red", "templateId": "infantry", "divisionId": "l_r_div_r1", "divisionName": "敵北岸步兵旅", "divisionFormation": "line_abreast", "x": 1340, "y": 850, "angleDeg": 90, "stanceId": "line" },
-        { "id": "l_r_r_inf3", "name": "北岸第三步兵團", "faction": "red", "templateId": "infantry", "divisionId": "l_r_div_r1", "divisionName": "敵北岸步兵旅", "divisionFormation": "line_abreast", "x": 1460, "y": 850, "angleDeg": 90, "stanceId": "line" },
-        { "id": "l_r_r_inf4", "name": "北岸第四步兵團", "faction": "red", "templateId": "infantry", "divisionId": "l_r_div_r1", "divisionName": "敵北岸步兵旅", "divisionFormation": "line_abreast", "x": 1580, "y": 850, "angleDeg": 90, "stanceId": "line" },
-        { "id": "l_r_r_cav1", "name": "北岸胸甲騎兵團", "faction": "red", "templateId": "cavalry", "divisionId": "l_r_div_r2", "divisionName": "敵北岸騎兵隊", "divisionFormation": "wedge", "x": 1400, "y": 720, "angleDeg": 90, "stanceId": "column" },
-        { "id": "l_r_r_art1", "name": "北岸重砲兵連", "faction": "red", "templateId": "artillery", "divisionId": "l_r_div_r3", "divisionName": "敵北岸砲兵隊", "divisionFormation": "line_abreast", "x": 1400, "y": 660, "angleDeg": 90, "stanceId": "line" }
+        {
+          "id": "l_r_b_inf1",
+          "name": "南岸第一步兵團",
+          "faction": "blue",
+          "templateId": "infantry",
+          "divisionId": "l_r_div_b1",
+          "divisionName": "渡河步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1220,
+          "y": 1950,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_b_inf2",
+          "name": "南岸第二步兵團",
+          "faction": "blue",
+          "templateId": "infantry",
+          "divisionId": "l_r_div_b1",
+          "divisionName": "渡河步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1340,
+          "y": 1950,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_b_inf3",
+          "name": "南岸第三步兵團",
+          "faction": "blue",
+          "templateId": "infantry",
+          "divisionId": "l_r_div_b1",
+          "divisionName": "渡河步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1460,
+          "y": 1950,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_b_inf4",
+          "name": "南岸第四步兵團",
+          "faction": "blue",
+          "templateId": "infantry",
+          "divisionId": "l_r_div_b1",
+          "divisionName": "渡河步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1580,
+          "y": 1950,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_b_cav1",
+          "name": "渡河騎兵團",
+          "faction": "blue",
+          "templateId": "cavalry",
+          "divisionId": "l_r_div_b2",
+          "divisionName": "渡河騎兵隊",
+          "divisionFormation": "wedge",
+          "x": 1400,
+          "y": 2080,
+          "angleDeg": -90,
+          "stanceId": "column"
+        },
+        {
+          "id": "l_r_b_art1",
+          "name": "渡河砲兵連",
+          "faction": "blue",
+          "templateId": "artillery",
+          "divisionId": "l_r_div_b3",
+          "divisionName": "渡河砲兵隊",
+          "divisionFormation": "line_abreast",
+          "x": 1400,
+          "y": 2140,
+          "angleDeg": -90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_r_inf1",
+          "name": "北岸第一步兵團",
+          "faction": "red",
+          "templateId": "infantry",
+          "divisionId": "l_r_div_r1",
+          "divisionName": "敵北岸步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1220,
+          "y": 850,
+          "angleDeg": 90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_r_inf2",
+          "name": "北岸第二步兵團",
+          "faction": "red",
+          "templateId": "infantry",
+          "divisionId": "l_r_div_r1",
+          "divisionName": "敵北岸步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1340,
+          "y": 850,
+          "angleDeg": 90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_r_inf3",
+          "name": "北岸第三步兵團",
+          "faction": "red",
+          "templateId": "infantry",
+          "divisionId": "l_r_div_r1",
+          "divisionName": "敵北岸步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1460,
+          "y": 850,
+          "angleDeg": 90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_r_inf4",
+          "name": "北岸第四步兵團",
+          "faction": "red",
+          "templateId": "infantry",
+          "divisionId": "l_r_div_r1",
+          "divisionName": "敵北岸步兵旅",
+          "divisionFormation": "line_abreast",
+          "x": 1580,
+          "y": 850,
+          "angleDeg": 90,
+          "stanceId": "line"
+        },
+        {
+          "id": "l_r_r_cav1",
+          "name": "北岸胸甲騎兵團",
+          "faction": "red",
+          "templateId": "cavalry",
+          "divisionId": "l_r_div_r2",
+          "divisionName": "敵北岸騎兵隊",
+          "divisionFormation": "wedge",
+          "x": 1400,
+          "y": 720,
+          "angleDeg": 90,
+          "stanceId": "column"
+        },
+        {
+          "id": "l_r_r_art1",
+          "name": "北岸重砲兵連",
+          "faction": "red",
+          "templateId": "artillery",
+          "divisionId": "l_r_div_r3",
+          "divisionName": "敵北岸砲兵隊",
+          "divisionFormation": "line_abreast",
+          "x": 1400,
+          "y": 660,
+          "angleDeg": 90,
+          "stanceId": "line"
+        }
       ]
     }
-  ]
+  ],
+  "presentation": {
+    "bgmProfile": "napoleonic_fife",
+    "backgrounds": {
+      "default": "builtin_bg_napoleonic_fife_tactical"
+    },
+    "bgm": {
+      "menu": "builtin_bgm_napoleonic_fife_menu",
+      "deploy": "builtin_bgm_napoleonic_fife_deploy",
+      "battle": "builtin_bgm_napoleonic_fife_battle",
+      "climax": "builtin_bgm_napoleonic_fife_climax",
+      "victory": "builtin_bgm_napoleonic_fife_victory",
+      "defeat": "builtin_bgm_napoleonic_fife_defeat"
+    }
+  },
+  "assets": {
+    "builtin_bg_napoleonic_fife_tactical": {
+      "id": "builtin_bg_napoleonic_fife_tactical",
+      "kind": "background",
+      "uri": "./assets/builtin/backgrounds/land_tactical_bg.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "大陸軍團會戰・戰場底圖"
+    },
+    "builtin_cutin_napoleonic_fife": {
+      "id": "builtin_cutin_napoleonic_fife",
+      "kind": "background",
+      "uri": "./assets/builtin/backgrounds/land_cutin.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "大陸軍團會戰・會戰 Cut-in"
+    },
+    "unit_infantry": {
+      "id": "unit_infantry",
+      "kind": "sprite",
+      "uri": "./assets/builtin/sprites/land_infantry.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "線列步兵精靈圖"
+    },
+    "unit_cavalry": {
+      "id": "unit_cavalry",
+      "kind": "sprite",
+      "uri": "./assets/builtin/sprites/land_cavalry.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "重裝騎兵精靈圖"
+    },
+    "unit_artillery": {
+      "id": "unit_artillery",
+      "kind": "sprite",
+      "uri": "./assets/builtin/sprites/land_artillery.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "野戰砲兵精靈圖"
+    },
+    "unit_longbowmen": {
+      "id": "unit_longbowmen",
+      "kind": "sprite",
+      "uri": "./assets/builtin/sprites/land_longbowmen.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "長弓手精靈圖"
+    },
+    "builtin_bgm_napoleonic_fife_menu": {
+      "id": "builtin_bgm_napoleonic_fife_menu",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/napoleonic_fife_menu.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "歐陸線列・軍笛小軍鼓・主選單"
+    },
+    "builtin_bgm_napoleonic_fife_deploy": {
+      "id": "builtin_bgm_napoleonic_fife_deploy",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/napoleonic_fife_deploy.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "歐陸線列・軍笛小軍鼓・佈陣待機"
+    },
+    "builtin_bgm_napoleonic_fife_battle": {
+      "id": "builtin_bgm_napoleonic_fife_battle",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/napoleonic_fife_battle.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "歐陸線列・軍笛小軍鼓・常態交戰"
+    },
+    "builtin_bgm_napoleonic_fife_climax": {
+      "id": "builtin_bgm_napoleonic_fife_climax",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/napoleonic_fife_climax.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "歐陸線列・軍笛小軍鼓・決戰高潮"
+    },
+    "builtin_bgm_napoleonic_fife_victory": {
+      "id": "builtin_bgm_napoleonic_fife_victory",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/napoleonic_fife_victory.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "歐陸線列・軍笛小軍鼓・戰役勝利"
+    },
+    "builtin_bgm_napoleonic_fife_defeat": {
+      "id": "builtin_bgm_napoleonic_fife_defeat",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/napoleonic_fife_defeat.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "歐陸線列・軍笛小軍鼓・戰役敗北"
+    }
+  }
 }

@@ -11,5 +11,9 @@ assets/bgm/**/*.mp3
 assets/bgm/**/*.ogg
 assets/bgm/**/*.wav
 assets/bgm/**/*.flac
+local/
+public/assets/logh3/
+public/assets/spec/
+
 
 

@@ -22,6 +22,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(
         for (const [dk, dv] of Object.entries(v as Record<string, string>)) {
           el.dataset[dk] = dv;
         }
+      } else if (k === 'value') {
+        if (tag === 'textarea' || tag === 'input' || tag === 'select') {
+          (el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value = String(v);
+        }
+        el.setAttribute(k, String(v));
       } else if (v === true) {
         el.setAttribute(k, '');
       } else {

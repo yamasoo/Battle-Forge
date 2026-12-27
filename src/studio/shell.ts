@@ -24,6 +24,7 @@ export interface StudioShellHandle {
   panelEl: HTMLElement;
   setCrumbs: (crumbs: Array<string | CrumbSpec>) => void;
   setActiveRoute: (routeId: string) => void;
+  setNavGroups: (groups: NavGroupSpec[], projectScopeLabel?: string) => void;
   toggleNav: () => void;
   togglePanel: () => void;
 }
@@ -104,6 +105,7 @@ export function mountStudioShell(opts: {
     style: panelW ? { width: `${panelW}px` } : undefined,
   });
 
+  let lastActiveRouteId = '';
   const navLinkMap = new Map<string, HTMLAnchorElement>();
   const navList = h('nav', { className: 'nav', 'aria-label': '工坊導覽' });
 
@@ -129,28 +131,40 @@ export function mountStudioShell(opts: {
     }
   };
 
-  const projectGroups = opts.navGroups.filter((g) => g.scope !== 'global');
-  const globalGroups = opts.navGroups.filter((g) => g.scope === 'global');
+  const renderNavGroups = (groups: NavGroupSpec[], projectScopeLabel = '📁 目前專案專屬') => {
+    navLinkMap.clear();
+    navList.replaceChildren();
+    const projectGroups = groups.filter((g) => g.scope !== 'global');
+    const globalGroups = groups.filter((g) => g.scope === 'global');
 
-  if (projectGroups.length > 0) {
-    const projBox = h(
-      'div',
-      { className: 'nav-scope-box is-project' },
-      h('div', { className: 'nav-scope-label' }, '📁 目前專案專屬'),
-    );
-    for (const g of projectGroups) renderGroupInto(projBox, g);
-    navList.appendChild(projBox);
-  }
+    if (projectGroups.length > 0) {
+      const projBox = h(
+        'div',
+        { className: 'nav-scope-box is-project' },
+        h('div', { className: 'nav-scope-label' }, projectScopeLabel),
+      );
+      for (const g of projectGroups) renderGroupInto(projBox, g);
+      navList.appendChild(projBox);
+    }
 
-  if (globalGroups.length > 0) {
-    const globalBox = h(
-      'div',
-      { className: 'nav-scope-box is-global' },
-      h('div', { className: 'nav-scope-label' }, '🌐 全區共用・跨專案不變'),
-    );
-    for (const g of globalGroups) renderGroupInto(globalBox, g);
-    navList.appendChild(globalBox);
-  }
+    if (globalGroups.length > 0) {
+      const globalBox = h(
+        'div',
+        { className: 'nav-scope-box is-global' },
+        h('div', { className: 'nav-scope-label' }, '🌐 全區共用・跨專案不變'),
+      );
+      for (const g of globalGroups) renderGroupInto(globalBox, g);
+      navList.appendChild(globalBox);
+    }
+
+    if (lastActiveRouteId) {
+      for (const [id, el] of navLinkMap) {
+        el.classList.toggle('active', id === lastActiveRouteId);
+      }
+    }
+  };
+
+  renderNavGroups(opts.navGroups);
 
   const navAside = h(
     'aside',
@@ -243,9 +257,13 @@ export function mountStudioShell(opts: {
       crumbsEl.replaceChildren(...nodes);
     },
     setActiveRoute(routeId) {
+      lastActiveRouteId = routeId;
       for (const [id, el] of navLinkMap) {
         el.classList.toggle('active', id === routeId);
       }
+    },
+    setNavGroups(groups, projectScopeLabel) {
+      renderNavGroups(groups, projectScopeLabel);
     },
     toggleNav,
     togglePanel,

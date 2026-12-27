@@ -14,6 +14,18 @@ export interface SharedBackgroundItem {
   label: string;
   uri: string;
   mimeType?: string;
+  tags?: string[];
+  diskStored?: boolean;
+  savedAt: string;
+}
+
+export interface SharedPortraitItem {
+  id: string;
+  label: string;
+  uri: string;
+  mimeType?: string;
+  tags?: string[];
+  diskStored?: boolean;
   savedAt: string;
 }
 
@@ -23,6 +35,8 @@ export interface SharedBgmItem {
   uri: string;
   mimeType?: string;
   source?: AssetSource;
+  tags?: string[];
+  diskStored?: boolean;
   savedAt: string;
 }
 
@@ -47,12 +61,13 @@ export interface SharedCommanderItem {
 export interface SharedAssetLibrary {
   version: number;
   backgrounds: SharedBackgroundItem[];
+  portraits: SharedPortraitItem[];
   bgm: SharedBgmItem[];
   templates: SharedTemplateItem[];
   commanders: SharedCommanderItem[];
 }
 
-export type SharedCategory = 'backgrounds' | 'bgm' | 'templates' | 'commanders';
+export type SharedCategory = 'backgrounds' | 'portraits' | 'bgm' | 'templates' | 'commanders';
 
 const SHARED_LIB_KEY = 'bf.studio.shared_library.v1';
 
@@ -60,6 +75,7 @@ export function emptySharedLibrary(): SharedAssetLibrary {
   return {
     version: 1,
     backgrounds: [],
+    portraits: [],
     bgm: [],
     templates: [],
     commanders: [],
@@ -84,6 +100,7 @@ export function loadSharedLibrary(storage?: Pick<Storage, 'getItem'> | null): Sh
     return {
       version: 1,
       backgrounds: Array.isArray(parsed.backgrounds) ? parsed.backgrounds : [],
+      portraits: Array.isArray(parsed.portraits) ? parsed.portraits : [],
       bgm: Array.isArray(parsed.bgm) ? parsed.bgm : [],
       templates: Array.isArray(parsed.templates) ? parsed.templates : [],
       commanders: Array.isArray(parsed.commanders) ? parsed.commanders : [],
@@ -103,6 +120,148 @@ export function saveSharedLibrary(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function savePortraitToShared(
+  input: { label: string; uri: string; mimeType?: string; tags?: string[]; diskStored?: boolean },
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): { lib: SharedAssetLibrary; item: SharedPortraitItem; ok: boolean; error?: string } {
+  const lib = loadSharedLibrary(storage);
+  const existing = lib.portraits.find((p) => p.uri === input.uri);
+  if (existing) {
+    existing.label = input.label || existing.label;
+    existing.savedAt = new Date().toISOString();
+    const res = saveSharedLibrary(lib, storage);
+    return { lib, item: existing, ...res };
+  }
+  const item: SharedPortraitItem = {
+    id: makeSharedId('sh_por', input.label),
+    label: input.label || '將領頭像',
+    uri: input.uri,
+    mimeType: input.mimeType,
+    tags: input.tags,
+    diskStored: input.diskStored,
+    savedAt: new Date().toISOString(),
+  };
+  lib.portraits.unshift(item);
+  const res = saveSharedLibrary(lib, storage);
+  return { lib, item, ...res };
+}
+
+export function applySharedPortraitToCommander(
+  pack: DataPack,
+  portrait: SharedPortraitItem,
+  commanderId: number,
+): boolean {
+  if (!pack.strategic) return false;
+  const cmd = pack.strategic.commanders.find((c) => c.id === commanderId);
+  if (!cmd) return false;
+  const assetId = `portrait_${portrait.id.replace(/[^a-zA-Z0-9_-]+/g, '_')}`;
+  pack.assets = {
+    ...(pack.assets ?? {}),
+    [assetId]: {
+      id: assetId,
+      kind: 'portrait',
+      uri: portrait.uri,
+      mimeType: portrait.mimeType,
+      source: 'inline',
+      label: portrait.label,
+    },
+  };
+  cmd.portraitAssetId = assetId;
+  return true;
+}
+
+/** Auto-assign pooled portraits in round-robin order to commanders lacking a portrait. */
+export function autoAssignSharedPortraitsToPack(
+  pack: DataPack,
+  portraits: SharedPortraitItem[],
+  factionFilter: number | 'all' = 'all',
+): number {
+  if (!pack.strategic || portraits.length === 0) return 0;
+  const targets = pack.strategic.commanders.filter(
+    (c) => !c.portraitAssetId && (factionFilter === 'all' || c.faction === factionFilter),
+  );
+  let assigned = 0;
+  targets.forEach((cmd, idx) => {
+    const pick = portraits[idx % portraits.length];
+    if (pick && applySharedPortraitToCommander(pack, pick, cmd.id)) {
+      assigned += 1;
+    }
+  });
+  return assigned;
+}
+
+export interface DiskSharedAssetRecord {
+  id: string;
+  category: 'backgrounds' | 'portraits' | 'bgm' | 'sprites';
+  label: string;
+  uri: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  tags?: string[];
+  savedAt: string;
+  diskStored: true;
+}
+
+export async function fetchDiskSharedAssets(): Promise<DiskSharedAssetRecord[] | null> {
+  try {
+    const res = await fetch('./api/shared-assets');
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; items?: DiskSharedAssetRecord[] };
+    return data.ok && Array.isArray(data.items) ? data.items : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadDiskSharedAsset(
+  category: 'backgrounds' | 'portraits' | 'bgm' | 'sprites',
+  label: string,
+  dataUri: string,
+  tags: string[] = [],
+): Promise<DiskSharedAssetRecord | null> {
+  try {
+    const res = await fetch('./api/shared-assets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category, label, dataUri, tags }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; item?: DiskSharedAssetRecord };
+    return data.ok && data.item ? data.item : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function batchUploadDiskSharedAssets(
+  category: 'backgrounds' | 'portraits' | 'bgm' | 'sprites',
+  items: Array<{ label: string; dataUri: string; tags?: string[] }>,
+): Promise<DiskSharedAssetRecord[] | null> {
+  try {
+    const res = await fetch('./api/shared-assets/batch-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category, items }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; items?: DiskSharedAssetRecord[] };
+    return data.ok && Array.isArray(data.items) ? data.items : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteDiskSharedAsset(itemId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`./api/shared-assets/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean; removed?: boolean };
+    return Boolean(data.ok);
+  } catch {
+    return false;
   }
 }
 
@@ -209,6 +368,7 @@ export function removeSharedItem(
 ): SharedAssetLibrary {
   const lib = loadSharedLibrary(storage);
   if (category === 'backgrounds') lib.backgrounds = lib.backgrounds.filter((x) => x.id !== id);
+  else if (category === 'portraits') lib.portraits = lib.portraits.filter((x) => x.id !== id);
   else if (category === 'bgm') lib.bgm = lib.bgm.filter((x) => x.id !== id);
   else if (category === 'templates') lib.templates = lib.templates.filter((x) => x.id !== id);
   else if (category === 'commanders') lib.commanders = lib.commanders.filter((x) => x.id !== id);
@@ -309,4 +469,115 @@ export function applySharedCommanderToPack(pack: DataPack, item: SharedCommander
   const copy = deepClone(item.commander);
   pack.commanders = { ...(pack.commanders ?? {}), [copy.id]: copy };
   return copy;
+}
+
+/**
+ * Auto-hydrate a DataPack (especially read-only built-in templates) with matching
+ * local disk shared assets (`local/shared-assets/`) by inferred era & BGM profile.
+ * Never mutates tracked repo defaults on disk — runs purely in-memory at load time.
+ */
+export function hydratePackWithDiskSharedAssets(
+  pack: DataPack,
+  diskItems: DiskSharedAssetRecord[],
+): { backgrounds: number; bgm: number; portraits: number } {
+  const stats = { backgrounds: 0, bgm: 0, portraits: 0 };
+  if (!diskItems || diskItems.length === 0) return stats;
+
+  const titleBlob = `${pack.rules.title} ${pack.rules.subtitle ?? ''} ${pack.strategic?.title ?? ''}`.toLowerCase();
+  const eraTags: string[] = [];
+  if (/明|南明|清|崇禎|弘光|鄭成功/.test(titleBlob)) eraTags.push('late_ming');
+  else if (/三國|赤壁|魏|蜀|吳/.test(titleBlob)) eraTags.push('three_kingdoms');
+  else if (pack.presentation?.skin === 'space-opera' || /銀英|帝國|同盟|羅嚴克拉姆|logh/.test(titleBlob)) {
+    if (/同盟|楊威利|alliance/.test(titleBlob)) eraTags.push('logh_alliance', 'logh_empire');
+    else eraTags.push('logh_empire', 'logh_alliance');
+  } else if (pack.rules.domain === 'naval') eraTags.push('naval_dreadnought');
+  else if (pack.rules.domain === 'space') eraTags.push('scifi_space', 'logh_empire');
+  else eraTags.push('napoleonic', 'medieval', 'three_kingdoms');
+
+  const hasAnyTag = (item: DiskSharedAssetRecord, wanted: string[]): boolean => {
+    const tags = (item.tags ?? []).map((t) => t.toLowerCase());
+    return wanted.some((w) => tags.includes(w.toLowerCase()));
+  };
+
+  // 1. Backgrounds: bind matching tactical_bg / strategic_map if current default is missing or built-in SVG
+  const bgs = diskItems.filter((i) => i.category === 'backgrounds');
+  const curDefaultBgId = pack.presentation?.backgrounds?.default;
+  const curDefaultBg = curDefaultBgId ? pack.assets?.[curDefaultBgId] : undefined;
+  const isDefaultBuiltInArt = !curDefaultBg || curDefaultBgId?.startsWith('bg_nebula_') || curDefaultBgId?.startsWith('art_');
+
+  if (isDefaultBuiltInArt) {
+    const tacMatch =
+      bgs.find((b) => hasAnyTag(b, eraTags) && hasAnyTag(b, ['tactical_bg'])) ??
+      bgs.find((b) => hasAnyTag(b, eraTags) && !hasAnyTag(b, ['cutin']));
+    if (tacMatch) {
+      applySharedBackgroundToPack(pack, tacMatch, 'default');
+      stats.backgrounds += 1;
+    }
+  }
+  if (pack.strategic) {
+    const hasCustomStratMap = pack.strategic.assets?.some((a) => a.kind === 'strategy_map' && a.path);
+    if (!hasCustomStratMap) {
+      const stratMatch = bgs.find((b) => hasAnyTag(b, eraTags) && hasAnyTag(b, ['strategic_map']));
+      if (stratMatch) {
+        pack.strategic.assets = [
+          ...(pack.strategic.assets ?? []),
+          { id: `shared_map_${stratMatch.id}`, kind: 'strategy_map', path: stratMatch.uri, localOnly: true },
+        ];
+        stats.backgrounds += 1;
+      }
+    }
+  }
+
+  // 2. BGM: bind matching ACE-Step 1.5 / shared BGMs by profile & slot for any unbound slots
+  const bgms = diskItems.filter((i) => i.category === 'bgm');
+  const profileId = pack.presentation?.bgmProfile || (pack.rules.domain === 'naval' ? 'naval_march' : pack.rules.domain === 'space' ? 'scifi_ambient' : 'eastern_war');
+  const slots: BgmSlot[] = ['menu', 'deploy', 'battle', 'climax', 'victory', 'defeat'];
+  for (const slot of slots) {
+    const existingId = pack.presentation?.bgm?.[slot];
+    if (existingId && pack.assets?.[existingId]) continue;
+    const match =
+      bgms.find((m) => hasAnyTag(m, [profileId]) && hasAnyTag(m, [slot])) ??
+      bgms.find((m) => hasAnyTag(m, eraTags) && hasAnyTag(m, [slot]));
+    if (match) {
+      applySharedBgmToPack(pack, match, slot);
+      stats.bgm += 1;
+    }
+  }
+
+  // 3. Strategic commander portraits: fill missing portraits using era-matched pooled portraits
+  if (pack.strategic && pack.strategic.commanders.length > 0) {
+    const portraits = diskItems.filter((i) => i.category === 'portraits' && hasAnyTag(i, eraTags));
+    if (portraits.length > 0) {
+      stats.portraits += autoAssignSharedPortraitsToPack(pack, portraits, 'all');
+    }
+  }
+
+  // 4. Unit/Ship sprites: auto-bind disk sprites tagged with `tpl_<templateId>`
+  // Skip space-opera tactical packs (LOGH Alliance) which intentionally use crisp vector fleet icons.
+  const sprites = diskItems.filter((i) => i.category === 'sprites');
+  const skipAutoSprites = pack.presentation?.skin === 'space-opera' && !pack.strategic;
+  if (!skipAutoSprites && sprites.length > 0 && pack.templates) {
+    for (const [tplId, tpl] of Object.entries(pack.templates)) {
+      const assetId = `unit_${tplId}`;
+      if (pack.assets?.[assetId]?.uri) continue;
+      const match =
+        sprites.find((s) => hasAnyTag(s, [`tpl_${tplId}`]) && hasAnyTag(s, eraTags)) ??
+        sprites.find((s) => hasAnyTag(s, [`tpl_${tplId}`]));
+      if (match) {
+        pack.assets = {
+          ...(pack.assets ?? {}),
+          [assetId]: {
+            id: assetId,
+            kind: 'sprite',
+            uri: match.uri,
+            mimeType: match.mimeType ?? 'image/png',
+            source: 'pack',
+            label: match.label || `${tpl.classLabel || tplId} 精靈圖`,
+          },
+        };
+      }
+    }
+  }
+
+  return stats;
 }

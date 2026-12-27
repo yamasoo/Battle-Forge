@@ -10,7 +10,14 @@ import { cloneDataPack, CURRENT_PACK_FORMAT_VERSION, parseDataPack } from '../..
 import { clearChildren, h } from '../../ui/dom';
 import { computePackDiff, runAiDraftWithRepair, type AiDraftResult } from '../aiWriter';
 import { runCampaignQualityAudit } from '../campaignSkill';
-import { fetchNsBookContext, fetchNsBooks, type NsBookBrief } from '../integrations';
+import {
+  fetchCsContext,
+  fetchCsKbs,
+  fetchNsBookContext,
+  fetchNsBooks,
+  type CsKbBrief,
+  type NsBookBrief,
+} from '../integrations';
 import { fetchLlmConfig } from './llmSettingsEditor';
 import type { RunningJobHandle } from '../jobsPanel';
 import type { StudioServiceEndpoints } from '../services';
@@ -630,7 +637,11 @@ export function renderSetupWizard(container: HTMLElement, ctx: SetupWizardContex
   let lastDraftMode: 'structured' | 'llm' = 'structured';
   let lastErrors: string[] = [];
   let appliedOnce = false;
+  let csKbs: CsKbBrief[] = [];
+  let selectedCsKbId = '';
+  let csQuery = '';
 
+  const csBox = h('div', { style: { marginTop: '8px' } });
   const nsBox = h('div', { style: { marginTop: '8px' } });
   const kbTextarea = h('textarea', {
     className: 'textarea',
@@ -694,6 +705,63 @@ export function renderSetupWizard(container: HTMLElement, ctx: SetupWizardContex
       }
     },
   }) as HTMLInputElement;
+
+  const paintCsBox = () => {
+    clearChildren(csBox);
+    if (csKbs.length === 0) return;
+    const sel = h(
+      'select',
+      {
+        className: 'select',
+        style: { maxWidth: '280px' },
+        onChange: (e: Event) => (selectedCsKbId = (e.target as HTMLSelectElement).value),
+      },
+      h('option', { value: '', selected: !selectedCsKbId ? true : undefined }, '（全部 CS 知識庫跨庫檢索）'),
+      ...csKbs.map((k) =>
+        h(
+          'option',
+          { value: k.id, selected: k.id === selectedCsKbId ? true : undefined },
+          `${k.name}（${k.chunksCount > 0 ? `${k.filesCount} 檔 · ${k.chunksCount} 段` : '尚未索引'}）`,
+        ),
+      ),
+    );
+    csBox.append(
+      h(
+        'div',
+        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+        sel,
+        h('input', {
+          className: 'input',
+          style: { width: '190px' },
+          placeholder: '檢索關鍵字（留空取精華段落）',
+          value: csQuery,
+          onInput: (e: Event) => (csQuery = (e.target as HTMLInputElement).value),
+        }),
+        h(
+          'button',
+          {
+            className: 'btn btn-primary btn-sm',
+            onClick: async () => {
+              ctx.onToast('正在從 Chat Studio 載入知識庫內容…');
+              const res = await fetchCsContext(endpoints.csUrl, csQuery, selectedCsKbId);
+              if (!res.ok) {
+                ctx.onToast(res.error || '無法讀取 CS 知識庫內容');
+                return;
+              }
+              const kbName = csKbs.find((k) => k.id === selectedCsKbId)?.name || csQuery || '跨庫檢索';
+              answers.knowledgeBase = res.context;
+              answers.kbSourceLabel = `CS 知識庫：${kbName}（${res.sources.join('＋')}）`;
+              kbTextarea.value = answers.knowledgeBase;
+              kbStatusBadge.textContent = `✅ 已掛載 CS 知識庫「${kbName}」（${res.sources.join('、')}，共 ${res.context.length} 字）`;
+              kbStatusBadge.style.color = 'var(--ok)';
+              ctx.onToast(`已掛載 CS 知識庫：${kbName}`);
+            },
+          },
+          '📥 載入此 CS 知識庫',
+        ),
+      ),
+    );
+  };
 
   const paintNsBox = () => {
     clearChildren(nsBox);
@@ -900,6 +968,26 @@ export function renderSetupWizard(container: HTMLElement, ctx: SetupWizardContex
           {
             className: 'btn btn-primary btn-sm',
             onClick: async () => {
+              ctx.onToast(`正在連線 Chat Studio (${endpoints.csUrl}) 讀取知識庫清單…`);
+              const res = await fetchCsKbs(endpoints.csUrl);
+              if (!res.online || res.kbs.length === 0) {
+                ctx.onToast(res.error || 'Chat Studio 未啟動或尚無知識庫（請確認 :8020）');
+                return;
+              }
+              csKbs = res.kbs;
+              const indexed = csKbs.find((k) => k.chunksCount > 0);
+              selectedCsKbId = indexed ? indexed.id : csKbs[0].id;
+              paintCsBox();
+              ctx.onToast(`已讀取 CS 知識庫共 ${csKbs.length} 座，請選擇並載入內容`);
+            },
+          },
+          '🧠 讀取 Chat Studio 知識庫（CS）',
+        ),
+        h(
+          'button',
+          {
+            className: 'btn btn-sm',
+            onClick: async () => {
               ctx.onToast(`正在連線 Novel Studio (${endpoints.nsUrl}) 讀取書庫清單…`);
               const res = await fetchNsBooks(endpoints.nsUrl);
               if (!res.online || res.books.length === 0) {
@@ -932,6 +1020,7 @@ export function renderSetupWizard(container: HTMLElement, ctx: SetupWizardContex
         ),
         fileInput,
       ),
+      csBox,
       nsBox,
       h('div', { style: { marginTop: '6px' } }, kbStatusBadge),
       kbTextarea,

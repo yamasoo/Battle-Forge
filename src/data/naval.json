@@ -24,7 +24,12 @@
     "splashDamageMult": 0.35,
     "engageRangeRatio": 0.565,
     "defaultVisionRange": 22000,
-    "camera": { "follow": 1200, "highlight": 950, "track": 1500, "focus": 2200 },
+    "camera": {
+      "follow": 1200,
+      "highlight": 950,
+      "track": 1500,
+      "focus": 2200
+    },
     "labels": {
       "unitTab": "艦",
       "followBtn": "跟隨",
@@ -44,14 +49,70 @@
       "aiAuto": "AI 接管"
     },
     "terrainRules": {
-      "open": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "深海" },
-      "shoal": { "speedMult": 0.72, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0.5, "label": "淺灘" },
-      "reef": { "speedMult": 0.4, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 2.0, "label": "暗礁" },
-      "hill": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "海面" },
-      "forest": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "海面" },
-      "river": { "speedMult": 1.0, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "海面" },
-      "asteroid": { "speedMult": 0.6, "defenseBonus": 0, "rangeBonus": 0, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "礁岩" },
-      "nebula": { "speedMult": 0.9, "defenseBonus": 10, "rangeBonus": -0.2, "cavalryPenalty": 0, "cohesionDrain": 0, "label": "海霧" }
+      "open": {
+        "speedMult": 1.0,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0,
+        "label": "深海"
+      },
+      "shoal": {
+        "speedMult": 0.72,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0.5,
+        "label": "淺灘"
+      },
+      "reef": {
+        "speedMult": 0.4,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 2.0,
+        "label": "暗礁"
+      },
+      "hill": {
+        "speedMult": 1.0,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0,
+        "label": "海面"
+      },
+      "forest": {
+        "speedMult": 1.0,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0,
+        "label": "海面"
+      },
+      "river": {
+        "speedMult": 1.0,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0,
+        "label": "海面"
+      },
+      "asteroid": {
+        "speedMult": 0.6,
+        "defenseBonus": 0,
+        "rangeBonus": 0,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0,
+        "label": "礁岩"
+      },
+      "nebula": {
+        "speedMult": 0.9,
+        "defenseBonus": 10,
+        "rangeBonus": -0.2,
+        "cavalryPenalty": 0,
+        "cohesionDrain": 0,
+        "label": "海霧"
+      }
     }
   },
   "formations": {
@@ -59,39 +120,60 @@
       "id": "line_ahead",
       "name": "單縱陣（砲戰）",
       "shortLabel": "單縱陣",
-      "geometryScale": { "width": 1.0, "length": 1.0 },
+      "geometryScale": {
+        "width": 1.0,
+        "length": 1.0
+      },
       "transitionDuration": 4.0,
       "modifiers": {
         "speed": 1.0,
         "turnRate": 1.0,
         "rangedAttack": 1.15,
-        "defenseArc": { "front": 1.0, "flank": 1.0, "rear": 0.85 }
+        "defenseArc": {
+          "front": 1.0,
+          "flank": 1.0,
+          "rear": 0.85
+        }
       }
     },
     "echelon": {
       "id": "echelon",
       "name": "梯陣（斜航防禦）",
       "shortLabel": "梯陣",
-      "geometryScale": { "width": 1.05, "length": 1.0 },
+      "geometryScale": {
+        "width": 1.05,
+        "length": 1.0
+      },
       "transitionDuration": 3.5,
       "modifiers": {
         "speed": 0.92,
         "turnRate": 1.15,
         "rangedAttack": 0.95,
-        "defenseArc": { "front": 1.15, "flank": 1.18, "rear": 0.9 }
+        "defenseArc": {
+          "front": 1.15,
+          "flank": 1.18,
+          "rear": 0.9
+        }
       }
     },
     "torpedo_dash": {
       "id": "torpedo_dash",
       "name": "水雷突擊陣",
       "shortLabel": "突擊陣",
-      "geometryScale": { "width": 0.95, "length": 1.05 },
+      "geometryScale": {
+        "width": 0.95,
+        "length": 1.05
+      },
       "transitionDuration": 2.5,
       "modifiers": {
         "speed": 1.12,
         "turnRate": 1.25,
         "rangedAttack": 0.85,
-        "defenseArc": { "front": 1.2, "flank": 0.85, "rear": 0.75 }
+        "defenseArc": {
+          "front": 1.2,
+          "flank": 0.85,
+          "rear": 0.75
+        }
       }
     }
   },
@@ -183,18 +265,60 @@
       "classLabel": "主力戰艦",
       "unitClass": "battleship",
       "era": "1941",
-      "geometry": { "shape": "hull", "baseWidth": 36, "baseLength": 248, "heightLayer": 0 },
-      "physics": { "mass": 48000, "maxSpeed": 14.4, "acceleration": 0.42, "turnRate": 0.09, "dragMode": "directional", "lateralDrag": 0.9, "forwardDrag": 0.08 },
+      "geometry": {
+        "shape": "hull",
+        "baseWidth": 36,
+        "baseLength": 248,
+        "heightLayer": 0
+      },
+      "physics": {
+        "mass": 48000,
+        "maxSpeed": 14.4,
+        "acceleration": 0.42,
+        "turnRate": 0.09,
+        "dragMode": "directional",
+        "lateralDrag": 0.9,
+        "forwardDrag": 0.08
+      },
       "defaultStance": "line_ahead",
-      "stats": { "maxIntegrity": 265, "maxCohesion": 100, "defenseArcs": { "front": 76, "flank": 64, "rear": 48 } },
+      "stats": {
+        "maxIntegrity": 265,
+        "maxCohesion": 100,
+        "defenseArcs": {
+          "front": 76,
+          "flank": 64,
+          "rear": 48
+        }
+      },
       "subsystems": [
-        { "id": "command", "label": "艦橋", "maxHp": 100, "affects": "commandEfficiency" },
-        { "id": "propulsion", "label": "輪機", "maxHp": 100, "affects": "maxSpeed" },
-        { "id": "offense", "label": "主砲塔", "maxHp": 100, "affects": "firepower" }
+        {
+          "id": "command",
+          "label": "艦橋",
+          "maxHp": 100,
+          "affects": "commandEfficiency"
+        },
+        {
+          "id": "propulsion",
+          "label": "輪機",
+          "maxHp": 100,
+          "affects": "maxSpeed"
+        },
+        {
+          "id": "offense",
+          "label": "主砲塔",
+          "maxHp": 100,
+          "affects": "firepower"
+        }
       ],
       "weapons": [
-        { "weaponId": "gun_406", "mountArc": "broadside" },
-        { "weaponId": "gun_127", "mountArc": "all" }
+        {
+          "weaponId": "gun_406",
+          "mountArc": "broadside"
+        },
+        {
+          "weaponId": "gun_127",
+          "mountArc": "all"
+        }
       ]
     },
     "ca": {
@@ -202,18 +326,61 @@
       "classLabel": "重巡洋艦",
       "unitClass": "cruiser",
       "era": "1941",
-      "geometry": { "shape": "hull", "baseWidth": 22, "baseLength": 195, "heightLayer": 0 },
-      "physics": { "mass": 14500, "maxSpeed": 17.5, "acceleration": 0.68, "turnRate": 0.14, "dragMode": "directional", "lateralDrag": 0.92, "forwardDrag": 0.1 },
+      "geometry": {
+        "shape": "hull",
+        "baseWidth": 22,
+        "baseLength": 195,
+        "heightLayer": 0
+      },
+      "physics": {
+        "mass": 14500,
+        "maxSpeed": 17.5,
+        "acceleration": 0.68,
+        "turnRate": 0.14,
+        "dragMode": "directional",
+        "lateralDrag": 0.92,
+        "forwardDrag": 0.1
+      },
       "defaultStance": "line_ahead",
-      "stats": { "maxIntegrity": 148, "maxCohesion": 100, "defenseArcs": { "front": 48, "flank": 38, "rear": 28 } },
+      "stats": {
+        "maxIntegrity": 148,
+        "maxCohesion": 100,
+        "defenseArcs": {
+          "front": 48,
+          "flank": 38,
+          "rear": 28
+        }
+      },
       "subsystems": [
-        { "id": "command", "label": "艦橋", "maxHp": 80, "affects": "commandEfficiency" },
-        { "id": "propulsion", "label": "輪機", "maxHp": 85, "affects": "maxSpeed" },
-        { "id": "offense", "label": "主砲塔", "maxHp": 80, "affects": "firepower" }
+        {
+          "id": "command",
+          "label": "艦橋",
+          "maxHp": 80,
+          "affects": "commandEfficiency"
+        },
+        {
+          "id": "propulsion",
+          "label": "輪機",
+          "maxHp": 85,
+          "affects": "maxSpeed"
+        },
+        {
+          "id": "offense",
+          "label": "主砲塔",
+          "maxHp": 80,
+          "affects": "firepower"
+        }
       ],
       "weapons": [
-        { "weaponId": "gun_203", "mountArc": "broadside" },
-        { "weaponId": "torpedo_610", "mountArc": "broadside", "ammo": 8 }
+        {
+          "weaponId": "gun_203",
+          "mountArc": "broadside"
+        },
+        {
+          "weaponId": "torpedo_610",
+          "mountArc": "broadside",
+          "ammo": 8
+        }
       ]
     },
     "dd": {
@@ -221,18 +388,61 @@
       "classLabel": "艦隊驅逐艦",
       "unitClass": "destroyer",
       "era": "1941",
-      "geometry": { "shape": "hull", "baseWidth": 13, "baseLength": 118, "heightLayer": 0 },
-      "physics": { "mass": 2600, "maxSpeed": 19.6, "acceleration": 1.15, "turnRate": 0.24, "dragMode": "directional", "lateralDrag": 0.94, "forwardDrag": 0.12 },
+      "geometry": {
+        "shape": "hull",
+        "baseWidth": 13,
+        "baseLength": 118,
+        "heightLayer": 0
+      },
+      "physics": {
+        "mass": 2600,
+        "maxSpeed": 19.6,
+        "acceleration": 1.15,
+        "turnRate": 0.24,
+        "dragMode": "directional",
+        "lateralDrag": 0.94,
+        "forwardDrag": 0.12
+      },
       "defaultStance": "torpedo_dash",
-      "stats": { "maxIntegrity": 74, "maxCohesion": 100, "defenseArcs": { "front": 20, "flank": 16, "rear": 12 } },
+      "stats": {
+        "maxIntegrity": 74,
+        "maxCohesion": 100,
+        "defenseArcs": {
+          "front": 20,
+          "flank": 16,
+          "rear": 12
+        }
+      },
       "subsystems": [
-        { "id": "command", "label": "艦橋", "maxHp": 55, "affects": "commandEfficiency" },
-        { "id": "propulsion", "label": "輪機", "maxHp": 60, "affects": "maxSpeed" },
-        { "id": "offense", "label": "魚雷管", "maxHp": 55, "affects": "firepower" }
+        {
+          "id": "command",
+          "label": "艦橋",
+          "maxHp": 55,
+          "affects": "commandEfficiency"
+        },
+        {
+          "id": "propulsion",
+          "label": "輪機",
+          "maxHp": 60,
+          "affects": "maxSpeed"
+        },
+        {
+          "id": "offense",
+          "label": "魚雷管",
+          "maxHp": 55,
+          "affects": "firepower"
+        }
       ],
       "weapons": [
-        { "weaponId": "gun_127", "mountArc": "all" },
-        { "weaponId": "torpedo_610", "mountArc": "broadside", "ammo": 12 }
+        {
+          "weaponId": "gun_127",
+          "mountArc": "all"
+        },
+        {
+          "weaponId": "torpedo_610",
+          "mountArc": "broadside",
+          "ammo": 12
+        }
       ]
     },
     "transport": {
@@ -240,13 +450,44 @@
       "classLabel": "運輸船",
       "unitClass": "transport",
       "era": "二戰海戰",
-      "geometry": { "shape": "hull", "baseWidth": 30, "baseLength": 150, "heightLayer": 0 },
-      "physics": { "mass": 4000, "maxSpeed": 22, "acceleration": 1.1, "turnRate": 0.3, "dragMode": "directional", "lateralDrag": 0.9, "forwardDrag": 0.92 },
+      "geometry": {
+        "shape": "hull",
+        "baseWidth": 30,
+        "baseLength": 150,
+        "heightLayer": 0
+      },
+      "physics": {
+        "mass": 4000,
+        "maxSpeed": 22,
+        "acceleration": 1.1,
+        "turnRate": 0.3,
+        "dragMode": "directional",
+        "lateralDrag": 0.9,
+        "forwardDrag": 0.92
+      },
       "defaultStance": "line_ahead",
-      "stats": { "maxIntegrity": 220, "maxCohesion": 100, "defenseArcs": { "front": 16, "flank": 11, "rear": 7 } },
+      "stats": {
+        "maxIntegrity": 220,
+        "maxCohesion": 100,
+        "defenseArcs": {
+          "front": 16,
+          "flank": 11,
+          "rear": 7
+        }
+      },
       "subsystems": [
-        { "id": "engine", "label": "引擎", "maxHp": 70, "affects": "maxSpeed" },
-        { "id": "bridge", "label": "艦橋", "maxHp": 60, "affects": "commandEfficiency" }
+        {
+          "id": "engine",
+          "label": "引擎",
+          "maxHp": 70,
+          "affects": "maxSpeed"
+        },
+        {
+          "id": "bridge",
+          "label": "艦橋",
+          "maxHp": 60,
+          "affects": "commandEfficiency"
+        }
       ],
       "weapons": []
     }
@@ -260,31 +501,234 @@
       "domain": "naval",
       "timeLimitSec": 600,
       "objectives": [
-        { "id": "sink_enemy_flagship", "kind": "destroy_flagship", "label": "擊沉敵方旗艦" }
+        {
+          "id": "sink_enemy_flagship",
+          "kind": "destroy_flagship",
+          "label": "擊沉敵方旗艦"
+        }
       ],
       "terrain": [
-        { "id": "shoal_1", "kind": "shoal", "x": 13500, "y": 21000, "rx": 2400, "ry": 1400, "angle": 0 },
-        { "id": "reef_1", "kind": "reef", "x": 13600, "y": 21000, "rx": 900, "ry": 520, "angle": 0 },
-        { "id": "fog_1", "kind": "nebula", "x": 27500, "y": 21000, "rx": 3200, "ry": 2100, "angle": 0 }
+        {
+          "id": "shoal_1",
+          "kind": "shoal",
+          "x": 13500,
+          "y": 21000,
+          "rx": 2400,
+          "ry": 1400,
+          "angle": 0
+        },
+        {
+          "id": "reef_1",
+          "kind": "reef",
+          "x": 13600,
+          "y": 21000,
+          "rx": 900,
+          "ry": 520,
+          "angle": 0
+        },
+        {
+          "id": "fog_1",
+          "kind": "nebula",
+          "x": 27500,
+          "y": 21000,
+          "rx": 3200,
+          "ry": 2100,
+          "angle": 0
+        }
       ],
       "units": [
-        { "id": "b_bb1", "name": "光州", "faction": "blue", "templateId": "bb", "divisionId": "div_b1", "divisionName": "第一戰艦分隊", "divisionFormation": "line_ahead", "x": 20400, "y": 33325, "angleDeg": -90 },
-        { "id": "b_bb2", "name": "燈州", "faction": "blue", "templateId": "bb", "divisionId": "div_b1", "divisionName": "第一戰艦分隊", "divisionFormation": "line_ahead", "x": 20400, "y": 33556, "angleDeg": -90 },
-        { "id": "b_ca1", "name": "夕崎", "faction": "blue", "templateId": "ca", "divisionId": "div_b2", "divisionName": "第二巡洋分隊", "divisionFormation": "echelon", "x": 23800, "y": 29990, "angleDeg": -100 },
-        { "id": "b_ca2", "name": "蒼浦", "faction": "blue", "templateId": "ca", "divisionId": "div_b2", "divisionName": "第二巡洋分隊", "divisionFormation": "echelon", "x": 24300, "y": 31150, "angleDeg": -100 },
-        { "id": "b_dd1", "name": "翠凪", "faction": "blue", "templateId": "dd", "divisionId": "div_b3", "divisionName": "第三水雷戰隊", "divisionFormation": "line_ahead", "x": 16800, "y": 29120, "angleDeg": -80 },
-        { "id": "b_dd2", "name": "星澄", "faction": "blue", "templateId": "dd", "divisionId": "div_b3", "divisionName": "第三水雷戰隊", "divisionFormation": "line_ahead", "x": 16650, "y": 30208, "angleDeg": -80 },
-        { "id": "b_dd3", "name": "千旋", "faction": "blue", "templateId": "dd", "divisionId": "div_b3", "divisionName": "第三水雷戰隊", "divisionFormation": "line_ahead", "x": 16500, "y": 31295, "angleDeg": -80 },
-        { "id": "b_dd4", "name": "高峙", "faction": "blue", "templateId": "dd", "divisionId": "div_b3", "divisionName": "第三水雷戰隊", "divisionFormation": "line_ahead", "x": 16350, "y": 32383, "angleDeg": -80 },
-
-        { "id": "r_bb1", "name": "鳳山", "faction": "red", "templateId": "bb", "divisionId": "div_r1", "divisionName": "敵主力分隊", "divisionFormation": "line_ahead", "x": 20400, "y": 8675, "angleDeg": 90 },
-        { "id": "r_bb2", "name": "悠峯", "faction": "red", "templateId": "bb", "divisionId": "div_r1", "divisionName": "敵主力分隊", "divisionFormation": "line_ahead", "x": 20400, "y": 8444, "angleDeg": 90 },
-        { "id": "r_ca1", "name": "西島", "faction": "red", "templateId": "ca", "divisionId": "div_r2", "divisionName": "敵巡洋分隊", "divisionFormation": "echelon", "x": 23800, "y": 12010, "angleDeg": 100 },
-        { "id": "r_ca2", "name": "瑞野", "faction": "red", "templateId": "ca", "divisionId": "div_r2", "divisionName": "敵巡洋分隊", "divisionFormation": "echelon", "x": 24300, "y": 10850, "angleDeg": 100 },
-        { "id": "r_dd1", "name": "龍潮", "faction": "red", "templateId": "dd", "divisionId": "div_r3", "divisionName": "敵水雷戰隊", "divisionFormation": "line_ahead", "x": 16800, "y": 12880, "angleDeg": 80 },
-        { "id": "r_dd2", "name": "高霧", "faction": "red", "templateId": "dd", "divisionId": "div_r3", "divisionName": "敵水雷戰隊", "divisionFormation": "line_ahead", "x": 16650, "y": 11792, "angleDeg": 80 },
-        { "id": "r_dd3", "name": "神風", "faction": "red", "templateId": "dd", "divisionId": "div_r3", "divisionName": "敵水雷戰隊", "divisionFormation": "line_ahead", "x": 16500, "y": 10705, "angleDeg": 80 },
-        { "id": "r_dd4", "name": "蒼霞", "faction": "red", "templateId": "dd", "divisionId": "div_r3", "divisionName": "敵水雷戰隊", "divisionFormation": "line_ahead", "x": 16350, "y": 9617, "angleDeg": 80 }
+        {
+          "id": "b_bb1",
+          "name": "光州",
+          "faction": "blue",
+          "templateId": "bb",
+          "divisionId": "div_b1",
+          "divisionName": "第一戰艦分隊",
+          "divisionFormation": "line_ahead",
+          "x": 20400,
+          "y": 33325,
+          "angleDeg": -90
+        },
+        {
+          "id": "b_bb2",
+          "name": "燈州",
+          "faction": "blue",
+          "templateId": "bb",
+          "divisionId": "div_b1",
+          "divisionName": "第一戰艦分隊",
+          "divisionFormation": "line_ahead",
+          "x": 20400,
+          "y": 33556,
+          "angleDeg": -90
+        },
+        {
+          "id": "b_ca1",
+          "name": "夕崎",
+          "faction": "blue",
+          "templateId": "ca",
+          "divisionId": "div_b2",
+          "divisionName": "第二巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 23800,
+          "y": 29990,
+          "angleDeg": -100
+        },
+        {
+          "id": "b_ca2",
+          "name": "蒼浦",
+          "faction": "blue",
+          "templateId": "ca",
+          "divisionId": "div_b2",
+          "divisionName": "第二巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 24300,
+          "y": 31150,
+          "angleDeg": -100
+        },
+        {
+          "id": "b_dd1",
+          "name": "翠凪",
+          "faction": "blue",
+          "templateId": "dd",
+          "divisionId": "div_b3",
+          "divisionName": "第三水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 16800,
+          "y": 29120,
+          "angleDeg": -80
+        },
+        {
+          "id": "b_dd2",
+          "name": "星澄",
+          "faction": "blue",
+          "templateId": "dd",
+          "divisionId": "div_b3",
+          "divisionName": "第三水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 16650,
+          "y": 30208,
+          "angleDeg": -80
+        },
+        {
+          "id": "b_dd3",
+          "name": "千旋",
+          "faction": "blue",
+          "templateId": "dd",
+          "divisionId": "div_b3",
+          "divisionName": "第三水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 16500,
+          "y": 31295,
+          "angleDeg": -80
+        },
+        {
+          "id": "b_dd4",
+          "name": "高峙",
+          "faction": "blue",
+          "templateId": "dd",
+          "divisionId": "div_b3",
+          "divisionName": "第三水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 16350,
+          "y": 32383,
+          "angleDeg": -80
+        },
+        {
+          "id": "r_bb1",
+          "name": "鳳山",
+          "faction": "red",
+          "templateId": "bb",
+          "divisionId": "div_r1",
+          "divisionName": "敵主力分隊",
+          "divisionFormation": "line_ahead",
+          "x": 20400,
+          "y": 8675,
+          "angleDeg": 90
+        },
+        {
+          "id": "r_bb2",
+          "name": "悠峯",
+          "faction": "red",
+          "templateId": "bb",
+          "divisionId": "div_r1",
+          "divisionName": "敵主力分隊",
+          "divisionFormation": "line_ahead",
+          "x": 20400,
+          "y": 8444,
+          "angleDeg": 90
+        },
+        {
+          "id": "r_ca1",
+          "name": "西島",
+          "faction": "red",
+          "templateId": "ca",
+          "divisionId": "div_r2",
+          "divisionName": "敵巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 23800,
+          "y": 12010,
+          "angleDeg": 100
+        },
+        {
+          "id": "r_ca2",
+          "name": "瑞野",
+          "faction": "red",
+          "templateId": "ca",
+          "divisionId": "div_r2",
+          "divisionName": "敵巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 24300,
+          "y": 10850,
+          "angleDeg": 100
+        },
+        {
+          "id": "r_dd1",
+          "name": "龍潮",
+          "faction": "red",
+          "templateId": "dd",
+          "divisionId": "div_r3",
+          "divisionName": "敵水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 16800,
+          "y": 12880,
+          "angleDeg": 80
+        },
+        {
+          "id": "r_dd2",
+          "name": "高霧",
+          "faction": "red",
+          "templateId": "dd",
+          "divisionId": "div_r3",
+          "divisionName": "敵水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 16650,
+          "y": 11792,
+          "angleDeg": 80
+        },
+        {
+          "id": "r_dd3",
+          "name": "神風",
+          "faction": "red",
+          "templateId": "dd",
+          "divisionId": "div_r3",
+          "divisionName": "敵水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 16500,
+          "y": 10705,
+          "angleDeg": 80
+        },
+        {
+          "id": "r_dd4",
+          "name": "蒼霞",
+          "faction": "red",
+          "templateId": "dd",
+          "divisionId": "div_r3",
+          "divisionName": "敵水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 16350,
+          "y": 9617,
+          "angleDeg": 80
+        }
       ]
     },
     {
@@ -295,8 +739,21 @@
       "domain": "naval",
       "timeLimitSec": 900,
       "objectives": [
-        { "id": "escort_convoy", "kind": "escort", "label": "護送至少 1 艘運輸船抵達北方集結區", "faction": "blue", "unitTag": "convoy", "x": 21000, "y": 6000, "radius": 2500 },
-        { "id": "eliminate_enemy", "kind": "eliminate", "label": "殲滅敵軍" }
+        {
+          "id": "escort_convoy",
+          "kind": "escort",
+          "label": "護送至少 1 艘運輸船抵達北方集結區",
+          "faction": "blue",
+          "unitTag": "convoy",
+          "x": 21000,
+          "y": 6000,
+          "radius": 2500
+        },
+        {
+          "id": "eliminate_enemy",
+          "kind": "eliminate",
+          "label": "殲滅敵軍"
+        }
       ],
       "terrain": [],
       "reinforcements": [
@@ -305,24 +762,169 @@
           "faction": "red",
           "label": "敵增援水雷戰隊",
           "units": [
-            { "id": "r_dd_reinf1", "name": "東風", "faction": "red", "templateId": "dd", "divisionId": "r_div_reinf", "divisionName": "敵增援水雷戰隊", "divisionFormation": "line_ahead", "x": 28000, "y": 11500, "angleDeg": 200 },
-            { "id": "r_dd_reinf2", "name": "黑潮", "faction": "red", "templateId": "dd", "divisionId": "r_div_reinf", "divisionName": "敵增援水雷戰隊", "divisionFormation": "line_ahead", "x": 29200, "y": 10800, "angleDeg": 205 }
+            {
+              "id": "r_dd_reinf1",
+              "name": "東風",
+              "faction": "red",
+              "templateId": "dd",
+              "divisionId": "r_div_reinf",
+              "divisionName": "敵增援水雷戰隊",
+              "divisionFormation": "line_ahead",
+              "x": 28000,
+              "y": 11500,
+              "angleDeg": 200
+            },
+            {
+              "id": "r_dd_reinf2",
+              "name": "黑潮",
+              "faction": "red",
+              "templateId": "dd",
+              "divisionId": "r_div_reinf",
+              "divisionName": "敵增援水雷戰隊",
+              "divisionFormation": "line_ahead",
+              "x": 29200,
+              "y": 10800,
+              "angleDeg": 205
+            }
           ]
         }
       ],
       "units": [
-        { "id": "t_b1", "name": "運輸船 朝凪", "faction": "blue", "templateId": "transport", "divisionId": "cv_b1", "divisionName": "第一運輸船團", "divisionFormation": "line_ahead", "x": 20000, "y": 15000, "angleDeg": -90, "tag": "convoy" },
-        { "id": "t_b2", "name": "運輸船 白鷺", "faction": "blue", "templateId": "transport", "divisionId": "cv_b1", "divisionName": "第一運輸船團", "divisionFormation": "line_ahead", "x": 20800, "y": 15200, "angleDeg": -90, "tag": "convoy" },
-        { "id": "t_b3", "name": "運輸船 曙", "faction": "blue", "templateId": "transport", "divisionId": "cv_b1", "divisionName": "第一運輸船團", "divisionFormation": "line_ahead", "x": 21600, "y": 15000, "angleDeg": -90, "tag": "convoy" },
-        { "id": "esc_b_ca1", "name": "初霜", "faction": "blue", "templateId": "ca", "divisionId": "esc_ca", "divisionName": "護航巡洋分隊", "divisionFormation": "echelon", "x": 18800, "y": 16500, "angleDeg": -90 },
-        { "id": "esc_b_ca2", "name": "若葉", "faction": "blue", "templateId": "ca", "divisionId": "esc_ca", "divisionName": "護航巡洋分隊", "divisionFormation": "echelon", "x": 23200, "y": 16500, "angleDeg": -90 },
-        { "id": "esc_b_dd1", "name": "海風", "faction": "blue", "templateId": "dd", "divisionId": "esc_dd", "divisionName": "護航水雷戰隊", "divisionFormation": "line_ahead", "x": 19800, "y": 17100, "angleDeg": -90 },
-        { "id": "esc_b_dd2", "name": "漣", "faction": "blue", "templateId": "dd", "divisionId": "esc_dd", "divisionName": "護航水雷戰隊", "divisionFormation": "line_ahead", "x": 22200, "y": 17800, "angleDeg": -90 },
-
-        { "id": "int_r_ca1", "name": "黑峰", "faction": "red", "templateId": "ca", "divisionId": "int_ca", "divisionName": "敵攔截巡洋分隊", "divisionFormation": "echelon", "x": 38500, "y": 12500, "angleDeg": 180 },
-        { "id": "int_r_ca2", "name": "赤城", "faction": "red", "templateId": "ca", "divisionId": "int_ca", "divisionName": "敵攔截巡洋分隊", "divisionFormation": "echelon", "x": 39800, "y": 11700, "angleDeg": 180 },
-        { "id": "int_r_dd1", "name": "疾風", "faction": "red", "templateId": "dd", "divisionId": "int_dd", "divisionName": "敵攔截水雷戰隊", "divisionFormation": "line_ahead", "x": 39000, "y": 10500, "angleDeg": 185 },
-        { "id": "int_r_dd2", "name": "追風", "faction": "red", "templateId": "dd", "divisionId": "int_dd", "divisionName": "敵攔截水雷戰隊", "divisionFormation": "line_ahead", "x": 40400, "y": 9800, "angleDeg": 195 }
+        {
+          "id": "t_b1",
+          "name": "運輸船 朝凪",
+          "faction": "blue",
+          "templateId": "transport",
+          "divisionId": "cv_b1",
+          "divisionName": "第一運輸船團",
+          "divisionFormation": "line_ahead",
+          "x": 20000,
+          "y": 15000,
+          "angleDeg": -90,
+          "tag": "convoy"
+        },
+        {
+          "id": "t_b2",
+          "name": "運輸船 白鷺",
+          "faction": "blue",
+          "templateId": "transport",
+          "divisionId": "cv_b1",
+          "divisionName": "第一運輸船團",
+          "divisionFormation": "line_ahead",
+          "x": 20800,
+          "y": 15200,
+          "angleDeg": -90,
+          "tag": "convoy"
+        },
+        {
+          "id": "t_b3",
+          "name": "運輸船 曙",
+          "faction": "blue",
+          "templateId": "transport",
+          "divisionId": "cv_b1",
+          "divisionName": "第一運輸船團",
+          "divisionFormation": "line_ahead",
+          "x": 21600,
+          "y": 15000,
+          "angleDeg": -90,
+          "tag": "convoy"
+        },
+        {
+          "id": "esc_b_ca1",
+          "name": "初霜",
+          "faction": "blue",
+          "templateId": "ca",
+          "divisionId": "esc_ca",
+          "divisionName": "護航巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 18800,
+          "y": 16500,
+          "angleDeg": -90
+        },
+        {
+          "id": "esc_b_ca2",
+          "name": "若葉",
+          "faction": "blue",
+          "templateId": "ca",
+          "divisionId": "esc_ca",
+          "divisionName": "護航巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 23200,
+          "y": 16500,
+          "angleDeg": -90
+        },
+        {
+          "id": "esc_b_dd1",
+          "name": "海風",
+          "faction": "blue",
+          "templateId": "dd",
+          "divisionId": "esc_dd",
+          "divisionName": "護航水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 19800,
+          "y": 17100,
+          "angleDeg": -90
+        },
+        {
+          "id": "esc_b_dd2",
+          "name": "漣",
+          "faction": "blue",
+          "templateId": "dd",
+          "divisionId": "esc_dd",
+          "divisionName": "護航水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 22200,
+          "y": 17800,
+          "angleDeg": -90
+        },
+        {
+          "id": "int_r_ca1",
+          "name": "黑峰",
+          "faction": "red",
+          "templateId": "ca",
+          "divisionId": "int_ca",
+          "divisionName": "敵攔截巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 38500,
+          "y": 12500,
+          "angleDeg": 180
+        },
+        {
+          "id": "int_r_ca2",
+          "name": "赤城",
+          "faction": "red",
+          "templateId": "ca",
+          "divisionId": "int_ca",
+          "divisionName": "敵攔截巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 39800,
+          "y": 11700,
+          "angleDeg": 180
+        },
+        {
+          "id": "int_r_dd1",
+          "name": "疾風",
+          "faction": "red",
+          "templateId": "dd",
+          "divisionId": "int_dd",
+          "divisionName": "敵攔截水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 39000,
+          "y": 10500,
+          "angleDeg": 185
+        },
+        {
+          "id": "int_r_dd2",
+          "name": "追風",
+          "faction": "red",
+          "templateId": "dd",
+          "divisionId": "int_dd",
+          "divisionName": "敵攔截水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 40400,
+          "y": 9800,
+          "angleDeg": 195
+        }
       ]
     },
     {
@@ -334,23 +936,246 @@
       "timeLimitSec": 600,
       "visionMultiplier": 0.8,
       "objectives": [
-        { "id": "sink_enemy_flagship", "kind": "destroy_flagship", "label": "擊沉敵方旗艦" },
-        { "id": "eliminate_enemy", "kind": "eliminate", "label": "殲滅敵軍" }
+        {
+          "id": "sink_enemy_flagship",
+          "kind": "destroy_flagship",
+          "label": "擊沉敵方旗艦"
+        },
+        {
+          "id": "eliminate_enemy",
+          "kind": "eliminate",
+          "label": "殲滅敵軍"
+        }
       ],
       "terrain": [
-        { "id": "night_fog", "kind": "nebula", "x": 21000, "y": 21000, "rx": 4200, "ry": 2600, "angle": 0 }
+        {
+          "id": "night_fog",
+          "kind": "nebula",
+          "x": 21000,
+          "y": 21000,
+          "rx": 4200,
+          "ry": 2600,
+          "angle": 0
+        }
       ],
       "units": [
-        { "id": "n_b_ca1", "name": "月汐", "faction": "blue", "templateId": "ca", "divisionId": "n_div_b1", "divisionName": "夜巡巡洋分隊", "divisionFormation": "echelon", "x": 19600, "y": 30000, "angleDeg": -90 },
-        { "id": "n_b_ca2", "name": "霜浦", "faction": "blue", "templateId": "ca", "divisionId": "n_div_b1", "divisionName": "夜巡巡洋分隊", "divisionFormation": "echelon", "x": 22400, "y": 29600, "angleDeg": -90 },
-        { "id": "n_b_dd1", "name": "幽凪", "faction": "blue", "templateId": "dd", "divisionId": "n_div_b2", "divisionName": "夜巡水雷戰隊", "divisionFormation": "line_ahead", "x": 19800, "y": 32000, "angleDeg": -90 },
-        { "id": "n_b_dd2", "name": "夜澄", "faction": "blue", "templateId": "dd", "divisionId": "n_div_b2", "divisionName": "夜巡水雷戰隊", "divisionFormation": "line_ahead", "x": 22200, "y": 32400, "angleDeg": -90 },
-
-        { "id": "n_r_ca1", "name": "暗島", "faction": "red", "templateId": "ca", "divisionId": "n_div_r1", "divisionName": "敵夜巡巡洋分隊", "divisionFormation": "echelon", "x": 19600, "y": 12000, "angleDeg": 90 },
-        { "id": "n_r_ca2", "name": "宵野", "faction": "red", "templateId": "ca", "divisionId": "n_div_r1", "divisionName": "敵夜巡巡洋分隊", "divisionFormation": "echelon", "x": 22400, "y": 12400, "angleDeg": 90 },
-        { "id": "n_r_dd1", "name": "霧潮", "faction": "red", "templateId": "dd", "divisionId": "n_div_r2", "divisionName": "敵夜巡水雷戰隊", "divisionFormation": "line_ahead", "x": 19800, "y": 10000, "angleDeg": 90 },
-        { "id": "n_r_dd2", "name": "黑影", "faction": "red", "templateId": "dd", "divisionId": "n_div_r2", "divisionName": "敵夜巡水雷戰隊", "divisionFormation": "line_ahead", "x": 22200, "y": 9600, "angleDeg": 90 }
+        {
+          "id": "n_b_ca1",
+          "name": "月汐",
+          "faction": "blue",
+          "templateId": "ca",
+          "divisionId": "n_div_b1",
+          "divisionName": "夜巡巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 19600,
+          "y": 30000,
+          "angleDeg": -90
+        },
+        {
+          "id": "n_b_ca2",
+          "name": "霜浦",
+          "faction": "blue",
+          "templateId": "ca",
+          "divisionId": "n_div_b1",
+          "divisionName": "夜巡巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 22400,
+          "y": 29600,
+          "angleDeg": -90
+        },
+        {
+          "id": "n_b_dd1",
+          "name": "幽凪",
+          "faction": "blue",
+          "templateId": "dd",
+          "divisionId": "n_div_b2",
+          "divisionName": "夜巡水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 19800,
+          "y": 32000,
+          "angleDeg": -90
+        },
+        {
+          "id": "n_b_dd2",
+          "name": "夜澄",
+          "faction": "blue",
+          "templateId": "dd",
+          "divisionId": "n_div_b2",
+          "divisionName": "夜巡水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 22200,
+          "y": 32400,
+          "angleDeg": -90
+        },
+        {
+          "id": "n_r_ca1",
+          "name": "暗島",
+          "faction": "red",
+          "templateId": "ca",
+          "divisionId": "n_div_r1",
+          "divisionName": "敵夜巡巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 19600,
+          "y": 12000,
+          "angleDeg": 90
+        },
+        {
+          "id": "n_r_ca2",
+          "name": "宵野",
+          "faction": "red",
+          "templateId": "ca",
+          "divisionId": "n_div_r1",
+          "divisionName": "敵夜巡巡洋分隊",
+          "divisionFormation": "echelon",
+          "x": 22400,
+          "y": 12400,
+          "angleDeg": 90
+        },
+        {
+          "id": "n_r_dd1",
+          "name": "霧潮",
+          "faction": "red",
+          "templateId": "dd",
+          "divisionId": "n_div_r2",
+          "divisionName": "敵夜巡水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 19800,
+          "y": 10000,
+          "angleDeg": 90
+        },
+        {
+          "id": "n_r_dd2",
+          "name": "黑影",
+          "faction": "red",
+          "templateId": "dd",
+          "divisionId": "n_div_r2",
+          "divisionName": "敵夜巡水雷戰隊",
+          "divisionFormation": "line_ahead",
+          "x": 22200,
+          "y": 9600,
+          "angleDeg": 90
+        }
       ]
     }
-  ]
+  ],
+  "assets": {
+    "builtin_bg_naval_march_tactical": {
+      "id": "builtin_bg_naval_march_tactical",
+      "kind": "background",
+      "uri": "./assets/builtin/backgrounds/naval_tactical_bg.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "大艦巨砲海戰・戰場底圖"
+    },
+    "builtin_cutin_naval_march": {
+      "id": "builtin_cutin_naval_march",
+      "kind": "background",
+      "uri": "./assets/builtin/backgrounds/naval_cutin.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "大艦巨砲海戰・會戰 Cut-in"
+    },
+    "builtin_map_naval_march": {
+      "id": "builtin_map_naval_march",
+      "kind": "background",
+      "uri": "./assets/builtin/backgrounds/naval_strategic_map.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "大艦巨砲海戰・戰略輿圖"
+    },
+    "unit_bb": {
+      "id": "unit_bb",
+      "kind": "sprite",
+      "uri": "./assets/builtin/sprites/naval_bb.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "戰列艦精靈圖"
+    },
+    "unit_ca": {
+      "id": "unit_ca",
+      "kind": "sprite",
+      "uri": "./assets/builtin/sprites/naval_ca.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "重巡洋艦精靈圖"
+    },
+    "unit_dd": {
+      "id": "unit_dd",
+      "kind": "sprite",
+      "uri": "./assets/builtin/sprites/naval_dd.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "驅逐艦精靈圖"
+    },
+    "unit_transport": {
+      "id": "unit_transport",
+      "kind": "sprite",
+      "uri": "./assets/builtin/sprites/naval_transport.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "運輸船精靈圖"
+    },
+    "builtin_bgm_naval_march_menu": {
+      "id": "builtin_bgm_naval_march_menu",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/naval_march_menu.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "大艦巨砲・海上軍樂・主選單"
+    },
+    "builtin_bgm_naval_march_deploy": {
+      "id": "builtin_bgm_naval_march_deploy",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/naval_march_deploy.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "大艦巨砲・海上軍樂・佈陣待機"
+    },
+    "builtin_bgm_naval_march_battle": {
+      "id": "builtin_bgm_naval_march_battle",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/naval_march_battle.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "大艦巨砲・海上軍樂・常態交戰"
+    },
+    "builtin_bgm_naval_march_climax": {
+      "id": "builtin_bgm_naval_march_climax",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/naval_march_climax.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "大艦巨砲・海上軍樂・決戰高潮"
+    },
+    "builtin_bgm_naval_march_victory": {
+      "id": "builtin_bgm_naval_march_victory",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/naval_march_victory.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "大艦巨砲・海上軍樂・戰役勝利"
+    },
+    "builtin_bgm_naval_march_defeat": {
+      "id": "builtin_bgm_naval_march_defeat",
+      "kind": "bgm",
+      "uri": "./assets/builtin/bgm/naval_march_defeat.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "pack",
+      "label": "大艦巨砲・海上軍樂・戰役敗北"
+    }
+  },
+  "presentation": {
+    "bgmProfile": "naval_march",
+    "backgrounds": {
+      "default": "builtin_bg_naval_march_tactical"
+    },
+    "bgm": {
+      "menu": "builtin_bgm_naval_march_menu",
+      "deploy": "builtin_bgm_naval_march_deploy",
+      "battle": "builtin_bgm_naval_march_battle",
+      "climax": "builtin_bgm_naval_march_climax",
+      "victory": "builtin_bgm_naval_march_victory",
+      "defeat": "builtin_bgm_naval_march_defeat"
+    }
+  }
 }

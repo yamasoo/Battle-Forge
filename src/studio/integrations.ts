@@ -34,6 +34,14 @@ export interface NsBookBrief {
   isBook: boolean;
 }
 
+export interface CsKbBrief {
+  id: string;
+  name: string;
+  description: string;
+  filesCount: number;
+  chunksCount: number;
+}
+
 export interface VnBookBrief {
   bookId: string;
   displayName: string;
@@ -100,6 +108,37 @@ export async function fetchNsBookContext(
     sources?: string[];
     error?: string;
   }>('./api/integrations/ns-book-context', { baseUrl: nsUrl, bookId });
+  if (!data) return { ok: false, context: '', sources: [], error: '未連線至本機工坊伺服器' };
+  return {
+    ok: Boolean(data.ok),
+    context: data.context ?? '',
+    sources: data.sources ?? [],
+    error: data.error,
+  };
+}
+
+export async function fetchCsKbs(
+  csUrl: string,
+): Promise<{ online: boolean; kbs: CsKbBrief[]; error?: string }> {
+  const data = await postJson<{ online?: boolean; kbs?: CsKbBrief[]; error?: string }>(
+    './api/integrations/cs-kbs',
+    { baseUrl: csUrl },
+  );
+  if (!data) return { online: false, kbs: [], error: '未連線至本機工坊伺服器' };
+  return { online: Boolean(data.online), kbs: data.kbs ?? [], error: data.error };
+}
+
+export async function fetchCsContext(
+  csUrl: string,
+  query = '',
+  kbId = '',
+): Promise<{ ok: boolean; context: string; sources: string[]; error?: string }> {
+  const data = await postJson<{
+    ok?: boolean;
+    context?: string;
+    sources?: string[];
+    error?: string;
+  }>('./api/integrations/cs-context', { baseUrl: csUrl, query, kbId, collection: kbId });
   if (!data) return { ok: false, context: '', sources: [], error: '未連線至本機工坊伺服器' };
   return {
     ok: Boolean(data.ok),

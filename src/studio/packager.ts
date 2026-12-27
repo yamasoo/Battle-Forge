@@ -20,12 +20,18 @@ export function downloadBfPack(pack: DataPack): { filename: string; bytes: numbe
 }
 
 export async function downloadServerExport(
-  kind: 'single-html' | 'offline-zip',
+  kind: 'single-html' | 'offline-zip' | 'portable-zip',
   pack: DataPack,
 ): Promise<{ ok: boolean; filename?: string; error?: string }> {
-  const endpoint = kind === 'single-html' ? './api/export/single-html' : './api/export/offline-zip';
+  const endpoint =
+    kind === 'single-html'
+      ? './api/export/single-html'
+      : kind === 'portable-zip'
+        ? './api/export/portable-zip'
+        : './api/export/offline-zip';
   const ext = kind === 'single-html' ? 'html' : 'zip';
-  const filename = `battle-forge-${pack.rules.domain}-${kind === 'single-html' ? 'offline' : 'runtime'}.${ext}`;
+  const suffix = kind === 'single-html' ? 'offline' : kind === 'portable-zip' ? 'portable' : 'runtime';
+  const filename = `battle-forge-${pack.rules.domain}-${suffix}.${ext}`;
   try {
     const res = await fetch(endpoint, {
       method: 'POST',

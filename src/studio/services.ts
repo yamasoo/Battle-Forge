@@ -3,6 +3,12 @@ import type { DomainId } from '../types';
 export type StudioRouteId =
   | 'overview'
   | 'wizard'
+  | 'strategic'
+  | 'strategic-map'
+  | 'strategic-regions'
+  | 'strategic-commanders'
+  | 'strategic-scenarios'
+  | 'strategic-ai'
   | 'campaigns'
   | 'scenarios'
   | 'deploy'
@@ -24,6 +30,7 @@ export interface StudioServiceEndpoints {
   vnUrl: string;
   asUrl: string;
   csUrl: string;
+  comfyUrl?: string;
 }
 
 const ENDPOINTS_KEY = 'bf.studio.endpoints.v1';
@@ -34,6 +41,7 @@ export const DEFAULT_SERVICE_ENDPOINTS: StudioServiceEndpoints = {
   vnUrl: 'http://127.0.0.1:7866',
   asUrl: 'http://127.0.0.1:8030',
   csUrl: 'http://127.0.0.1:8020',
+  comfyUrl: 'http://127.0.0.1:8188',
 };
 
 export function loadServiceEndpoints(storage?: Pick<Storage, 'getItem'> | null): StudioServiceEndpoints {
@@ -48,6 +56,7 @@ export function loadServiceEndpoints(storage?: Pick<Storage, 'getItem'> | null):
       vnUrl: parsed.vnUrl || DEFAULT_SERVICE_ENDPOINTS.vnUrl,
       asUrl: parsed.asUrl || DEFAULT_SERVICE_ENDPOINTS.asUrl,
       csUrl: parsed.csUrl || DEFAULT_SERVICE_ENDPOINTS.csUrl,
+      comfyUrl: parsed.comfyUrl || DEFAULT_SERVICE_ENDPOINTS.comfyUrl,
     };
   } catch {
     return { ...DEFAULT_SERVICE_ENDPOINTS };
@@ -74,6 +83,18 @@ export function parseStudioHash(hash: string): StudioRouteId {
       return 'overview';
     case 'wizard':
       return 'wizard';
+    case 'strategic':
+      return 'strategic-map';
+    case 'strategic-map':
+      return 'strategic-map';
+    case 'strategic-regions':
+      return 'strategic-regions';
+    case 'strategic-commanders':
+      return 'strategic-commanders';
+    case 'strategic-scenarios':
+      return 'strategic-scenarios';
+    case 'strategic-ai':
+      return 'strategic-ai';
     case 'campaigns':
       return 'campaigns';
     case 'scenarios':

@@ -1,4 +1,5 @@
 import type { DomainId, TerrainKind } from '../types';
+import { getFactionPalette, type FactionPaletteId } from './factionPalette';
 
 export type RenderTheme = 'dark' | 'paper';
 
@@ -77,6 +78,7 @@ export interface DomainPalette {
 }
 
 let currentTheme: RenderTheme = 'dark';
+let currentFactionPalette: FactionPaletteId | null = null;
 
 export function setRenderTheme(theme: RenderTheme): void {
   currentTheme = theme;
@@ -84,6 +86,40 @@ export function setRenderTheme(theme: RenderTheme): void {
 
 export function getRenderTheme(): RenderTheme {
   return currentTheme;
+}
+
+export function setFactionRenderPalette(paletteId: FactionPaletteId | null): void {
+  currentFactionPalette = paletteId;
+}
+
+export function getFactionRenderPalette(): FactionPaletteId | null {
+  return currentFactionPalette;
+}
+
+/**
+ * Overlay a LOGH-inspired faction bridge palette (`empire` blue-gold or
+ * `alliance` crimson-bronze) onto a Battle-Forge `DomainPalette`.
+ */
+export function applyFactionPaletteToDomain(
+  base: DomainPalette,
+  paletteId: FactionPaletteId,
+): DomainPalette {
+  const fp = getFactionPalette(paletteId);
+  return {
+    ...base,
+    backgroundTop: fp.mapVoid,
+    backgroundMid: fp.surfaceDark,
+    backgroundBottom: fp.mapVoid,
+    gridLine: fp.mapGrid,
+    nameplateBlue: fp.friendlyColor,
+    nameplateBlueSelected: fp.selected,
+    nameplateRed: fp.enemyColor,
+    worldBoundary: fp.mapBorder,
+    minimapBackground: fp.surfaceDark,
+    minimapBorder: fp.mapBorder,
+    minimapSelected: fp.selected,
+    targetBracket: fp.radarBlip,
+  };
 }
 
 const TERRAIN_KINDS: readonly TerrainKind[] = [
@@ -190,13 +226,17 @@ const MINIMAP_TERRAIN: Record<RenderTheme, Record<TerrainKind, string>> = {
   },
 };
 
-export function getDomainPalette(domain: DomainId, theme: RenderTheme = currentTheme): DomainPalette {
+export function getDomainPalette(
+  domain: DomainId,
+  theme: RenderTheme = currentTheme,
+  factionPalette: FactionPaletteId | null = currentFactionPalette,
+): DomainPalette {
   const dark = theme === 'dark';
   const land = domain === 'land';
   const naval = domain === 'naval';
   const bg = BACKGROUNDS[theme][domain];
   const textStroke = dark ? 'rgba(7, 13, 22, 0.85)' : 'rgba(252, 248, 238, 0.94)';
-  return {
+  const palette: DomainPalette = {
     domain,
     theme,
     backgroundTop: bg[0],
@@ -257,4 +297,5 @@ export function getDomainPalette(domain: DomainId, theme: RenderTheme = currentT
     targetLine: dark ? 'rgba(251, 191, 36, 0.65)' : 'rgba(180, 83, 9, 0.65)',
     targetBracket: dark ? '#fbbf24' : '#b45309',
   };
+  return factionPalette ? applyFactionPaletteToDomain(palette, factionPalette) : palette;
 }

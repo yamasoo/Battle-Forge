@@ -466,6 +466,11 @@ export class BgmPlayer {
         this.audio = el;
         this.currentUri = uri;
         void el.play().catch(() => {
+          // Clear currentUri so subsequent user-gesture playForContext retries the real MP3
+          if (this.audio === el) {
+            this.audio = null;
+            this.currentUri = '';
+          }
           this.startOrchestralSynth(profile, context);
         });
         return;

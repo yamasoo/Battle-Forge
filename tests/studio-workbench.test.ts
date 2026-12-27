@@ -48,7 +48,7 @@ describe('Studio Multi-Project Store & Campaign Skill Quality Audit', () => {
   it('creates, persists, lists, and deletes independent projects without overwriting built-ins', () => {
     const storage = makeMemoryStorage();
     const before = listStudioProjects(storage);
-    expect(before.length).toBe(4);
+    expect(before.length).toBe(6);
 
     const { meta, pack } = createStudioProject(
       { name: '銀河帝國軍戰役集', preset: 'space_opera_land' },
@@ -66,11 +66,11 @@ describe('Studio Multi-Project Store & Campaign Skill Quality Audit', () => {
     expect(reloaded.rules.subtitle).toBe('已編輯副標題');
 
     const afterCreate = listStudioProjects(storage);
-    expect(afterCreate.length).toBe(5);
+    expect(afterCreate.length).toBe(7);
     expect(afterCreate[0].id).toBe(meta.id);
 
     expect(deleteStudioProject(meta.id, storage)).toBe(true);
-    expect(listStudioProjects(storage).length).toBe(4);
+    expect(listStudioProjects(storage).length).toBe(6);
   });
 
   it('embeds SKILL.md and passes quality audit with zero failures on LoGH Alliance Pack', () => {
