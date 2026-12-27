@@ -1,6 +1,8 @@
 import { BgmPlayer } from '../../audio/bgm';
+import { bindBuiltinBgm, defaultBgmProfileForDomain, extractAudioPack, hasBuiltinBgm } from '../../audio/builtinBgm';
 import { SfxEngine } from '../../audio/sfx';
 import { getDataPack } from '../../data';
+import type { DataPack } from '../../types';
 import { THREE_KINGDOMS_STRATEGIC_PACK } from '../../data/threeKingdomsStrategic';
 import { cloneDataPack } from '../../engine/forgeStore';
 import { mountLogh3TacticalView } from '../../logh3/ui/tacticalApp';
@@ -46,6 +48,11 @@ export interface MountGenericCampaignOptions {
   runtimeProfile?: RuntimeProfile;
   /** Optional Intro Splash, Title Screen, and Ending Overlay packaging. */
   frontpage?: FrontpagePresentation;
+  /**
+   * The project's own music (BGM assets + bindings). Without it the campaign used to play the
+   * stock tactical pack of the same domain, e.g. European fife marches for Three Kingdoms.
+   */
+  audioSource?: Pick<DataPack, 'assets' | 'presentation'> | null;
 }
 
 /**
@@ -117,17 +124,18 @@ export function mountGenericStrategicCampaignView(
   let toastText = `點選地圖${theme.regionWord}可查看內政與駐軍；選中我方${theme.unitWord}後點「出兵」即可指派行軍目標。`;
   let activeBattleCleanup: (() => void) | null = null;
 
+  // Battles still run on the stock tactical pack of this domain (unit templates, weapons, rules).
   const tacticalPack = cloneDataPack(getDataPack(sourcePack.domain));
-  tacticalPack.presentation = {
-    ...(tacticalPack.presentation ?? {}),
-    bgmProfile:
-      tacticalPack.presentation?.bgmProfile ??
-      (sourcePack.domain === 'land'
-        ? 'eastern_war'
-        : sourcePack.domain === 'naval'
-          ? 'naval_march'
-          : 'symphonic_space'),
-  };
+  // Music comes from the project itself; if it binds nothing, use the bundled MP3s of the
+  // style that suits the campaign (eastern war drums for land, symphonic for space, ...).
+  const audioPack = extractAudioPack(tacticalPack, options.audioSource ?? null);
+  const fallbackProfile = defaultBgmProfileForDomain(sourcePack.domain, isSpaceTheme ? 'space-opera' : undefined);
+  if (!options.audioSource || Object.keys(audioPack.presentation?.bgm ?? {}).length === 0) {
+    const wanted = options.audioSource?.presentation?.bgmProfile;
+    const profile = hasBuiltinBgm(wanted) ? wanted : fallbackProfile;
+    audioPack.presentation = { ...(audioPack.presentation ?? {}), bgmProfile: profile, bgm: {} };
+    bindBuiltinBgm(audioPack, profile);
+  }
 
   const bgm = new BgmPlayer();
   const sfx = new SfxEngine();
@@ -138,7 +146,7 @@ export function mountGenericStrategicCampaignView(
     sfx.resume();
     if (!audioStarted && !audioMuted) {
       audioStarted = true;
-      bgm.playForContext(tacticalPack, 'menu');
+      bgm.playForContext(audioPack, 'menu');
     }
   };
 
@@ -345,6 +353,7 @@ export function mountGenericStrategicCampaignView(
       initialFaction: 0,
       title: `${reg?.name ?? `領地 ${enc.regionId}`} 回合制會戰`,
       initialBgmEnabled: !audioMuted,
+      bgmPack: audioPack,
       onExit: (finishedEngine) => {
         cleanupView();
         overlay.remove();
@@ -357,7 +366,7 @@ export function mountGenericStrategicCampaignView(
               ? '本月滿30回合休戰'
               : '未決';
         showStatus(`${reg?.name ?? enc.regionId} 回合制會戰結算完成（${wName}）`);
-        if (!audioMuted) bgm.playForContext(tacticalPack, 'menu');
+        if (!audioMuted) bgm.playForContext(audioPack, 'menu');
         renderUi();
       },
     });
@@ -394,13 +403,13 @@ export function mountGenericStrategicCampaignView(
       redColor: redF?.color ?? '#f87171',
       bgm: audioMuted ? undefined : bgm,
       sfx,
-      bgmPack: tacticalPack,
+      bgmPack: audioPack,
       onFinish: (finishedSim) => {
         activeBattleCleanup = null;
         const result = commitRealtimeBattleToState(state, enc, ctx, finishedSim);
         const wName = result.winnerFaction !== null ? factionName(result.winnerFaction) : '平手';
         showStatus(`${reg?.name ?? enc.regionId} 會戰結算完成（勝方：${wName}）`);
-        if (!audioMuted) bgm.playForContext(tacticalPack, 'menu');
+        if (!audioMuted) bgm.playForContext(audioPack, 'menu');
         renderUi();
       },
     });
@@ -667,7 +676,7 @@ export function mountGenericStrategicCampaignView(
             sfx.setMuted(audioMuted);
             if (!audioMuted) {
               audioStarted = true;
-              bgm.playForContext(tacticalPack, 'menu');
+              bgm.playForContext(audioPack, 'menu');
             }
             renderUi();
           },
@@ -1566,7 +1575,7 @@ export function mountGenericStrategicCampaignView(
             sfx.setMuted(audioMuted);
             if (!audioMuted) {
               audioStarted = true;
-              bgm.playForContext(tacticalPack, 'menu');
+              bgm.playForContext(audioPack, 'menu');
             }
             return audioMuted;
           },

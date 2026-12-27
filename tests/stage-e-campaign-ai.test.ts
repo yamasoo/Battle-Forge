@@ -45,7 +45,11 @@ describe('Stage E: 3-Chapter Campaign Demo, TermPack & BGM Player', () => {
   it('resolves BGM URI from pack.presentation.bgm and degrades cleanly when unbound', () => {
     const pack = cloneDataPack(getDataPack('naval'));
     const player = new BgmPlayer();
-    expect(player.resolveUri(pack, 'battle')).toBeNull();
+    // Built-in packs ship with bundled BGM bound since v0.3.0.
+    expect(player.resolveUri(pack, 'battle')).toMatch(/^\.\/assets\/builtin\/bgm\/.+\.mp3$/);
+    const unbound = cloneDataPack(pack);
+    unbound.presentation = { ...unbound.presentation, bgm: {}, scenarioBgm: {} };
+    expect(player.resolveUri(unbound, 'battle')).toBeNull();
 
     pack.assets = { bgm_main: { id: 'bgm_main', kind: 'bgm', uri: '/audio/battle.mp3', source: 'as' } };
     pack.presentation = { bgm: { battle: 'bgm_main' } };

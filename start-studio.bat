@@ -60,6 +60,21 @@ if "%SETUP_ONLY%"=="1" (
   exit /b 0
 )
 
+rem 2b. Built-in art and BGM are stored with Git LFS. If git-lfs was not installed when the
+rem     repo was cloned, the files are tiny pointer stubs: try to download them now.
+findstr /b /c:"version https://git-lfs" "public\assets\builtin\backgrounds\naval_cutin.png" >nul 2>nul
+if not errorlevel 1 (
+  echo [assets] Built-in art/BGM are Git LFS pointers. Trying: git lfs install / git lfs pull
+  where git >nul 2>nul && (git lfs install --local >nul 2>nul & git lfs pull)
+  findstr /b /c:"version https://git-lfs" "public\assets\builtin\backgrounds\naval_cutin.png" >nul 2>nul
+  if not errorlevel 1 (
+    echo [warn] Could not download built-in assets. Install Git LFS from https://git-lfs.com
+    echo [warn] then run:  git lfs install  and  git lfs pull   in this folder.
+  ) else (
+    set "FORCE_BUILD=1"
+  )
+)
+
 rem 3. Ensure frontend dist bundle exists (build if missing or --build requested)
 set "NEED_BUILD=0"
 if not exist "dist\studio.html" set "NEED_BUILD=1"

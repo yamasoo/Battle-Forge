@@ -29,6 +29,12 @@ export interface CombatContext {
   rng: SeededRng;
   terrain: DataPack['scenarios'][number]['terrain'];
   nextProjectileId: () => number;
+  /** Optional id → entity index for the current step; avoids a list scan per projectile hit. */
+  entityById?: Map<string, FormationEntity>;
+}
+
+function findOwner(ctx: CombatContext, ownerId: string): FormationEntity | null {
+  return (ctx.entityById ? ctx.entityById.get(ownerId) : ctx.entities.find((e) => e.id === ownerId)) ?? null;
 }
 
 /** `chance` thins out frequent labels on the display side, without touching the battle RNG. */
@@ -369,7 +375,7 @@ export function updateProjectiles(ctx: CombatContext, dt: number): void {
     p.traveled += p.speed * stepTime * travel;
 
     if (hitEntity) {
-      const attacker = entities.find((e) => e.id === p.ownerId) ?? null;
+      const attacker = findOwner(ctx, p.ownerId);
       applyHitToEntity(ctx, attacker, hitEntity, {
         damage: p.damage,
         cohesionDamage: p.cohesionDamage,
@@ -400,7 +406,7 @@ export function updateProjectiles(ctx: CombatContext, dt: number): void {
 /** Blast damage to enemies near the point of impact, fading to nothing at `splashRadius`. */
 function applyBlast(ctx: CombatContext, p: Projectile, directHit: FormationEntity | null): void {
   if (!BLAST_KINDS.has(p.kind) || p.splashRadius <= 0) return;
-  const attacker = ctx.entities.find((e) => e.id === p.ownerId) ?? null;
+  const attacker = findOwner(ctx, p.ownerId);
   for (const ent of ctx.entities) {
     if (!ent.alive || ent === directHit || ent.faction === p.faction) continue;
     const { x, y, angle } = ent.transform;

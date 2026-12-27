@@ -58,6 +58,7 @@ export function openTutorial(onClose?: () => void): () => void {
     untrap?.();
     untrap = null;
     backdrop.remove();
+    document.body.classList.remove('bf-tutorial-open');
     onClose?.();
   };
 
@@ -94,6 +95,8 @@ export function openTutorial(onClose?: () => void): () => void {
   );
   const backdrop = h('div', { className: 'bf-modal-backdrop' }, panel);
   document.body.appendChild(backdrop);
+  // The deployment banner repeats the same three steps; hide it while the tutorial is open.
+  document.body.classList.add('bf-tutorial-open');
   untrap = trapModal(backdrop, { onClose: close });
   return close;
 }

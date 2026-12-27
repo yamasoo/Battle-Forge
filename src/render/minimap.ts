@@ -4,6 +4,7 @@ import { getDomainPalette } from './theme';
 import { collectMinimapEnemyBlips } from './fogView';
 
 export const MINIMAP_SIZE = 160;
+export const MINIMAP_SIZE_COMPACT = 112;
 export const MINIMAP_MARGIN = 12;
 
 const MINIMAP_TOP_GAP = 8;
@@ -52,9 +53,11 @@ export function minimapRect(viewport: MinimapViewport): MinimapRect {
   const height = Math.max(0, finiteOr(viewport.height, 0));
   const insetTop = Math.max(0, finiteOr(viewport.insetTop, 0));
   const insetBottom = Math.max(0, finiteOr(viewport.insetBottom, 0));
-  const x = Math.max(0, width - MINIMAP_MARGIN - MINIMAP_SIZE);
-  const y = Math.max(insetTop + MINIMAP_TOP_GAP, height - insetBottom - MINIMAP_MARGIN - MINIMAP_SIZE);
-  return { x, y, width: MINIMAP_SIZE, height: MINIMAP_SIZE };
+  // Phones: a 160px map covers a third of the screen, so shrink it.
+  const size = width > 0 && width < 520 ? MINIMAP_SIZE_COMPACT : MINIMAP_SIZE;
+  const x = Math.max(0, width - MINIMAP_MARGIN - size);
+  const y = Math.max(insetTop + MINIMAP_TOP_GAP, height - insetBottom - MINIMAP_MARGIN - size);
+  return { x, y, width: size, height: size };
 }
 
 /** Linear world -> minimap mapping. Degenerate world sizes map to the rect centre. */

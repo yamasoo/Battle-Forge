@@ -118,18 +118,28 @@ flowchart TD
 
 ## 🚀 本機啟動工坊（製作你自己的戰役遊戲）
 
-### Windows 一鍵啟動（最簡單，會自動建立 Python `.venv`）
+### Windows 一鍵啟動（最簡單）
+
+需要先安裝 **Python 3.10+** 與 **Node.js 18+**。
+
+如果這個分支的內建素材已經改用 **[Git LFS](https://git-lfs.com)** 存放（`.gitattributes` 裡有 `filter=lfs`），也要安裝 Git LFS，並在 clone 之前執行一次 `git lfs install`。如果 clone 時還沒裝，事後在專案資料夾執行 `git lfs install` 和 `git lfs pull` 補下載即可；`start-studio.bat` 偵測到素材沒下載時也會自動嘗試。
+
+準備好後，在專案資料夾雙擊：
 
 ```powershell
-# 首次使用請先建置一次前端（需 Node.js 18+）
-npm.cmd install
-npm.cmd run build
-
-# 啟動本機工坊（自動偵測/建立 .venv 並開啟 http://127.0.0.1:8780/studio.html）
 .\start-studio.bat
 ```
 
-> **純前端開發模式**（只改遊戲引擎或快速看畫面）：`npm.cmd run dev` 後開 `http://127.0.0.1:5173/studio.html` 或 `/index.html`。
+第一次執行會自動建立 Python `.venv`、安裝套件、建置前端，最後開啟 `http://127.0.0.1:8780/studio.html`。之後再執行就會直接啟動。
+
+- 改了前端程式碼想強制重新建置：`.\start-studio.bat --build`
+- 只想安裝環境不啟動：`.\start-studio.bat --setup-only`
+
+> **純前端開發模式**（只改遊戲引擎或快速看畫面）：`npm.cmd run dev` 後開 `http://127.0.0.1:5173/studio.html` 或 `/index.html`。此模式沒有本機 API（AI、ComfyUI、匯出不可用）。
+
+### 編輯內建範本
+
+內建的 6 套專案是唯讀範本。第一次修改時，工坊會**先跳出提示**，請你替副本取名；按「建立副本並開始編輯」後，剛才的修改會存進副本並切換過去，按「取消」則放棄這次修改，原本的範本不受影響。頂列的「↶ 復原／↷ 重做」（或 `Ctrl+Z`／`Ctrl+Y`）可以回到之前的版本。
 
 ### 自己建一款遊戲的 6 個步驟
 
@@ -182,7 +192,13 @@ npm.cmd run build
 ```powershell
 npm.cmd run build    # TypeScript 嚴格檢查 + Vite 正式建置
 npx.cmd vitest run   # 完整單元與回歸測試（引擎、公平性矩陣、確定性、工坊）
+
+# 伺服器安全與匯出測試（Python；伺服器程式在 bfstudio/，studio_server.py 只是啟動入口）
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest -q tests/python
 ```
 
+每次 push 到 `main`／`dev` 或開 PR，GitHub Actions（`.github/workflows/ci.yml`）都會自動跑上面全部檢查。
+
 - **更新檢查**：工坊「系統設定」支援檢查 `stable`（GitHub Release）與 `dev` 分支更新；若遇匿名 API 限流也會自動切換為 **`git ls-remote` 免限流備援**。
-- **本機網路邊界**：工坊伺服器僅綁定本機 loopback（`127.0.0.1`），所有 LLM API Key 僅存於作業系統 Keyring 或本機環境變數，**絕不會寫入任何匯出包**。
+- **本機網路邊界**：工坊伺服器僅綁定本機 loopback（`127.0.0.1`），並檢查 `Host` 與 `Origin` 標頭，擋下 DNS rebinding 與其他網站對工坊 API 的跨站請求。所有 LLM API Key 僅存於作業系統 Keyring 或本機環境變數，**絕不會寫入任何匯出包**；已儲存的 LLM 供應商只會把金鑰送往你在設定頁填的位址。

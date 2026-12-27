@@ -22,23 +22,106 @@ export function cloneDataPack(pack: DataPack): DataPack {
   return JSON.parse(JSON.stringify(pack)) as DataPack;
 }
 
-export function savePackOverride(domain: DomainId, pack: DataPack): { ok: boolean; error?: string } {
+/**
+ * Optional second home for the active-pack override (an IndexedDB-backed Storage registered at
+ * start-up by Studio and Runtime). localStorage may be full; the mirror is not, so the preview
+ * always sees the latest pack.
+ */
+let overrideMirror: Storage | null = null;
+export const PREVIEW_PACK_KEY_PREFIX = 'bf.preview.pack.';
+
+export function setPackOverrideMirror(store: Storage | null): void {
+  overrideMirror = store;
+}
+
+/** True for the browser's "storage full" error across engines. */
+export function isQuotaError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; code?: number; message?: string };
+  return (
+    e.name === 'QuotaExceededError' ||
+    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    e.code === 22 ||
+    e.code === 1014 ||
+    /quota/i.test(e.message ?? '')
+  );
+}
+
+/** Drop the one-step `_backup` copies, which are the cheapest thing to give up when storage is full. */
+export function freeBackupCopies(store: Storage | null = typeof localStorage !== 'undefined' ? localStorage : null): number {
+  if (!store) return 0;
+  const doomed: string[] = [];
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i);
+    if (k && k.startsWith(STORAGE_PREFIX) && k.endsWith('_backup')) doomed.push(k);
+  }
+  for (const k of doomed) store.removeItem(k);
+  return doomed.length;
+}
+
+/**
+ * Writes `value`, and if the browser says storage is full, frees the backup copies and tries
+ * once more before giving up.
+ */
+export function setItemWithQuotaRetry(store: Storage, key: string, value: string): void {
+  try {
+    store.setItem(key, value);
+  } catch (err) {
+    if (!isQuotaError(err) || freeBackupCopies(store) === 0) throw err;
+    store.setItem(key, value);
+  }
+}
+
+export function savePackOverride(
+  domain: DomainId,
+  pack: DataPack,
+  opts: { backup?: boolean } = {},
+): { ok: boolean; error?: string } {
+  const json = JSON.stringify(pack);
+  let mirrored = false;
+  if (overrideMirror) {
+    try {
+      overrideMirror.setItem(`${PREVIEW_PACK_KEY_PREFIX}${domain}`, json);
+      mirrored = true;
+    } catch {
+      mirrored = false;
+    }
+  }
   if (typeof localStorage === 'undefined') return { ok: true };
   const key = `${STORAGE_PREFIX}${domain}`;
   try {
-    const previous = localStorage.getItem(key);
-    if (previous !== null) localStorage.setItem(`${key}_backup`, previous);
-    localStorage.setItem(key, JSON.stringify(pack));
+    if (opts.backup !== false) {
+      const previous = localStorage.getItem(key);
+      if (previous !== null) {
+        try {
+          localStorage.setItem(`${key}_backup`, previous);
+        } catch (err) {
+          if (!isQuotaError(err)) throw err; // a missing backup must not block the real save
+        }
+      }
+    }
+    setItemWithQuotaRetry(localStorage, key, json);
     return { ok: true };
   } catch (err) {
+    if (mirrored) {
+      // localStorage is full but the IndexedDB mirror holds the pack: drop the stale copy so
+      // nothing reads an outdated version, and report success.
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // ignore
+      }
+      return { ok: true };
+    }
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
 export function loadPackOverride(domain: DomainId): DataPack | null {
-  if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${domain}`);
+    const raw =
+      overrideMirror?.getItem(`${PREVIEW_PACK_KEY_PREFIX}${domain}`) ??
+      (typeof localStorage !== 'undefined' ? localStorage.getItem(`${STORAGE_PREFIX}${domain}`) : null);
     if (!raw) return null;
     const { pack, errors } = parseDataPack(JSON.parse(raw));
     if (!pack) console.warn(`[Battle-Forge] ignoring saved ${domain} pack:`, errors);
@@ -49,6 +132,11 @@ export function loadPackOverride(domain: DomainId): DataPack | null {
 }
 
 export function clearPackOverride(domain: DomainId): void {
+  try {
+    overrideMirror?.removeItem(`${PREVIEW_PACK_KEY_PREFIX}${domain}`);
+  } catch {
+    // ignore
+  }
   if (typeof localStorage === 'undefined') return;
   try {
     const key = `${STORAGE_PREFIX}${domain}`;

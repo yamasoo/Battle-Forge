@@ -121,10 +121,10 @@ describe('BF-reusable faction palettes & LOGH3 Phase 4 tactical renderer', () =>
     expect(fleet.admiral.id).toBe(origAdj.id);
     expect(fleet.adjutant?.id).toBe(origAdmId);
 
-    // 4. CC0 BGM pack resolves downloaded audio URIs
+    // 4. LOGH3 BGM pack resolves the bundled symphonic MP3s (shipped with every export)
     const bgmPack = createLogh3BgmPack();
-    expect(bgmPack.presentation?.bgm?.battle).toBe('logh3_cc0_battle');
-    expect(bgmPack.assets?.logh3_cc0_battle?.uri).toContain('/assets/bgm/naval_march/');
+    expect(bgmPack.presentation?.bgm?.battle).toBe('builtin_bgm_symphonic_space_battle');
+    expect(bgmPack.assets?.builtin_bgm_symphonic_space_battle?.uri).toBe('./assets/builtin/bgm/symphonic_space_battle.mp3');
 
     // 5. Render with active beam volley, fortress gun, and defense shield VFX
     fleet.order = { kind: 'defend' };

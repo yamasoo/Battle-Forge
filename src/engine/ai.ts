@@ -1,11 +1,55 @@
 import type { DataPack, FormationEntity } from '../types';
 import { computeDivisionSlot, getDivisionFlagship } from './division';
 import { angleDiff, dist, headingTo, wrapAngle } from './math';
+import { SpatialGrid, spatialIndexConfig } from './spatialGrid';
 import { startStanceTransition, type SteeringIntent } from './physics';
+
+/**
+ * Lookups built once per simulation step and shared by every unit's decision. Each one gives the
+ * same answer as the whole-list scan it replaces (tests/spatial-index.test.ts checks this).
+ */
+export interface StepIndex {
+  entities: FormationEntity[];
+  /** Alive members of each division, sorted by role (flagship first), list order on ties. */
+  divisions: Map<string, FormationEntity[]>;
+  /** Unit positions, for "anyone within R?" questions. */
+  grid: SpatialGrid;
+}
+
+/** Kept as an alias for callers of the first version. */
+export type TargetIndex = StepIndex;
+
+export function buildStepIndex(entities: FormationEntity[], worldWidth: number, worldHeight: number): StepIndex | null {
+  if (!spatialIndexConfig.enabled || entities.length < spatialIndexConfig.minEntities) return null;
+  const divisions = new Map<string, FormationEntity[]>();
+  const grid = new SpatialGrid(Math.max(220, Math.max(worldWidth, worldHeight, 1) / 64), entities.length);
+  entities.forEach((e, i) => {
+    if (!e.alive) return;
+    const list = divisions.get(e.divisionId);
+    if (list) list.push(e);
+    else divisions.set(e.divisionId, [e]);
+    grid.insert(i, e.transform.x, e.transform.y, e.transform.x, e.transform.y);
+  });
+  for (const list of divisions.values()) list.sort((a, b) => a.divisionRoleIndex - b.divisionRoleIndex);
+  return { entities, divisions, grid };
+}
+
+/** @deprecated use buildStepIndex */
+export const buildTargetIndex = buildStepIndex;
+
+function targetWeight(entity: FormationEntity, other: FormationEntity): number {
+  const d = dist(entity.transform, other.transform);
+  let weight = d;
+  if (entity.unitClass === 'battleship' && other.unitClass === 'battleship') {
+    weight *= 0.78;
+  }
+  return weight;
+}
 
 export function pickBestTarget(
   entity: FormationEntity,
   allEntities: FormationEntity[],
+  _index?: StepIndex | null,
 ): FormationEntity | null {
   if (entity.orders.targetEntityId) {
     const manual = allEntities.find(
@@ -17,13 +61,21 @@ export function pickBestTarget(
 
   let best: FormationEntity | null = null;
   let bestScore = Infinity;
+  const ex = entity.transform.x;
+  const ey = entity.transform.y;
+  const isBattleship = entity.unitClass === 'battleship';
   for (const other of allEntities) {
     if (!other.alive || other.faction === entity.faction) continue;
-    const d = dist(entity.transform, other.transform);
-    let weight = d;
-    if (entity.unitClass === 'battleship' && other.unitClass === 'battleship') {
-      weight *= 0.78;
+    if (bestScore < Infinity) {
+      // Cheap squared-distance check first: skip units that are clearly farther than the best
+      // so far. The 1e-9 slack covers the rounding difference between this and Math.hypot,
+      // so a unit with an equal or better weight is never skipped and the result is unchanged.
+      const dx = other.transform.x - ex;
+      const dy = other.transform.y - ey;
+      const f = isBattleship && other.unitClass === 'battleship' ? 0.78 : 1;
+      if ((dx * dx + dy * dy) * f * f * (1 - 1e-9) > bestScore * bestScore) continue;
     }
+    const weight = targetWeight(entity, other);
     if (weight < bestScore) {
       bestScore = weight;
       best = other;
@@ -101,7 +153,9 @@ export function computeSteeringIntent(
   target: FormationEntity | null,
   allEntities: FormationEntity[],
   pack: DataPack,
+  index?: StepIndex | null,
 ): SteeringIntent {
+  const stepIndex = index && index.entities === allEntities ? index : null;
   // 1. Follow own manual/synchronized division waypoints (supports multi-waypoint chains!)
   if (entity.orders.waypoints.length > 0) {
     const wp = entity.orders.waypoints[0];
@@ -144,11 +198,14 @@ export function computeSteeringIntent(
 
   // 2. Division Formation Keeping for subordinate units (when flagship is alive & not locked in close melee)
   if (entity.orders.mode !== 'manual' && !entity.inMelee) {
-    const flagship = getDivisionFlagship(entity.divisionId, allEntities);
+    const indexedMembers = stepIndex?.divisions.get(entity.divisionId);
+    const flagship = stepIndex ? (indexedMembers?.[0] ?? null) : getDivisionFlagship(entity.divisionId, allEntities);
     if (flagship && flagship.id !== entity.id) {
-      const members = allEntities
-        .filter((e) => e.alive && e.divisionId === entity.divisionId)
-        .sort((a, b) => a.divisionRoleIndex - b.divisionRoleIndex);
+      const members =
+        indexedMembers ??
+        allEntities
+          .filter((e) => e.alive && e.divisionId === entity.divisionId)
+          .sort((a, b) => a.divisionRoleIndex - b.divisionRoleIndex);
       const slotIndex = members.findIndex((m) => m.id === entity.id);
       if (slotIndex > 0) {
         const divForm = flagship.orders.divisionFormation ?? entity.orders.divisionFormation ?? 'line_ahead';
@@ -216,13 +273,21 @@ export function computeSteeringIntent(
     }
 
     // Infantry AI: form Square if enemy cavalry is charging nearby
-    const nearbyCav = allEntities.find(
-      (e) =>
-        e.alive &&
-        e.faction !== entity.faction &&
-        e.unitClass === 'cavalry' &&
-        dist(entity.transform, e.transform) < 220,
-    );
+    const isCavThreat = (e: FormationEntity) =>
+      e.alive && e.faction !== entity.faction && e.unitClass === 'cavalry' && dist(entity.transform, e.transform) < 220;
+    let nearbyCav: FormationEntity | undefined;
+    if (stepIndex) {
+      // Grid candidates come back in list order, so the first match equals Array.find's.
+      const { x, y } = entity.transform;
+      for (const i of stepIndex.grid.query(x - 220, y - 220, x + 220, y + 220)) {
+        if (isCavThreat(stepIndex.entities[i])) {
+          nearbyCav = stepIndex.entities[i];
+          break;
+        }
+      }
+    } else {
+      nearbyCav = allEntities.find(isCavThreat);
+    }
     if (nearbyCav && pack.formations.square) {
       if (!entity.orders.stanceLocked && entity.stance.currentId !== 'square' && !entity.stance.targetId) {
         startStanceTransition(entity, 'square', pack.formations);

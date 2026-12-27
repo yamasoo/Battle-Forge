@@ -1,42 +1,44 @@
-import type { DataPack, PresentationSkin } from '../../types';
 import { BGM_PROFILES, BgmPlayer, resolveBgmProfile, type BgmContext } from '../../audio/bgm';
+import { BUILTIN_BGM_PROFILE_LABELS, bindBuiltinBgm, builtinBgmAssetId, hasBuiltinBgm, isBuiltinBgmUri } from '../../audio/builtinBgm';
 import { ART_BACKGROUNDS, applyBuiltInArtBackground } from '../../data/artCatalog';
+import type { DataPack, PresentationSkin } from '../../types';
 import { clearChildren, h } from '../../ui/dom';
 import {
-  BGM_SLOT_LABELS,
-  bindAsSongToPack,
-  fetchAsSongs,
-  type AsSongBrief,
-  type BgmSlot,
-} from '../integrations';
-import {
-  applySharedPortraitToCommander,
-  batchUploadDiskSharedAssets,
-  saveBackgroundToShared,
-  saveBgmToShared,
-  savePortraitToShared,
-  uploadDiskSharedAsset,
-} from '../sharedLibrary';
-import {
-  AI_BRIGHTNESS_TONE_OPTIONS,
-  AI_DARK_BG_OPTIONS,
-  AI_PROMPT_ERA_OPTIONS,
-  AI_PROMPT_STYLE_OPTIONS,
-  MOSS_ASSET_KIND_OPTIONS,
-  buildMossLlmRefinePrompt,
-  buildMossStructuredPrompt,
-  computeProjectAssetChecklist,
-  generateProjectAssetsSpecMarkdown,
-  getEraFocusPlaceholder,
-  inferAiPromptPresetFromPack,
-  recommendedBrightnessForKind,
-  type AiBrightnessToneKey,
-  type AiPromptEraKey,
-  type AiPromptStyleKey,
-  type DarkBgToneKey,
-  type MossAssetKind,
+    AI_BRIGHTNESS_TONE_OPTIONS,
+    AI_DARK_BG_OPTIONS,
+    AI_PROMPT_ERA_OPTIONS,
+    AI_PROMPT_STYLE_OPTIONS,
+    MOSS_ASSET_KIND_OPTIONS,
+    buildMossLlmRefinePrompt,
+    buildMossStructuredPrompt,
+    computeProjectAssetChecklist,
+    generateProjectAssetsSpecMarkdown,
+    getEraFocusPlaceholder,
+    inferAiPromptPresetFromPack,
+    recommendedBrightnessForKind,
+    type AiBrightnessToneKey,
+    type AiPromptEraKey,
+    type AiPromptStyleKey,
+    type DarkBgToneKey,
+    type MossAssetKind,
 } from '../assetSpecGenerator';
+import {
+    BGM_SLOT_LABELS,
+    bindAsSongToPack,
+    fetchAsSongs,
+    type AsSongBrief,
+    type BgmSlot,
+} from '../integrations';
 import type { StudioServiceEndpoints } from '../services';
+import {
+    applySharedPortraitToCommander,
+    batchUploadDiskSharedAssets,
+    saveBackgroundToShared,
+    saveBgmToShared,
+    savePortraitToShared,
+    uploadDiskSharedAsset,
+} from '../sharedLibrary';
+import { readFileAsDataUri, slicePortraitDataUri, sliceUnitSpritesWithChromaKey } from './media/imageSlicing';
 
 export interface MediaEditorContext {
   pack: DataPack;
@@ -116,247 +118,6 @@ const ACE_STEP_SLOT_MOOD: Record<BgmSlot, { suffix: string; bpmDelta: number }> 
   defeat: { suffix: 'melancholic solemn elegy, slow somber strings, tragic aftermath', bpmDelta: -24 },
 };
 
-function readFileAsDataUri(file: File, maxBytes: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (file.size > maxBytes) {
-      reject(new Error(`檔案過大（${(file.size / 1024 / 1024).toFixed(1)} MB），建議小於 ${Math.round(maxBytes / 1024 / 1024)} MB 以利離線單檔匯出`));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('讀取檔案失敗'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function sliceUnitSpritesWithChromaKey(
-  dataUri: string,
-  gridSize: 2 | 3,
-  labels: string[],
-  outSize = 128,
-): Promise<Array<{ label: string; dataUri: string }>> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const cellW = img.naturalWidth / gridSize;
-        const cellH = img.naturalHeight / gridSize;
-        const trimX = cellW * 0.035;
-        const trimY = cellH * 0.035;
-        const workW = Math.max(64, Math.round(cellW - trimX * 2));
-        const workH = Math.max(64, Math.round(cellH - trimY * 2));
-
-        const workCanvas = document.createElement('canvas');
-        workCanvas.width = workW;
-        workCanvas.height = workH;
-        const wg = workCanvas.getContext('2d', { willReadFrequently: true });
-
-        const outCanvas = document.createElement('canvas');
-        outCanvas.width = outSize;
-        outCanvas.height = outSize;
-        const og = outCanvas.getContext('2d');
-        if (!wg || !og) throw new Error('無法建立 Canvas 去背環境');
-
-        const results: Array<{ label: string; dataUri: string }> = [];
-        let seq = 0;
-
-        for (let r = 0; r < gridSize; r += 1) {
-          for (let c = 0; c < gridSize; c += 1) {
-            wg.clearRect(0, 0, workW, workH);
-            wg.drawImage(
-              img,
-              c * cellW + trimX,
-              r * cellH + trimY,
-              Math.max(1, cellW - trimX * 2),
-              Math.max(1, cellH - trimY * 2),
-              0,
-              0,
-              workW,
-              workH,
-            );
-
-            const imgData = wg.getImageData(0, 0, workW, workH);
-            const px = imgData.data;
-
-            // Sample corner pixels: detect chroma-key green screen OR uniform solid dark/light background
-            const corners = [
-              0,
-              (workW - 1) * 4,
-              (workH - 1) * workW * 4,
-              ((workH - 1) * workW + (workW - 1)) * 4,
-            ];
-            let greenR = 0;
-            let greenG = 0;
-            let greenB = 0;
-            let greenSamples = 0;
-            let avgR = 0;
-            let avgG = 0;
-            let avgB = 0;
-            for (const off of corners) {
-              avgR += px[off];
-              avgG += px[off + 1];
-              avgB += px[off + 2];
-              if (px[off + 1] > px[off] + 20 && px[off + 1] > px[off + 2] + 20) {
-                greenR += px[off];
-                greenG += px[off + 1];
-                greenB += px[off + 2];
-                greenSamples += 1;
-              }
-            }
-            const isGreenMode = greenSamples >= 2;
-            const bgR = isGreenMode ? greenR / greenSamples : avgR / corners.length;
-            const bgG = isGreenMode ? greenG / greenSamples : avgG / corners.length;
-            const bgB = isGreenMode ? greenB / greenSamples : avgB / corners.length;
-
-            const isBgHard = (idx: number): boolean => {
-              const r0 = px[idx];
-              const g0 = px[idx + 1];
-              const b0 = px[idx + 2];
-              const distSq = (r0 - bgR) ** 2 + (g0 - bgG) ** 2 + (b0 - bgB) ** 2;
-              if (isGreenMode) {
-                const greenDom = g0 - Math.max(r0, b0);
-                return greenDom > 26 || (greenDom > 14 && distSq < 9000);
-              }
-              return distSq <= 34 * 34;
-            };
-
-            const bgSoftAlpha = (idx: number): number | null => {
-              if (isGreenMode) return null;
-              const dr = px[idx] - bgR;
-              const dg = px[idx + 1] - bgG;
-              const db = px[idx + 2] - bgB;
-              const d = Math.sqrt(dr * dr + dg * dg + db * db);
-              if (d <= 34) return 0;
-              if (d <= 64) return Math.round(((d - 34) / 30) * 255);
-              return null;
-            };
-
-            // BFS flood-fill from all 4 edges so interior colors stay protected
-            const visited = new Uint8Array(workW * workH);
-            const queue = new Int32Array(workW * workH);
-            let qHead = 0;
-            let qTail = 0;
-            const push = (x: number, y: number) => {
-              const p = y * workW + x;
-              if (visited[p]) return;
-              const off = p * 4;
-              if (isBgHard(off)) {
-                visited[p] = 1;
-                queue[qTail++] = p;
-              } else {
-                const softA = bgSoftAlpha(off);
-                if (softA !== null) {
-                  visited[p] = 1;
-                  px[off + 3] = Math.min(px[off + 3], softA);
-                }
-              }
-            };
-            for (let x = 0; x < workW; x += 1) {
-              push(x, 0);
-              push(x, workH - 1);
-            }
-            for (let y = 0; y < workH; y += 1) {
-              push(0, y);
-              push(workW - 1, y);
-            }
-            while (qHead < qTail) {
-              const p = queue[qHead++];
-              px[p * 4 + 3] = 0;
-              const x = p % workW;
-              const y = (p - x) / workW;
-              if (x > 0) push(x - 1, y);
-              if (x + 1 < workW) push(x + 1, y);
-              if (y > 0) push(x, y - 1);
-              if (y + 1 < workH) push(x, y + 1);
-            }
-
-            // Soft green despill on remaining edge pixels (chroma-key green mode only)
-            if (isGreenMode) {
-              for (let i = 0; i < workW * workH; i += 1) {
-                const off = i * 4;
-                if (px[off + 3] === 0) continue;
-                const maxRB = Math.max(px[off], px[off + 2]);
-                if (px[off + 1] > maxRB + 12) {
-                  px[off + 1] = Math.round((px[off + 1] + maxRB) * 0.5);
-                }
-              }
-            }
-
-            wg.putImageData(imgData, 0, 0);
-
-            // Supersample downscale to crisp 128x128 transparent PNG
-            og.clearRect(0, 0, outSize, outSize);
-            og.imageSmoothingEnabled = true;
-            og.imageSmoothingQuality = 'high';
-            og.drawImage(workCanvas, 0, 0, workW, workH, 0, 0, outSize, outSize);
-
-            const label = labels[seq] || `unit_${String(seq + 1).padStart(2, '0')}`;
-            results.push({ label, dataUri: outCanvas.toDataURL('image/png') });
-            seq += 1;
-          }
-        }
-        resolve(results);
-      } catch (err) {
-        reject(err);
-      }
-    };
-    img.onerror = () => reject(new Error('無法載入生成的單位精靈圖進行去背切割'));
-    img.src = dataUri;
-  });
-}
-
-function slicePortraitDataUri(
-  dataUri: string,
-  gridSize: 3 | 4,
-  prefix: string,
-): Promise<Array<{ label: string; dataUri: string }>> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const cellW = img.naturalWidth / gridSize;
-        const cellH = img.naturalHeight / gridSize;
-        const trimX = cellW * 0.025;
-        const trimY = cellH * 0.025;
-        const outSize = 256;
-        const canvas = document.createElement('canvas');
-        canvas.width = outSize;
-        canvas.height = outSize;
-        const g = canvas.getContext('2d');
-        if (!g) throw new Error('無法建立 Canvas 切圖環境');
-        const results: Array<{ label: string; dataUri: string }> = [];
-        let seq = 1;
-        for (let r = 0; r < gridSize; r += 1) {
-          for (let c = 0; c < gridSize; c += 1) {
-            g.clearRect(0, 0, outSize, outSize);
-            g.drawImage(
-              img,
-              c * cellW + trimX,
-              r * cellH + trimY,
-              Math.max(1, cellW - trimX * 2),
-              Math.max(1, cellH - trimY * 2),
-              0,
-              0,
-              outSize,
-              outSize,
-            );
-            results.push({
-              label: `${prefix || '頭像'}_${String(seq).padStart(2, '0')}.png`,
-              dataUri: canvas.toDataURL('image/png'),
-            });
-            seq += 1;
-          }
-        }
-        resolve(results);
-      } catch (err) {
-        reject(err);
-      }
-    };
-    img.onerror = () => reject(new Error('無法載入生成的頭像網格圖進行切圖'));
-    img.src = dataUri;
-  });
-}
-
 interface LocalBgmTrack {
   id: string;
   title: string;
@@ -377,6 +138,17 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
     cur = cur.parentElement;
   }
   return document.scrollingElement as HTMLElement | null;
+}
+
+/** Where a bound BGM track comes from, in words the user recognises. */
+function describeBgmSource(asset: { uri?: string; source?: string }): string {
+  const uri = asset.uri ?? '';
+  if (isBuiltinBgmUri(uri)) return '內建 MP3';
+  if (uri.startsWith('./api/local-bgm/')) return '本機 CC0 曲庫';
+  if (uri.startsWith('./api/shared-assets/')) return '全區共用庫';
+  if (asset.source === 'as' || uri.startsWith('./api/integrations/as-audio')) return 'Audio Studio';
+  if (asset.source === 'inline' || uri.startsWith('data:')) return '本機上傳';
+  return '外部連結';
 }
 
 export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContext): void {
@@ -925,7 +697,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
             'div',
             { style: { fontSize: '11.5px', color: asset ? 'var(--ok)' : 'var(--fg-muted)' } },
             asset
-              ? `🎵 ${isScenarioBgmMode ? '[單場專屬] ' : ''}${asset.label || asset.id}（${asset.source === 'inline' ? '本機內嵌' : asset.source === 'as' ? 'Audio Studio' : '外部'}）`
+              ? `🎵 ${isScenarioBgmMode ? '[單場專屬] ' : ''}${asset.label || asset.id}（${describeBgmSource(asset)}）`
               : inheritedAsset
                 ? `↳ 繼承全專案預設：${inheritedAsset.label || inheritedAsset.id}`
                 : '🎻 內建多聲部交響合成器（依上方曲風）',
@@ -974,32 +746,55 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                 '⭐ 存至全區',
               )
             : null,
-          asset
-            ? h(
-                'button',
-                {
-                  className: 'btn btn-sm',
-                  title: isScenarioBgmMode ? '改回繼承專案預設' : '恢復內建古典合成器',
-                  onClick: () => {
-                    if (isScenarioBgmMode && slot !== 'menu') {
-                      if (pack.presentation?.scenarioBgm?.[bgmTargetKey]) {
-                        delete pack.presentation.scenarioBgm[bgmTargetKey][slot];
-                      }
-                    } else if (pack.presentation?.bgm) {
-                      delete pack.presentation.bgm[slot];
-                    }
-                    stopPreview();
-                    ctx.onCommit(
-                      pack,
-                      `重置 ${bgmTargetLabel} · ${BGM_SLOT_LABELS[slot]} BGM`,
-                      isScenarioBgmMode ? '改回繼承全專案預設' : '恢復內建合成器',
-                    );
-                    paint();
-                  },
+          (() => {
+            const profileNow = resolveBgmProfile(pack, bgmScenarioId);
+            const builtinId = hasBuiltinBgm(profileNow) ? builtinBgmAssetId(profileNow, slot) : null;
+            const projectMode = !(isScenarioBgmMode && slot !== 'menu');
+            if (!projectMode) {
+              return asset
+                ? h(
+                    'button',
+                    {
+                      className: 'btn btn-sm',
+                      title: '改回繼承專案預設',
+                      onClick: () => {
+                        if (pack.presentation?.scenarioBgm?.[bgmTargetKey]) {
+                          delete pack.presentation.scenarioBgm[bgmTargetKey][slot];
+                        }
+                        stopPreview();
+                        ctx.onCommit(pack, `重置 ${bgmTargetLabel} · ${BGM_SLOT_LABELS[slot]} BGM`, '改回繼承全專案預設');
+                        paint();
+                      },
+                    },
+                    '✕ 改回預設',
+                  )
+                : null;
+            }
+            // Already on this style's bundled MP3: nothing to restore.
+            if (builtinId && asset?.id === builtinId) return null;
+            return h(
+              'button',
+              {
+                className: 'btn btn-sm',
+                title: builtinId
+                  ? `改用內建 MP3：${BUILTIN_BGM_PROFILE_LABELS[profileNow as keyof typeof BUILTIN_BGM_PROFILE_LABELS] ?? profileNow}`
+                  : '此曲風沒有內建 MP3，改回即時合成器',
+                onClick: () => {
+                  if (builtinId && hasBuiltinBgm(profileNow)) {
+                    // Clear the slot first so bindBuiltinBgm treats it as free.
+                    if (pack.presentation?.bgm) delete pack.presentation.bgm[slot];
+                    bindBuiltinBgm(pack, profileNow, { slots: [slot] });
+                  } else if (pack.presentation?.bgm) {
+                    delete pack.presentation.bgm[slot];
+                  }
+                  stopPreview();
+                  ctx.onCommit(pack, `恢復內建 · ${BGM_SLOT_LABELS[slot]} BGM`, builtinId ? '內建 MP3' : '即時合成器');
+                  paint();
                 },
-                isScenarioBgmMode ? '✕ 改回預設' : '✕ 恢復內建',
-              )
-            : null,
+              },
+              asset ? '✕ 恢復內建 MP3' : '🎵 套用內建 MP3',
+            );
+          })(),
           audioFileInput,
         ),
       );
@@ -1361,6 +1156,9 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                     };
                   } else {
                     pack.presentation = { ...(pack.presentation ?? {}), bgmProfile: prof.id };
+                    // Switch every slot still on bundled music (or empty) to this style's MP3s;
+                    // the user's own uploads / Audio Studio / shared-library tracks are kept.
+                    if (hasBuiltinBgm(prof.id)) bindBuiltinBgm(pack, prof.id);
                   }
                   stopPreview();
                   playingSlot = 'battle';

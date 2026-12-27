@@ -1,7 +1,15 @@
 import { getDataPack } from '../data';
 import { buildLoghAlliancePack } from '../data/loghAlliance';
 import { THREE_KINGDOMS_STRATEGIC_PACK } from '../data/threeKingdomsStrategic';
-import { cloneDataPack, CURRENT_PACK_FORMAT_VERSION, parseDataPack, savePackOverride } from '../engine/forgeStore';
+import { buildBuiltinBgmAssets } from '../audio/builtinBgm';
+import { getStudioStorage } from './storageBackend';
+import {
+  cloneDataPack,
+  CURRENT_PACK_FORMAT_VERSION,
+  parseDataPack,
+  savePackOverride,
+  setItemWithQuotaRetry,
+} from '../engine/forgeStore';
 import type { DataPack, DomainId } from '../types';
 import { createStarterStrategicPack } from './strategicAiWriter';
 
@@ -50,35 +58,9 @@ type BuiltInProjectKey = keyof typeof BUILTIN_IDS;
 
 function getStorage(storage?: Storage | null): Storage | null {
   if (storage) return storage;
-  return typeof localStorage !== 'undefined' ? localStorage : null;
+  return getStudioStorage();
 }
 
-const BUILTIN_BGM_SLOTS = [
-  ['menu', '主選單'],
-  ['deploy', '佈陣待機'],
-  ['battle', '常態交戰'],
-  ['climax', '決戰高潮'],
-  ['victory', '戰役勝利'],
-  ['defeat', '戰役敗北'],
-] as const;
-
-function buildBuiltinBgmAssets(profile: string, profileLabel: string) {
-  const assets: NonNullable<DataPack['assets']> = {};
-  const bgm: Record<string, string> = {};
-  for (const [slot, slotLabel] of BUILTIN_BGM_SLOTS) {
-    const id = `builtin_bgm_${profile}_${slot}`;
-    assets[id] = {
-      id,
-      kind: 'bgm',
-      uri: `./assets/builtin/bgm/${profile}_${slot}.mp3`,
-      mimeType: 'audio/mpeg',
-      source: 'pack',
-      label: `${profileLabel}・${slotLabel}`,
-    };
-    bgm[slot] = id;
-  }
-  return { assets, bgm };
-}
 
 function buildStrategicThreeKingdomsProjectPack(): DataPack {
   const base = cloneDataPack(getDataPack('land'));
@@ -252,21 +234,46 @@ function getDefaultBuiltInPack(key: BuiltInProjectKey): DataPack {
   return cloneDataPack(getDataPack(key));
 }
 
-function loadBuiltInSavedPack(key: BuiltInProjectKey, storage?: Storage | null): DataPack {
-  const store = getStorage(storage);
-  const id = BUILTIN_IDS[key];
-  if (store) {
-    try {
-      const raw = store.getItem(`${PACK_PREFIX}${id}`);
-      if (raw) {
-        const parsed = parseDataPack(JSON.parse(raw));
-        if (parsed.pack) return parsed.pack;
-      }
-    } catch {
-      // ignore corrupted slot
-    }
-  }
+function loadBuiltInSavedPack(key: BuiltInProjectKey, _storage?: Storage | null): DataPack {
+  // Built-in templates are read-only and always come from code, so a newer version's art and
+  // music are never hidden behind a copy the browser saved under an older version. Old saved
+  // copies are moved into normal projects by migrateLegacyBuiltInSaves().
   return getDefaultBuiltInPack(key);
+}
+
+/**
+ * Earlier versions let you edit built-in templates in place and saved that copy in the
+ * browser. That copy then overrode the template forever, hiding newer bundled art/BGM.
+ * Move each such copy into an ordinary project called「…（舊版存檔）」so nothing is lost,
+ * then remove the stale slot. Returns the names of the projects created.
+ */
+export function migrateLegacyBuiltInSaves(storage?: Storage | null): string[] {
+  const store = getStorage(storage);
+  if (!store) return [];
+  const created: string[] = [];
+  for (const key of Object.keys(BUILTIN_IDS) as BuiltInProjectKey[]) {
+    const slotKey = `${PACK_PREFIX}${BUILTIN_IDS[key]}`;
+    const raw = store.getItem(slotKey);
+    if (!raw) continue;
+    let legacy: DataPack | null = null;
+    try {
+      legacy = parseDataPack(JSON.parse(raw)).pack;
+    } catch {
+      legacy = null;
+    }
+    if (legacy && JSON.stringify(legacy) !== JSON.stringify(getDefaultBuiltInPack(key))) {
+      const baseName = legacy.rules.title || legacy.strategic?.title || BUILTIN_IDS[key];
+      try {
+        const res = createStudioProject({ name: `${baseName}（舊版存檔）`, preset: 'clone_current', currentPack: legacy }, store);
+        created.push(res.meta.name);
+      } catch {
+        continue; // storage full: keep the slot so the data survives; try again next launch
+      }
+    }
+    store.removeItem(slotKey);
+  }
+  if (created.length > 0) saveActiveProjectId(BUILTIN_IDS.naval, store);
+  return created;
 }
 
 function makeBuiltInMeta(key: BuiltInProjectKey, storage?: Storage | null): StudioProjectMeta {
@@ -348,11 +355,8 @@ export function listStudioProjects(storage?: Storage | null): StudioProjectMeta[
 function saveCustomIndex(customList: StudioProjectMeta[], storage?: Storage | null): void {
   const store = getStorage(storage);
   if (!store) return;
-  try {
-    store.setItem(INDEX_KEY, JSON.stringify(customList));
-  } catch {
-    // ignore storage quota errors
-  }
+  // Let failures propagate: a silently stale index hides projects that were in fact saved.
+  setItemWithQuotaRetry(store, INDEX_KEY, JSON.stringify(customList));
 }
 
 export function loadActiveProjectId(storage?: Storage | null): string {
@@ -397,15 +401,16 @@ export function saveProjectPack(
   storage?: Storage | null,
 ): { ok: boolean; error?: string } {
   const builtInKey = getBuiltInKey(id);
-  // Always mirror active pack into domain override so Runtime preview iframe picks it up immediately.
-  const overrideRes = savePackOverride(pack.rules.domain, pack);
+  // Mirror the active pack into the domain override so the Runtime preview iframe picks it up.
+  // No `_backup` copy here: Studio has its own undo history, and a third copy of a large pack
+  // is what used to fill the ~5 MB browser quota.
+  const overrideRes = savePackOverride(pack.rules.domain, pack, { backup: false });
   const store = getStorage(storage);
   if (!store) return overrideRes;
+  // Built-ins are read-only: only the preview mirror above is written for them.
+  if (builtInKey) return overrideRes;
   try {
-    store.setItem(`${PACK_PREFIX}${id}`, JSON.stringify(pack));
-    if (builtInKey) {
-      return overrideRes;
-    }
+    setItemWithQuotaRetry(store, `${PACK_PREFIX}${id}`, JSON.stringify(pack));
     const all = listStudioProjects(store).filter((p) => !p.builtIn);
     const idx = all.findIndex((p) => p.id === id);
     const projectKind = inferProjectKind(pack);
@@ -515,7 +520,10 @@ export function createStudioProject(
       : [];
   }
 
-  saveProjectPack(id, pack, storage);
+  const saved = saveProjectPack(id, pack, storage);
+  if (!saved.ok) {
+    throw new Error(`無法儲存新專案：${saved.error ?? '未知錯誤'}`);
+  }
   saveActiveProjectId(id, storage);
   const projectKind = inferProjectKind(pack);
   const meta: StudioProjectMeta = {

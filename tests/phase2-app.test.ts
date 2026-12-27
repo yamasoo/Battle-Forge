@@ -39,7 +39,7 @@ const unit = (id: string, faction: 'blue' | 'red', x: number, y: number, templat
 const eventTypes = (sim: BattleSimulation) => sim.getRecentEvents(160).map((e) => e.type);
 
 describe('Phase 2 P5/P6: wavering countdown before morale breaks', () => {
-  it('starts a 2s countdown, then routs the unit and zeroes its troop count', () => {
+  it('starts a 2s countdown, then routs a healthy unit into a pending rally', () => {
     const sim = stage('land', [
       unit('b_waver', 'blue', 1000, 1000),
       unit('b_keep', 'blue', 800, 700),
@@ -59,11 +59,29 @@ describe('Phase 2 P5/P6: wavering countdown before morale breaks', () => {
     expect(target.wavering).toBeLessThan(1.1);
 
     run(sim, 1.2);
+    // Since the Rally rework a unit with enough strength left flees and later re-forms.
+    expect(target.routing).toBe(true);
+    expect(target.alive).toBe(true);
+    expect(target.wavering).toBe(0);
+    expect(target.rallyTimer ?? 0).toBeGreaterThan(0);
+    expect(eventTypes(sim).filter((t) => t === 'unit_routing')).toHaveLength(1);
+  });
+
+  it('permanently shatters a unit that breaks below 18% strength and zeroes its troop count', () => {
+    const sim = stage('land', [
+      unit('b_waver', 'blue', 1000, 1000),
+      unit('b_keep', 'blue', 800, 700),
+      unit('r_far', 'red', 2400, 2400),
+    ]);
+    const target = sim.getEntity('b_waver')!;
+    target.stats.integrity = target.stats.maxIntegrity * 0.1;
+    target.stats.cohesion = 25;
+
+    run(sim, 2.4);
     expect(target.routing).toBe(true);
     expect(target.alive).toBe(false);
     expect(target.wavering).toBe(0);
     expect(target.stats.troopCount).toBe(0);
-    expect(eventTypes(sim).filter((t) => t === 'unit_routing')).toHaveLength(1);
   });
 
   it('cancels the countdown when cohesion recovers above the wavering band', () => {
