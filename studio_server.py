@@ -1700,13 +1700,14 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
         if req.saveToShared:
             try:
                 label = (req.sharedLabel or prefix).strip()
-                shared_item = _store_shared_asset(
+                shared_item = _save_shared_asset_to_disk(
                     "bgm",
                     label,
                     data_uri,
                     tags=list(req.sharedTags or ["ace-step-1.5"]),
                 )
-            except Exception:
+            except Exception as exc:
+                print(f"[comfy-bgm-generate] saveToShared failed: {exc}")
                 shared_item = None
 
         return JSONResponse(
