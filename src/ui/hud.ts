@@ -441,6 +441,7 @@ export class TacticalHud {
     const pausedActive = !deploying && !ended && sim.paused;
     this.pauseBtn.classList.toggle('active', pausedActive);
     this.pauseBtn.setAttribute('aria-pressed', String(pausedActive));
+    this.speedSegEl.title = deploying ? '部署階段時間暫停，按「開始作戰」後才能調整速度' : '';
     for (const [spd, btn] of this.speedBtns) {
       btn.disabled = deploying || ended;
       const active = !deploying && !ended && !sim.paused && Math.abs(sim.speed - spd) < 1e-4;
@@ -931,7 +932,8 @@ export class TacticalHud {
       patch(btn, text, `bf-cmd-btn ${state}`);
     const isAuto = ent.orders.mode === 'ai_auto';
 
-    setCmd(btns.division, divisionMode ? `分隊指揮（${ent.divisionName}）` : '單一單位指揮', divisionMode ? 'active' : '');
+    setCmd(btns.division, divisionMode ? `分隊指揮：${ent.divisionName}` : '單一單位指揮', divisionMode ? 'active' : '');
+    btns.division.title = divisionMode ? `目前指揮整個分隊「${ent.divisionName}」，點擊改為只指揮單一單位` : '目前只指揮選取的單位，點擊改為指揮整個分隊';
     setCmd(btns.divisionFormation, `分隊陣型：${divFormLabel}`);
     setCmd(
       btns.waypoint,

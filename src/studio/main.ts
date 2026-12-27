@@ -464,6 +464,7 @@ function bootstrapStudio(): void {
     'aria-label': '快速切換 LLM 執行者',
     onChange: async (e: Event) => {
       const pid = (e.target as HTMLSelectElement).value;
+      topProvSelect.title = topProvSelect.selectedOptions[0]?.textContent ?? '';
       if (!pid) return;
       const res = await setActiveLlmApi(pid);
       if (res) {
@@ -489,6 +490,8 @@ function bootstrapStudio(): void {
         );
       }
       topProvSelect.value = cfg.activeId;
+      // The select is narrow; show the full provider · model name on hover.
+      topProvSelect.title = topProvSelect.selectedOptions[0]?.textContent ?? '';
       if (!aiProviderId) aiProviderId = cfg.activeId;
     });
   };
@@ -896,7 +899,7 @@ function bootstrapStudio(): void {
           h(
             'div',
             { style: { fontSize: '13px', color: 'var(--fg-muted)' } },
-            '本工坊對準 NS / VN 的 fekit 三欄工作台設計，專責編輯 DataPack、單位 DIY、武器圖鑑與驗證打包；遊戲 Runtime（index.html）保持純靜態可離線分享。',
+            '在工坊裡編輯劇本、兵種、武器與美術；匯出的遊戲是純靜態網頁，不含工坊程式與 API 金鑰，雙擊就能離線遊玩、分享給朋友。',
           ),
           h(
             'div',

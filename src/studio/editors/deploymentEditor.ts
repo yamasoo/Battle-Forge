@@ -31,8 +31,8 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
   };
 
   const canvas = h('canvas', {
-    width: 720,
-    height: 472,
+    width: 960,
+    height: 630,
     style: {
       width: '100%',
       height: 'auto',
@@ -44,6 +44,8 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
     },
   }) as HTMLCanvasElement;
 
+  // Canvas labels were tuned for a 720px-wide backing store; keep their on-screen size now that it is 960px.
+  const labelPx = (px: number): number => Math.round(px * (canvas.width / 720) * 10) / 10;
   const statusLine = h('div', { style: { fontSize: '12px', marginTop: '6px' } });
   const toolbarEl = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' } });
   const zoomReadout = h('span', { style: { fontFamily: 'var(--font-mono)', fontSize: '12px', minWidth: '42px', textAlign: 'center', color: 'var(--fg-muted)' } }, '1.0×');
@@ -236,7 +238,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
       g.stroke();
       g.setLineDash([]);
       g.fillStyle = '#facc15';
-      g.font = 'bold 11px sans-serif';
+      g.font = `bold ${labelPx(11)}px sans-serif`;
       g.textAlign = 'center';
       g.fillText(`★ ${obj.kind}`, cx, cy - r - 4);
       g.restore();
@@ -327,7 +329,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
       g.restore();
 
       g.fillStyle = isSel ? '#facc15' : '#e2e8f0';
-      g.font = isSel ? 'bold 11px sans-serif' : '10.5px sans-serif';
+      g.font = isSel ? `bold ${labelPx(11)}px sans-serif` : `${labelPx(10.5)}px sans-serif`;
       g.textAlign = 'center';
       g.fillText(u.name.slice(0, 14), cx, cy + boxH / 2 + 13);
     });
@@ -336,7 +338,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
     g.fillStyle = 'rgba(15, 23, 42, 0.72)';
     g.fillRect(8, H - 24, 240, 18);
     g.fillStyle = '#cbd5e1';
-    g.font = '10.5px monospace';
+    g.font = `${labelPx(10.5)}px monospace`;
     g.textAlign = 'left';
     g.fillText(`縮放 ${camZoom.toFixed(1)}× ｜ 格距 ${Math.round(gridStep)} ｜ 滾輪縮放・拖拉空白平移`, 14, H - 11);
 
@@ -708,7 +710,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
           h(
             'div',
             { className: 'field' },
-            h('label', null, '分隊將領（commanderId）'),
+            h('label', { title: '對應資料欄位 commanderId' }, '分隊將領'),
             h(
               'select',
               {
@@ -800,7 +802,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
           h(
             'div',
             { className: 'field' },
-            h('label', null, '特殊標籤（如 retreat_core / flagship）'),
+            h('label', { title: '對應資料欄位 tag。勝利條件可用標籤指定目標，例如 flagship（旗艦）、retreat_core（撤退核心）' }, '目標標籤（勝利條件用，可留空）'),
             h('input', {
               className: 'input',
               value: u.tag ?? '',
@@ -927,7 +929,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
           h(
             'div',
             { className: 'field' },
-            h('label', null, '目標單位標籤（unitTag，如 retreat_core）'),
+            h('label', { title: '對應資料欄位 unitTag，需與單位的「目標標籤」相同' }, '要擊沉／保護的單位標籤'),
             h('input', {
               className: 'input',
               value: obj.unitTag ?? '',
@@ -995,7 +997,7 @@ export function renderDeploymentEditor(container: HTMLElement, ctx: DeploymentEd
     toolbarEl,
     h(
       'div',
-      { style: { display: 'grid', gridTemplateColumns: 'minmax(380px, 1.35fr) minmax(280px, 1fr)', gap: '12px', alignItems: 'start' } },
+      { className: 'deploy-layout' },
       h('div', { className: 'studio-card' }, canvas, statusLine),
       inspectorEl,
     ),

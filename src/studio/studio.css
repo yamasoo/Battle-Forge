@@ -662,7 +662,8 @@ html, body, #studio-app {
   height: 28px;
   padding: 2px 8px;
   font-size: 12px;
-  max-width: 210px;
+  max-width: 230px;
+  text-overflow: ellipsis;
 }
 
 .theme-trigger-btn {
@@ -993,5 +994,68 @@ html, body, #studio-app {
     bottom: 0;
     z-index: 40;
     box-shadow: var(--shadow-2);
+  }
+}
+
+/* --- Review 2026-12: layout and accessibility fixes --- */
+
+/* Narrower task panel by default so the editing area gets the room. */
+.shell-panel {
+  width: 280px;
+}
+
+/* Visible keyboard focus for links, buttons and fields. */
+.shell a:focus-visible,
+.shell button:focus-visible,
+.shell select:focus-visible,
+.shell input:focus-visible,
+.shell textarea:focus-visible {
+  outline: 2px solid var(--accent, #8a3b2e);
+  outline-offset: 2px;
+}
+
+/* Deployment editor: give the battlefield canvas the larger share of the width. */
+.deploy-layout {
+  display: grid;
+  grid-template-columns: minmax(420px, 1fr) minmax(280px, 340px);
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .deploy-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .shell-brand-text,
+  .shell-top .top-prov-select,
+  .shell-top a[title^='開啟 TX Suite Portal'] {
+    display: none;
+  }
+  .shell-top {
+    gap: 4px;
+    overflow-x: auto;
+  }
+  .shell-top .btn {
+    white-space: nowrap;
+    flex: 0 0 auto;
+    padding: 0 7px;
+  }
+  .shell-crumbs {
+    display: none;
+  }
+  .shell-main {
+    padding: 14px 12px 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

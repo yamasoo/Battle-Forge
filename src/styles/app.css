@@ -1544,3 +1544,67 @@ button:disabled {
   background: rgba(248, 113, 113, 0.1);
   border-left-color: var(--err);
 }
+
+/* --- Review 2026-12: readability, overlap and accessibility fixes --- */
+
+/* Long command labels (e.g. 分隊指揮：第一戰艦分隊) stay on one line instead of overflowing. */
+.bf-cmd-btn {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Disabled time gears were nearly invisible on the dark HUD. */
+.bf-seg-btn:disabled {
+  opacity: 0.6;
+  color: var(--fg-muted);
+}
+
+/* The tutorial repeats the deployment steps: show one or the other, not both. */
+body.bf-tutorial-open .bf-deploy-banner {
+  visibility: hidden;
+}
+
+/* Visible keyboard focus everywhere, not only on command buttons. */
+.bf-seg-btn:focus-visible,
+.bf-start-btn:focus-visible,
+.bf-glass button:focus-visible,
+.bf-modal button:focus-visible,
+.bf-modal input:focus-visible,
+.bf-modal select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  /* Deployment banner sat on top of the time gears and domain tabs. */
+  .bf-deploy-banner {
+    top: auto;
+    bottom: 236px;
+    left: 12px;
+    transform: none;
+    /* leave room for the compact minimap on the right */
+    max-width: calc(100vw - 148px);
+    padding: 8px 12px;
+  }
+  .bf-deploy-hint {
+    display: none;
+  }
+  .bf-deploy-title::after {
+    content: '：點單位選取、點地圖下航路';
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--fg-muted);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

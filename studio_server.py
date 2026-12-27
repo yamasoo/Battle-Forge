@@ -43,7 +43,7 @@ from llm_providers import (
 )
 from update_check import check_for_updates
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8780
 ALLOWED_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
