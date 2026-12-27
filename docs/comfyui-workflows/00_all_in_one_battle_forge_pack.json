@@ -1,0 +1,1532 @@
+{
+  "last_node_id": 50,
+  "last_link_id": 37,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [
+        40,
+        100
+      ],
+      "size": [
+        340,
+        82
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "hassakuMoss2_int8_convrot.safetensors",
+        "default"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        40,
+        230
+      ],
+      "size": [
+        340,
+        82
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2,
+            11,
+            20,
+            29
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "MOSS 4-Step Turbo LoRA (共用)",
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      },
+      "widgets_values": [
+        "moss_image_sft_4step_v2.0.safetensors",
+        1.0
+      ]
+    },
+    {
+      "id": 3,
+      "type": "CLIPLoader",
+      "pos": [
+        40,
+        360
+      ],
+      "size": [
+        340,
+        106
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            3,
+            4,
+            12,
+            13,
+            21,
+            22,
+            30,
+            31
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen3.5_9b_w4a8_gptq.safetensors",
+        "moss_image",
+        "default"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "VAELoader",
+      "pos": [
+        40,
+        515
+      ],
+      "size": [
+        340,
+        58
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            9,
+            18,
+            27,
+            36
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "flux2-vae_small.safetensors"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "Note",
+      "pos": [
+        40,
+        620
+      ],
+      "size": [
+        340,
+        260
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "Battle-Forge 四合一素材套件說明",
+      "properties": {
+        "text": ""
+      },
+      "widgets_values": [
+        "【一套模型載入一次 → 產出 4 種標準長寬比素材】\n1. 武將頭像 4×4：1024×1024 (1:1)\n2. 大戰略輿圖底圖：1344×768 (16:9)\n3. 即時會戰戰場底圖：1344×768 (16:9)\n4. 會戰 Cut-in 橫幅：1536×640 (21:9)\n\n💡 若只想產其中 1～2 張，對其他群組標題按右鍵 → Bypass Group 即可跳過，不需重複載入模型。"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 10,
+      "type": "EmptyFlux2LatentImage",
+      "pos": [
+        470,
+        100
+      ],
+      "size": [
+        260,
+        106
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            7
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "尺寸 1024x1024",
+      "properties": {
+        "Node name for S&R": "EmptyFlux2LatentImage"
+      },
+      "widgets_values": [
+        1024,
+        1024,
+        1
+      ]
+    },
+    {
+      "id": 11,
+      "type": "CLIPTextEncode",
+      "pos": [
+        760,
+        100
+      ],
+      "size": [
+        440,
+        280
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            5
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "正向提示詞（MOSS JSON）",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "{\n  \"task\": \"character_portrait_grid\",\n  \"era\": \"1640s late Ming Dynasty (明末 崇禎年間)\",\n  \"layout\": {\n    \"grid_type\": \"4x4\",\n    \"total_subjects\": 16,\n    \"aspect_ratio\": \"1:1 square\",\n    \"framing\": \"tight head-and-shoulders bust portraits, centered, individual square frames\",\n    \"border\": \"thin uniform dark charcoal borders separating 16 equal square cells\"\n  },\n  \"style\": {\n    \"medium\": \"dramatic classical oil painting infused with traditional Chinese ink-wash (shuimo) brushwork\",\n    \"lighting\": \"warm lantern rim lighting, deep chiaroscuro, flickering embers glow on metal\",\n    \"background\": \"dark muted slate-grey background with subtle aged ink patina\",\n    \"texture\": \"visible canvas grain, rich mineral pigment impasto, weathered brushstrokes\"\n  },\n  \"cell_specifications\": {\n    \"row_1\": [\n      {\n        \"cell\": \"1 (top-left)\",\n        \"role\": \"Young fiery Ming vanguard officer, late 20s\",\n        \"features\": \"sharp intense gaze, clean-shaven except thin mustache, determined jaw, battle scar on cheek\",\n        \"attire\": \"iron conical helmet with tall red horsehair tassel, dark studded brigandine armor (bujia) with brass rivets, red fabric trim\"\n      },\n      {\n        \"cell\": \"2\",\n        \"role\": \"Rugged battlefield veteran general, late 40s\",\n        \"features\": \"dense black beard, wind-chapped skin, fierce penetrating stare, furrowed brow\",\n        \"attire\": \"ornate iron phoenix-crest helmet (fengchi kui) with brass wing embellishments, heavy scale armor (shanwen jia), lion-head pauldron\"\n      },\n      {\n        \"cell\": \"3\",\n        \"role\": \"Late Ming scholar-official and defense inspector, early 50s\",\n        \"features\": \"scholarly, solemn face, dignified thin goatee and mustache, observant tired eyes\",\n        \"attire\": \"black gauze official cap (futou) with horizontal wings, deep red mandarin silk robe with embroidered rank patch, white inner collar\"\n      },\n      {\n        \"cell\": \"4\",\n        \"role\": \"Frontier cavalry commander, early 40s\",\n        \"features\": \"rugged, sun-darkened face, thick full beard, squinting eyes from northern sands\",\n        \"attire\": \"broad-brimmed Ming iron helmet with red tassel and chin strap, dark studded brigandine armor with leather neck guard\"\n      }\n    ],\n    \"row_2\": [\n      {\n        \"cell\": \"5\",\n        \"role\": \"Elderly grand marshal, late 60s\",\n        \"features\": \"weathered wizened face, long flowing white beard and mustache, wise battle-hardened eyes\",\n        \"attire\": \"tall gilded ceremonial iron helmet with red plume, gold-lacquered mountain-pattern armor, brocade shoulder guards\"\n      },\n      {\n        \"cell\": \"6\",\n        \"role\": \"Determined middle-aged garrison commander, mid-40s\",\n        \"features\": \"broad face, bushy dark eyebrows, trimmed beard, stern stoic mouth\",\n        \"attire\": \"riveted iron helmet with ear flaps, heavy dark metal lamellar armor, green silk collar wrap\"\n      },\n      {\n        \"cell\": \"7\",\n        \"role\": \"Grand Secretary / military governor in wartime, 60s\",\n        \"features\": \"aged intellectual face, long wispy salt-and-pepper beard, deep eye wrinkles\",\n        \"attire\": \"Ming black official hat (futou), deep indigo-purple silk robe with golden embroidered crane patch, visible layered silk collar\"\n      },\n      {\n        \"cell\": \"8\",\n        \"role\": \"Battle-scarred siege commander, late 50s\",\n        \"features\": \"severe face with prominent diagonal scar across cheek, grey-streaked beard, grizzled appearance\",\n        \"attire\": \"dented iron helmet with brass rivets and chin guard, heavy iron brigandine armor with tarnished studs, weathered wool scarf\"\n      }\n    ],\n    \"row_3\": [\n      {\n        \"cell\": \"9\",\n        \"role\": \"Young martial commander / hereditary noble general, early 30s\",\n        \"features\": \"noble fierce features, young mustache, high cheekbones, intense gaze\",\n        \"attire\": \"conical iron helmet with flowing crimson tassel, ornate brigandine armor with vermilion and gold trim, circular brass breastplate\"\n      },\n      {\n        \"cell\": \"10\",\n        \"role\": \"Middle-aged tactical commander, mid-50s\",\n        \"features\": \"lean weathered face, salt-and-pepper beard, sharp discerning eyes, furrowed forehead\",\n        \"attire\": \"winged iron helmet with red crest, lamellar armor overlapping with studded leather, patterned neck scarf\"\n      },\n      {\n        \"cell\": \"11\",\n        \"role\": \"Scholar-general / inspector-general of the army, late 40s\",\n        \"features\": \"refined yet hardened face, neat mustache and trimmed goatee, calm resolute expression\",\n        \"attire\": \"Ming scholar cap, dark violet embroidered silk robe worn over subtle inner brigandine collar, brass belt fitting visible\"\n      },\n      {\n        \"cell\": \"12\",\n        \"role\": \"Grizzled frontier veteran, early 60s\",\n        \"features\": \"rough windburned skin, patchy grey-white beard, intense squinting gaze\",\n        \"attire\": \"broad-brimmed late Ming iron helmet with tarnished rivets, heavy quilted dark brigandine armor, frayed collar\"\n      }\n    ],\n    \"row_4\": [\n      {\n        \"cell\": \"13\",\n        \"role\": \"Veteran defense minister / elder marshal, early 70s\",\n        \"features\": \"deep wrinkles, long thin white beard and mustache, heavy eyelids, solemn resolute face\",\n        \"attire\": \"elaborate iron helmet with gold spire and red tassel, antique mountain-scale armor with dragon medallions\"\n      },\n      {\n        \"cell\": \"14\",\n        \"role\": \"Young eager vanguard captain, late 20s\",\n        \"features\": \"lean energetic face, youthful fierce expression, slight stubble, sharp eyes\",\n        \"attire\": \"conical helmet with chin guards and small red tassel, studded brigandine armor with red cloth borders\"\n      },\n      {\n        \"cell\": \"15\",\n        \"role\": \"High-ranking scholar-governor, 50s\",\n        \"features\": \"thoughtful, grave expression, well-kept dark beard, dignified demeanor\",\n        \"attire\": \"black official cap, dark crimson silk robe with detailed embroidered rank badge, layered inner robe visible\"\n      },\n      {\n        \"cell\": \"16 (bottom-right)\",\n        \"role\": \"Hardened garrison commander, late 40s\",\n        \"features\": \"thick square jaw, prominent mustache and chin beard, piercing resolute gaze\",\n        \"attire\": \"iron helmet with brass rivets and red horsehair plume, dark iron lamellar armor with studded neck guards\"\n      }\n    ]\n  },\n  \"constraints\": {\n    \"negative\": [\n      \"no text, no names, no letters, no numbers, no watermarks, no logos\",\n      \"no identical faces, no cloned features, no misaligned cells, no bright white background\"\n    ]\n  }\n}"
+      ],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 12,
+      "type": "CLIPTextEncode",
+      "pos": [
+        760,
+        410
+      ],
+      "size": [
+        440,
+        100
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            6
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "負向提示詞",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "text, watermark, logo, letters, numbers, bright white background, misaligned grid, uneven borders, duplicate faces, anime, modern elements"
+      ],
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 13,
+      "type": "KSampler",
+      "pos": [
+        1240,
+        100
+      ],
+      "size": [
+        300,
+        262
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 5
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 6
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            8
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        16440001,
+        "randomize",
+        4,
+        1.0,
+        "euler",
+        "simple",
+        1.0
+      ]
+    },
+    {
+      "id": 14,
+      "type": "VAEDecode",
+      "pos": [
+        1580,
+        100
+      ],
+      "size": [
+        200,
+        46
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 8
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            10
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 15,
+      "type": "SaveImage",
+      "pos": [
+        1580,
+        190
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 10
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "BattleForge/portrait_4x4"
+      ]
+    },
+    {
+      "id": 20,
+      "type": "EmptyFlux2LatentImage",
+      "pos": [
+        470,
+        640
+      ],
+      "size": [
+        260,
+        106
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            16
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "尺寸 1344x768",
+      "properties": {
+        "Node name for S&R": "EmptyFlux2LatentImage"
+      },
+      "widgets_values": [
+        1344,
+        768,
+        1
+      ]
+    },
+    {
+      "id": 21,
+      "type": "CLIPTextEncode",
+      "pos": [
+        760,
+        640
+      ],
+      "size": [
+        440,
+        280
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 12
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            14
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "正向提示詞（MOSS JSON）",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "{\n  \"task\": \"strategic_map_background\",\n  \"era\": \"1640s late Ming Dynasty China (明末 崇禎至弘光年間)\",\n  \"layout\": {\n    \"aspect_ratio\": \"16:9 widescreen\",\n    \"perspective\": \"top-down flat cartographic map view, orthographic\",\n    \"composition\": \"broad unified widescreen map canvas with calm dark negative space for UI nodes and route lines, subtle vignette around edges\"\n  },\n  \"style\": {\n    \"medium\": \"antique hand-painted Chinese ink-wash cartography blended with dark Renaissance parchment oil glaze\",\n    \"lighting\": \"muted low-key candlelight ambiance, darker corners, soft subtle bronze sheen\",\n    \"background\": \"deep charcoal-umber and dark smoked sepia parchment base with faint ink patina\",\n    \"texture\": \"aged silk scroll grain, subtle cracked lacquer patina, delicate brushed terrain contours\"\n  },\n  \"map_elements\": {\n    \"terrain\": \"softly rendered mountain ranges in muted ink silhouettes, winding Yangtze and Yellow River channels in dark slate-teal, eastern Bohai and China Sea coastline\",\n    \"tone_control\": \"strictly low contrast and desaturated dark midtones so bright colored game icons and route lines stand out effortlessly\",\n    \"decorations\": \"minimal antique brass compass rose tucked subtly in the lower-right ocean corner, faint grid latitude lines\"\n  },\n  \"constraints\": {\n    \"negative\": [\n      \"no text, no Chinese characters, no English letters, no labels, no city names, no numbers, no legends\",\n      \"no bright white paper, no high contrast glare, no neon colors, no modern map pins or arrows\"\n    ]\n  }\n}"
+      ],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 22,
+      "type": "CLIPTextEncode",
+      "pos": [
+        760,
+        950
+      ],
+      "size": [
+        440,
+        100
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            15
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "負向提示詞",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "text, Chinese characters, letters, labels, city names, numbers, bright white paper, high contrast, neon colors, map pins, arrows, soldiers, UI, watermark"
+      ],
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 23,
+      "type": "KSampler",
+      "pos": [
+        1240,
+        640
+      ],
+      "size": [
+        300,
+        262
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 11
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 14
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 15
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            17
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        16440002,
+        "randomize",
+        4,
+        1.0,
+        "euler",
+        "simple",
+        1.0
+      ]
+    },
+    {
+      "id": 24,
+      "type": "VAEDecode",
+      "pos": [
+        1580,
+        640
+      ],
+      "size": [
+        200,
+        46
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 17
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            19
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 25,
+      "type": "SaveImage",
+      "pos": [
+        1580,
+        730
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 19
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "BattleForge/strategic_map"
+      ]
+    },
+    {
+      "id": 30,
+      "type": "EmptyFlux2LatentImage",
+      "pos": [
+        470,
+        1180
+      ],
+      "size": [
+        260,
+        106
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            25
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "尺寸 1344x768",
+      "properties": {
+        "Node name for S&R": "EmptyFlux2LatentImage"
+      },
+      "widgets_values": [
+        1344,
+        768,
+        1
+      ]
+    },
+    {
+      "id": 31,
+      "type": "CLIPTextEncode",
+      "pos": [
+        760,
+        1180
+      ],
+      "size": [
+        440,
+        280
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 21
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            23
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "正向提示詞（MOSS JSON）",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "{\n  \"task\": \"tactical_battlefield_background\",\n  \"era\": \"1640s late Ming Dynasty battlefield (明末江南／中原戰場)\",\n  \"layout\": {\n    \"aspect_ratio\": \"16:9 widescreen\",\n    \"perspective\": \"high-angle top-down tactical bird's-eye view (80-degree overhead)\",\n    \"composition\": \"wide open central combat ground with subtle flanking terrain features near top and bottom margins\"\n  },\n  \"style\": {\n    \"medium\": \"painterly historical wargame terrain mat, dark classical oil painting with muted ink-wash atmosphere\",\n    \"lighting\": \"overcast dusk storm lighting, faint warm distant ember haze at the edges, deep muted shadows\",\n    \"background\": \"dark wet earth, muted charcoal-olive mud plains, dark slate river bend\",\n    \"texture\": \"rich matte brushwork, subtle rain-dampened soil, trampled autumn grass, faint mist wisps\"\n  },\n  \"terrain_details\": {\n    \"center\": \"wide dark mud and withered autumn grass battleground, clean uncluttered surface for troop formations\",\n    \"periphery\": \"sparse dark pine clusters, low earthen embankments, distant weathered stone rampart edge along upper-left border, shallow dark stream\"\n  },\n  \"constraints\": {\n    \"negative\": [\n      \"no soldiers, no horses, no cannons, no banners, no units, no people, no explosions in center\",\n      \"no text, no labels, no UI overlay, no bright sunny daylight, no neon green grass\"\n    ]\n  }\n}"
+      ],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 32,
+      "type": "CLIPTextEncode",
+      "pos": [
+        760,
+        1490
+      ],
+      "size": [
+        440,
+        100
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            24
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "負向提示詞",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "soldiers, horses, cannons, banners, units, people, text, labels, UI overlay, bright sunny daylight, neon green grass, isometric clutter, watermark"
+      ],
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 33,
+      "type": "KSampler",
+      "pos": [
+        1240,
+        1180
+      ],
+      "size": [
+        300,
+        262
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 20
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 23
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 24
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 25
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            26
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        16440003,
+        "randomize",
+        4,
+        1.0,
+        "euler",
+        "simple",
+        1.0
+      ]
+    },
+    {
+      "id": 34,
+      "type": "VAEDecode",
+      "pos": [
+        1580,
+        1180
+      ],
+      "size": [
+        200,
+        46
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 26
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 27
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            28
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 35,
+      "type": "SaveImage",
+      "pos": [
+        1580,
+        1270
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 28
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "BattleForge/tactical_bg"
+      ]
+    },
+    {
+      "id": 40,
+      "type": "EmptyFlux2LatentImage",
+      "pos": [
+        470,
+        1720
+      ],
+      "size": [
+        260,
+        106
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            34
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "尺寸 1536x640",
+      "properties": {
+        "Node name for S&R": "EmptyFlux2LatentImage"
+      },
+      "widgets_values": [
+        1536,
+        640,
+        1
+      ]
+    },
+    {
+      "id": 41,
+      "type": "CLIPTextEncode",
+      "pos": [
+        760,
+        1720
+      ],
+      "size": [
+        440,
+        280
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 30
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            32
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "正向提示詞（MOSS JSON）",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "{\n  \"task\": \"battle_cutin_banner\",\n  \"era\": \"1640s late Ming Dynasty artillery volley (明末紅衣大砲齊射)\",\n  \"layout\": {\n    \"aspect_ratio\": \"21:9 ultra-wide cinematic banner\",\n    \"perspective\": \"dynamic low-angle three-quarter cinematic action shot\",\n    \"composition\": \"panoramic diagonal forward-thrusting action from left to right, heavy dark vignette fading into black at left and right edges\"\n  },\n  \"style\": {\n    \"medium\": \"dramatic historical oil painting fused with expressive Chinese ink-splash motion strokes\",\n    \"lighting\": \"explosive fiery orange-gold muzzle flash illuminating dark gunpowder smoke, intense rim lighting against pitch-dark sky\",\n    \"background\": \"deep obsidian-black night smoke and dark storm-ash clouds\",\n    \"texture\": \"bold impasto flame sparks, flying glowing embers, gritty weathered bronze and iron surfaces\"\n  },\n  \"subject_details\": {\n    \"focal_point\": \"a panoramic row of heavy late Ming cast-iron red-barbarian cannons (Hongyi dapao) unleashing a thunderous synchronized salvo of fire and dense smoke\",\n    \"supporting_elements\": \"silhouetted Ming artillerymen in conical iron helmets and dark brigandine bracing in the ember glow, fluttering torn crimson war banner in the dark wind\"\n  },\n  \"constraints\": {\n    \"negative\": [\n      \"no text, no calligraphy, no Chinese characters, no sound effect words, no borders, no UI bars, no watermarks\",\n      \"no bright white background, no daytime blue sky, no anime speedlines, no modern artillery\"\n    ]\n  }\n}"
+      ],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 42,
+      "type": "CLIPTextEncode",
+      "pos": [
+        760,
+        2030
+      ],
+      "size": [
+        440,
+        100
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 31
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            33
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "負向提示詞",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "text, calligraphy, Chinese characters, sound effects, borders, UI bars, watermark, bright white background, daytime blue sky, anime speedlines, modern artillery"
+      ],
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 43,
+      "type": "KSampler",
+      "pos": [
+        1240,
+        1720
+      ],
+      "size": [
+        300,
+        262
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 29
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 32
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 33
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 34
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            35
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        16440004,
+        "randomize",
+        4,
+        1.0,
+        "euler",
+        "simple",
+        1.0
+      ]
+    },
+    {
+      "id": 44,
+      "type": "VAEDecode",
+      "pos": [
+        1580,
+        1720
+      ],
+      "size": [
+        200,
+        46
+      ],
+      "flags": {},
+      "order": 27,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 35
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 36
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            37
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 45,
+      "type": "SaveImage",
+      "pos": [
+        1580,
+        1810
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "flags": {},
+      "order": 28,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 37
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "BattleForge/battle_cutin"
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      2,
+      0,
+      13,
+      0,
+      "MODEL"
+    ],
+    [
+      3,
+      3,
+      0,
+      11,
+      0,
+      "CLIP"
+    ],
+    [
+      4,
+      3,
+      0,
+      12,
+      0,
+      "CLIP"
+    ],
+    [
+      5,
+      11,
+      0,
+      13,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      6,
+      12,
+      0,
+      13,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      7,
+      10,
+      0,
+      13,
+      3,
+      "LATENT"
+    ],
+    [
+      8,
+      13,
+      0,
+      14,
+      0,
+      "LATENT"
+    ],
+    [
+      9,
+      4,
+      0,
+      14,
+      1,
+      "VAE"
+    ],
+    [
+      10,
+      14,
+      0,
+      15,
+      0,
+      "IMAGE"
+    ],
+    [
+      11,
+      2,
+      0,
+      23,
+      0,
+      "MODEL"
+    ],
+    [
+      12,
+      3,
+      0,
+      21,
+      0,
+      "CLIP"
+    ],
+    [
+      13,
+      3,
+      0,
+      22,
+      0,
+      "CLIP"
+    ],
+    [
+      14,
+      21,
+      0,
+      23,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      15,
+      22,
+      0,
+      23,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      16,
+      20,
+      0,
+      23,
+      3,
+      "LATENT"
+    ],
+    [
+      17,
+      23,
+      0,
+      24,
+      0,
+      "LATENT"
+    ],
+    [
+      18,
+      4,
+      0,
+      24,
+      1,
+      "VAE"
+    ],
+    [
+      19,
+      24,
+      0,
+      25,
+      0,
+      "IMAGE"
+    ],
+    [
+      20,
+      2,
+      0,
+      33,
+      0,
+      "MODEL"
+    ],
+    [
+      21,
+      3,
+      0,
+      31,
+      0,
+      "CLIP"
+    ],
+    [
+      22,
+      3,
+      0,
+      32,
+      0,
+      "CLIP"
+    ],
+    [
+      23,
+      31,
+      0,
+      33,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      24,
+      32,
+      0,
+      33,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      25,
+      30,
+      0,
+      33,
+      3,
+      "LATENT"
+    ],
+    [
+      26,
+      33,
+      0,
+      34,
+      0,
+      "LATENT"
+    ],
+    [
+      27,
+      4,
+      0,
+      34,
+      1,
+      "VAE"
+    ],
+    [
+      28,
+      34,
+      0,
+      35,
+      0,
+      "IMAGE"
+    ],
+    [
+      29,
+      2,
+      0,
+      43,
+      0,
+      "MODEL"
+    ],
+    [
+      30,
+      3,
+      0,
+      41,
+      0,
+      "CLIP"
+    ],
+    [
+      31,
+      3,
+      0,
+      42,
+      0,
+      "CLIP"
+    ],
+    [
+      32,
+      41,
+      0,
+      43,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      33,
+      42,
+      0,
+      43,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      34,
+      40,
+      0,
+      43,
+      3,
+      "LATENT"
+    ],
+    [
+      35,
+      43,
+      0,
+      44,
+      0,
+      "LATENT"
+    ],
+    [
+      36,
+      4,
+      0,
+      44,
+      1,
+      "VAE"
+    ],
+    [
+      37,
+      44,
+      0,
+      45,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "⓪ 共用 MOSS 模型載入（僅載入一次）",
+      "bounding": [
+        20,
+        40,
+        385,
+        860
+      ],
+      "color": "#3f789e",
+      "font_size": 20
+    },
+    {
+      "id": 2,
+      "title": "01 武將頭像 4x4 網格（1:1・1024x1024）",
+      "bounding": [
+        450,
+        50,
+        1475,
+        490
+      ],
+      "color": "#8a5a44",
+      "font_size": 20
+    },
+    {
+      "id": 3,
+      "title": "02 大戰略全域輿圖底圖（16:9・1344x768）",
+      "bounding": [
+        450,
+        590,
+        1475,
+        490
+      ],
+      "color": "#446e5c",
+      "font_size": 20
+    },
+    {
+      "id": 4,
+      "title": "03 即時會戰戰場底圖（16:9・1344x768）",
+      "bounding": [
+        450,
+        1130,
+        1475,
+        490
+      ],
+      "color": "#5b5180",
+      "font_size": 20
+    },
+    {
+      "id": 5,
+      "title": "04 會戰演出 Cut-in 橫幅（21:9・1536x640）",
+      "bounding": [
+        450,
+        1670,
+        1475,
+        490
+      ],
+      "color": "#8a3e3e",
+      "font_size": 20
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.55,
+      "offset": [
+        40,
+        40
+      ]
+    },
+    "battle_forge_workflow": "Battle-Forge 4-in-1 MOSS Asset Pack"
+  },
+  "version": 0.4
+}

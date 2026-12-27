@@ -30,6 +30,7 @@ export interface StudioServiceEndpoints {
   vnUrl: string;
   asUrl: string;
   csUrl: string;
+  comfyUrl?: string;
 }
 
 const ENDPOINTS_KEY = 'bf.studio.endpoints.v1';
@@ -40,6 +41,7 @@ export const DEFAULT_SERVICE_ENDPOINTS: StudioServiceEndpoints = {
   vnUrl: 'http://127.0.0.1:7866',
   asUrl: 'http://127.0.0.1:8030',
   csUrl: 'http://127.0.0.1:8020',
+  comfyUrl: 'http://127.0.0.1:8188',
 };
 
 export function loadServiceEndpoints(storage?: Pick<Storage, 'getItem'> | null): StudioServiceEndpoints {
@@ -54,6 +56,7 @@ export function loadServiceEndpoints(storage?: Pick<Storage, 'getItem'> | null):
       vnUrl: parsed.vnUrl || DEFAULT_SERVICE_ENDPOINTS.vnUrl,
       asUrl: parsed.asUrl || DEFAULT_SERVICE_ENDPOINTS.asUrl,
       csUrl: parsed.csUrl || DEFAULT_SERVICE_ENDPOINTS.csUrl,
+      comfyUrl: parsed.comfyUrl || DEFAULT_SERVICE_ENDPOINTS.comfyUrl,
     };
   } catch {
     return { ...DEFAULT_SERVICE_ENDPOINTS };

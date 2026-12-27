@@ -128,6 +128,21 @@ class SharedAssetUploadItem(BaseModel):
     tags: list[str] = []
 
 
+class ComfyMossGenerateRequest(BaseModel):
+    comfyUrl: str = "http://127.0.0.1:8188"
+    prompt: str
+    negative: str = ""
+    width: int = 1024
+    height: int = 1024
+    seed: int = 0
+    quality: str = "turbo"  # "turbo" (4-step) | "final" (25-step)
+    unet: str = "hassakuMoss2_int8_convrot.safetensors"
+    clip: str = "qwen3.5_9b_w4a8_gptq.safetensors"
+    vae: str = "flux2-vae_small.safetensors"
+    lora: str = "moss_image_sft_4step_v2.0.safetensors"
+    savePrefix: str = "studio_gen"
+
+
 class SharedAssetUploadRequest(BaseModel):
     category: str
     label: str
@@ -1288,6 +1303,193 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
                 return Response(content=content, status_code=200, media_type=ctype, headers=out_headers)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Audio Studio stream unavailable: {exc}") from exc
+
+    @app.post("/api/integrations/comfy-status")
+    def api_comfy_status(req: SingleServiceRequest) -> JSONResponse:
+        try:
+            base = validate_loopback_url(req.baseUrl)
+            stats = _http_get_json(f"{base}/system_stats", timeout=3.0)
+            sys_info = stats.get("system", {}) if isinstance(stats, dict) else {}
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "comfyUrl": base,
+                    "comfyVersion": str(sys_info.get("comfyui_version") or ""),
+                    "detail": "ComfyUI 本機連線正常（純官方 MOSS 節點就緒）",
+                }
+            )
+        except Exception as exc:
+            return JSONResponse({"ok": False, "detail": f"無法連線本機 ComfyUI：{exc}"}, status_code=502)
+
+    @app.post("/api/integrations/comfy-generate")
+    def api_comfy_generate(req: ComfyMossGenerateRequest) -> JSONResponse:
+        import random
+
+        started = time.time()
+        try:
+            base = validate_loopback_url(req.comfyUrl or "http://127.0.0.1:8188")
+        except HTTPException as exc:
+            return JSONResponse({"ok": False, "error": exc.detail}, status_code=400)
+
+        w = max(256, min(2048, (int(req.width or 1024) // 16) * 16))
+        h = max(256, min(2048, (int(req.height or 1024) // 16) * 16))
+        seed = int(req.seed) if int(req.seed or 0) > 0 else random.randint(1, 2_147_483_647)
+        is_turbo = (req.quality or "turbo").strip().lower() != "final"
+        prefix = _safe_stem(req.savePrefix, "studio_gen")
+
+        api_prompt: dict[str, Any] = {
+            "1": {
+                "class_type": "UNETLoader",
+                "inputs": {"unet_name": req.unet, "weight_dtype": "default"},
+            },
+            "3": {
+                "class_type": "CLIPLoader",
+                "inputs": {"clip_name": req.clip, "type": "moss_image", "device": "default"},
+            },
+            "4": {
+                "class_type": "VAELoader",
+                "inputs": {"vae_name": req.vae},
+            },
+            "5": {
+                "class_type": "EmptyFlux2LatentImage",
+                "inputs": {"width": w, "height": h, "batch_size": 1},
+            },
+            "6": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"text": req.prompt, "clip": ["3", 0]},
+            },
+            "7": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"text": req.negative or "", "clip": ["3", 0]},
+            },
+        }
+
+        if is_turbo and (req.lora or "").strip():
+            api_prompt["2"] = {
+                "class_type": "LoraLoaderModelOnly",
+                "inputs": {
+                    "model": ["1", 0],
+                    "lora_name": req.lora.strip(),
+                    "strength_model": 1.0,
+                },
+            }
+            model_ref = ["2", 0]
+            steps, cfg, sampler_name = 4, 1.0, "euler"
+        else:
+            model_ref = ["1", 0]
+            steps, cfg, sampler_name = 25, 2.5, "er_sde"
+
+        api_prompt["8"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": model_ref,
+                "seed": seed,
+                "steps": steps,
+                "cfg": cfg,
+                "sampler_name": sampler_name,
+                "scheduler": "simple",
+                "positive": ["6", 0],
+                "negative": ["7", 0],
+                "latent_image": ["5", 0],
+                "denoise": 1.0,
+            },
+        }
+        api_prompt["9"] = {
+            "class_type": "VAEDecode",
+            "inputs": {"samples": ["8", 0], "vae": ["4", 0]},
+        }
+        api_prompt["10"] = {
+            "class_type": "SaveImage",
+            "inputs": {"images": ["9", 0], "filename_prefix": f"BattleForge/{prefix}"},
+        }
+
+        # 1. Submit workflow to ComfyUI /prompt
+        try:
+            submit_body = json.dumps(
+                {"prompt": api_prompt, "client_id": "battle-forge-studio"}
+            ).encode("utf-8")
+            submit_req = urllib.request.Request(
+                f"{base}/prompt",
+                data=submit_body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(submit_req, timeout=15.0) as resp:
+                submit_res = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")[:400]
+            except Exception:
+                pass
+            return JSONResponse(
+                {"ok": False, "error": f"ComfyUI 拒絕排程 (HTTP {exc.code})：{err_body}"},
+                status_code=502,
+            )
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"無法送出 ComfyUI 任務：{exc}"}, status_code=502)
+
+        prompt_id = str(submit_res.get("prompt_id") or "")
+        if not prompt_id:
+            return JSONResponse({"ok": False, "error": f"ComfyUI 未回傳 prompt_id：{submit_res}"}, status_code=502)
+
+        # 2. Poll /history/{prompt_id} until output image is ready
+        deadline = time.time() + 240.0
+        img_meta: dict[str, Any] | None = None
+        while time.time() < deadline:
+            time.sleep(0.8)
+            try:
+                hist = _http_get_json(f"{base}/history/{urllib.parse.quote(prompt_id, safe='')}", timeout=5.0)
+            except Exception:
+                continue
+            entry = hist.get(prompt_id) if isinstance(hist, dict) else None
+            if not isinstance(entry, dict):
+                continue
+            status = entry.get("status") if isinstance(entry.get("status"), dict) else {}
+            if status.get("status_str") == "error":
+                return JSONResponse(
+                    {"ok": False, "error": f"ComfyUI 執行失敗：{status.get('messages') or '未知錯誤'}"},
+                    status_code=502,
+                )
+            outputs = entry.get("outputs") if isinstance(entry.get("outputs"), dict) else {}
+            save_out = outputs.get("10") if isinstance(outputs.get("10"), dict) else {}
+            imgs = save_out.get("images") if isinstance(save_out.get("images"), list) else []
+            if imgs and isinstance(imgs[0], dict):
+                img_meta = imgs[0]
+                break
+
+        if not img_meta:
+            return JSONResponse({"ok": False, "error": "ComfyUI 生圖逾時（超過 240 秒），請檢查本機顯存或模型載入狀態"}, status_code=504)
+
+        # 3. Fetch generated image bytes from /view
+        qs = urllib.parse.urlencode(
+            {
+                "filename": str(img_meta.get("filename") or ""),
+                "subfolder": str(img_meta.get("subfolder") or ""),
+                "type": str(img_meta.get("type") or "output"),
+            }
+        )
+        try:
+            with urllib.request.urlopen(f"{base}/view?{qs}", timeout=20.0) as resp:
+                raw_img = resp.read()
+                ctype = (resp.headers.get("Content-Type") or "image/png").split(";")[0].strip()
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"讀取 ComfyUI 產出圖檔失敗：{exc}"}, status_code=502)
+
+        b64 = base64.b64encode(raw_img).decode("ascii")
+        return JSONResponse(
+            {
+                "ok": True,
+                "dataUri": f"data:{ctype};base64,{b64}",
+                "filename": str(img_meta.get("filename") or f"{prefix}.png"),
+                "width": w,
+                "height": h,
+                "seed": seed,
+                "quality": "turbo" if is_turbo else "final",
+                "elapsedSec": round(time.time() - started, 1),
+                "promptId": prompt_id,
+            }
+        )
 
     @app.get("/api/system/check-update")
     def api_system_check_update(

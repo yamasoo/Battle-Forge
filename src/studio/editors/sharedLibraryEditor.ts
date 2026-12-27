@@ -182,7 +182,7 @@ export function renderSharedLibraryEditor(container: HTMLElement, ctx: SharedLib
 
     const tabBar = h(
       'div',
-      { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' } },
+      { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '12px' } },
       ...tabs.map((t) =>
         h(
           'button',
@@ -196,6 +196,11 @@ export function renderSharedLibraryEditor(container: HTMLElement, ctx: SharedLib
           },
           `${t.label}（${t.count}）`,
         ),
+      ),
+      h(
+        'a',
+        { className: 'btn btn-sm', href: '#/media', style: { marginLeft: 'auto' } },
+        '✨ 前往專案「美術與音樂」直出 MOSS 頭像／背景',
       ),
     );
 

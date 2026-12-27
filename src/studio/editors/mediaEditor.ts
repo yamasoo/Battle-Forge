@@ -9,17 +9,28 @@ import {
   type AsSongBrief,
   type BgmSlot,
 } from '../integrations';
-import { saveBackgroundToShared, saveBgmToShared } from '../sharedLibrary';
 import {
+  applySharedPortraitToCommander,
+  batchUploadDiskSharedAssets,
+  saveBackgroundToShared,
+  saveBgmToShared,
+  savePortraitToShared,
+  uploadDiskSharedAsset,
+} from '../sharedLibrary';
+import {
+  AI_DARK_BG_OPTIONS,
   AI_PROMPT_ERA_OPTIONS,
   AI_PROMPT_STYLE_OPTIONS,
-  buildAiArtPrompt,
+  MOSS_ASSET_KIND_OPTIONS,
+  buildMossLlmRefinePrompt,
+  buildMossStructuredPrompt,
   computeProjectAssetChecklist,
   generateProjectAssetsSpecMarkdown,
   inferAiPromptPresetFromPack,
   type AiPromptEraKey,
-  type AiPromptKind,
   type AiPromptStyleKey,
+  type DarkBgToneKey,
+  type MossAssetKind,
 } from '../assetSpecGenerator';
 import type { StudioServiceEndpoints } from '../services';
 
@@ -72,6 +83,58 @@ function readFileAsDataUri(file: File, maxBytes: number): Promise<string> {
   });
 }
 
+function slicePortraitDataUri(
+  dataUri: string,
+  gridSize: 3 | 4,
+  prefix: string,
+): Promise<Array<{ label: string; dataUri: string }>> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const cellW = img.naturalWidth / gridSize;
+        const cellH = img.naturalHeight / gridSize;
+        const trimX = cellW * 0.025;
+        const trimY = cellH * 0.025;
+        const outSize = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = outSize;
+        canvas.height = outSize;
+        const g = canvas.getContext('2d');
+        if (!g) throw new Error('無法建立 Canvas 切圖環境');
+        const results: Array<{ label: string; dataUri: string }> = [];
+        let seq = 1;
+        for (let r = 0; r < gridSize; r += 1) {
+          for (let c = 0; c < gridSize; c += 1) {
+            g.clearRect(0, 0, outSize, outSize);
+            g.drawImage(
+              img,
+              c * cellW + trimX,
+              r * cellH + trimY,
+              Math.max(1, cellW - trimX * 2),
+              Math.max(1, cellH - trimY * 2),
+              0,
+              0,
+              outSize,
+              outSize,
+            );
+            results.push({
+              label: `${prefix || '頭像'}_${String(seq).padStart(2, '0')}.png`,
+              dataUri: canvas.toDataURL('image/png'),
+            });
+            seq += 1;
+          }
+        }
+        resolve(results);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('無法載入生成的頭像網格圖進行切圖'));
+    img.src = dataUri;
+  });
+}
+
 interface LocalBgmTrack {
   id: string;
   title: string;
@@ -93,8 +156,31 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   const inferredPrompt = inferAiPromptPresetFromPack(pack);
   let promptEra: AiPromptEraKey = inferredPrompt.era;
   let promptStyle: AiPromptStyleKey = inferredPrompt.style;
-  let promptKind: AiPromptKind = 'portrait_3x3';
+  let promptKind: MossAssetKind = 'portrait_4x4';
+  let promptDarkBg: DarkBgToneKey = 'dark_slate';
   let promptFocus = pack.strategic?.factions[0]?.name ?? '';
+  let promptSourceMode: 'pack_commanders' | 'era_archetypes' =
+    pack.strategic?.commanders?.length ? 'pack_commanders' : 'era_archetypes';
+  let promptFactionFilter: number | 'all' = 'all';
+  let promptBatchIndex = 0;
+  let promptOutputView: 'json' | 'compiled' = 'json';
+  let customLlmJsonText: string | null = null;
+  let customLlmCompiledText: string | null = null;
+  let llmRefining = false;
+  let comfyQuality: 'turbo' | 'final' = 'turbo';
+  let comfyBusy = false;
+  let comfyStatusMsg = '';
+  let comfyGenerated: {
+    kind: MossAssetKind;
+    dataUri: string;
+    filename: string;
+    width: number;
+    height: number;
+    seed: number;
+    elapsedSec: number;
+    gridSize?: 3 | 4;
+    matchedCommanders: Array<{ id: number; name: string; faction: number }>;
+  } | null = null;
   let asStatusText = '尚未載入（若本機有開 Audio Studio，可點右側按鈕載入曲庫）';
 
   const body = h('div');
@@ -952,25 +1038,327 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       ),
     );
 
-    // ── Section 5: AI Art Prompt Generator (Nano Banana / MOSS / ComfyUI) ──
-    const currentPromptText = buildAiArtPrompt({
+    // ── Section 5: AI Art Direct Generation Workstation (ComfyUI MOSS + JSON + LLM) ──
+    const builtMoss = buildMossStructuredPrompt({
+      pack,
+      kind: promptKind,
       era: promptEra,
       style: promptStyle,
-      kind: promptKind,
+      darkBg: promptDarkBg,
       focusLabel: promptFocus,
+      portraitSource: promptSourceMode,
+      factionFilter: promptFactionFilter,
+      onlyMissingPortraits: true,
+      batchIndex: promptBatchIndex,
     });
+    const activeJsonText = customLlmJsonText ?? builtMoss.jsonText;
+    const activeCompiledText = customLlmCompiledText ?? builtMoss.compiledPrompt;
+    const displayPromptText = promptOutputView === 'json' ? activeJsonText : activeCompiledText;
+    const isPortraitGrid = promptKind === 'portrait_4x4' || promptKind === 'portrait_3x3';
+
+    const resetCustomLlm = () => {
+      customLlmJsonText = null;
+      customLlmCompiledText = null;
+    };
+
     const promptTextarea = h('textarea', {
       className: 'textarea',
-      rows: '4',
-      readonly: true,
-      style: { width: '100%', fontFamily: 'monospace', fontSize: '12px', marginTop: '8px' },
-      value: currentPromptText,
+      rows: promptOutputView === 'json' ? '10' : '5',
+      style: { width: '100%', fontFamily: 'monospace', fontSize: '11.5px', marginTop: '8px' },
+      value: displayPromptText,
+      onChange: (e: Event) => {
+        const val = (e.target as HTMLTextAreaElement).value;
+        if (promptOutputView === 'json') {
+          customLlmJsonText = val;
+        } else {
+          customLlmCompiledText = val;
+        }
+      },
     }) as HTMLTextAreaElement;
+
+    const strategicFactions = pack.strategic?.factions ?? [];
+    const totalCmdsForFilter = (pack.strategic?.commanders ?? []).filter((c) => {
+      if (promptFactionFilter !== 'all' && c.faction !== promptFactionFilter) return false;
+      const assetsMap = pack.assets ?? {};
+      return !(c.portraitAssetId && assetsMap[c.portraitAssetId]);
+    }).length;
+    const perBatch = promptKind === 'portrait_3x3' ? 9 : 16;
+    const batchCount = Math.max(1, Math.ceil(totalCmdsForFilter / perBatch));
+    if (promptBatchIndex >= batchCount) promptBatchIndex = 0;
+
+    const triggerLlmRefine = async () => {
+      const reqText = promptFocus.trim() || `強化「${pack.strategic?.title || pack.rules.title}」的歷史服飾與光影細節`;
+      llmRefining = true;
+      comfyStatusMsg = '✨ 正在呼叫 LLM 依需求改寫 MOSS 結構化 JSON…';
+      paint();
+      try {
+        const res = await fetch('./api/ai/llm-complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: buildMossLlmRefinePrompt({
+              baseResult: builtMoss,
+              customRequirement: reqText,
+              projectTitle: pack.strategic?.title || pack.rules.title,
+            }),
+            systemPrompt: 'Output strictly valid JSON matching the exact MOSS prompt schema without markdown fences.',
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; content?: string; error?: string };
+        if (!res.ok || !data.ok || !data.content) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        const cleaned = data.content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+        customLlmJsonText = JSON.stringify(parsed, null, 2);
+        customLlmCompiledText =
+          typeof parsed.compiled_prompt === 'string' && parsed.compiled_prompt.trim()
+            ? parsed.compiled_prompt.trim()
+            : builtMoss.compiledPrompt;
+        comfyStatusMsg = '✅ LLM 已完成客製化 MOSS JSON 擴寫！可直接按下方「🎨 直接以 ComfyUI (MOSS) 產圖」。';
+        ctx.onToast('✨ LLM 已產出客製化 MOSS JSON');
+      } catch (err) {
+        comfyStatusMsg = `⚠️ LLM 擴寫失敗：${err instanceof Error ? err.message : String(err)}`;
+        ctx.onToast('LLM 擴寫失敗，已保留程式直出 JSON');
+      } finally {
+        llmRefining = false;
+        paint();
+      }
+    };
+
+    const triggerComfyGenerate = async () => {
+      comfyBusy = true;
+      const started = Date.now();
+      comfyStatusMsg = `⏳ 已送出至本機 ComfyUI（${endpoints.comfyUrl || 'http://127.0.0.1:8188'}），MOSS ${comfyQuality === 'turbo' ? '4-step Turbo' : '25-step 精修'} ${builtMoss.width}×${builtMoss.height} 繪製中…`;
+      paint();
+      const timer = window.setInterval(() => {
+        if (!comfyBusy) return;
+        const sec = Math.floor((Date.now() - started) / 1000);
+        comfyStatusMsg = `⏳ ComfyUI MOSS 繪製中（+${sec}s，${builtMoss.width}×${builtMoss.height}・首次載入模型約需 20–40 秒）…`;
+        paint();
+      }, 2000);
+
+      try {
+        const res = await fetch('./api/integrations/comfy-generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            comfyUrl: endpoints.comfyUrl || 'http://127.0.0.1:8188',
+            prompt: activeJsonText,
+            negative: builtMoss.negativePrompt,
+            width: builtMoss.width,
+            height: builtMoss.height,
+            quality: comfyQuality,
+            savePrefix: `${promptKind}_${promptEra}`,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          dataUri?: string;
+          filename?: string;
+          width?: number;
+          height?: number;
+          seed?: number;
+          elapsedSec?: number;
+          error?: string;
+        };
+        if (!res.ok || !data.ok || !data.dataUri) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        comfyGenerated = {
+          kind: promptKind,
+          dataUri: data.dataUri,
+          filename: data.filename || `${promptKind}.png`,
+          width: data.width || builtMoss.width,
+          height: data.height || builtMoss.height,
+          seed: data.seed || 0,
+          elapsedSec: data.elapsedSec || 0,
+          gridSize: builtMoss.gridSize,
+          matchedCommanders: [...builtMoss.matchedCommanders],
+        };
+        comfyStatusMsg = `✅ 出圖完成！耗時 ${comfyGenerated.elapsedSec}s（${comfyGenerated.width}×${comfyGenerated.height}，Seed ${comfyGenerated.seed}）`;
+        ctx.onToast(`🎨 ComfyUI MOSS 出圖完成（${comfyGenerated.elapsedSec}s）`);
+      } catch (err) {
+        comfyStatusMsg = `❌ ComfyUI 產圖失敗：${err instanceof Error ? err.message : String(err)}`;
+        ctx.onToast('ComfyUI 產圖失敗，請確認本機 ComfyUI (:8188) 已啟動');
+      } finally {
+        window.clearInterval(timer);
+        comfyBusy = false;
+        paint();
+      }
+    };
+
+    const previewResultBox = comfyGenerated
+      ? h(
+          'div',
+          {
+            style: {
+              marginTop: '12px',
+              padding: '12px',
+              borderRadius: '8px',
+              border: '1px solid var(--accent)',
+              background: 'var(--bg-sunken)',
+            },
+          },
+          h(
+            'div',
+            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' } },
+            h(
+              'strong',
+              { style: { fontSize: '13px' } },
+              `🖼 本次直出預覽（${comfyGenerated.width}×${comfyGenerated.height}｜Seed ${comfyGenerated.seed}｜${comfyGenerated.elapsedSec}s）`,
+            ),
+            h(
+              'a',
+              {
+                className: 'btn btn-sm',
+                href: comfyGenerated.dataUri,
+                download: comfyGenerated.filename,
+              },
+              '💾 下載原圖 PNG',
+            ),
+          ),
+          h('img', {
+            src: comfyGenerated.dataUri,
+            alt: comfyGenerated.filename,
+            style: {
+              maxWidth: '100%',
+              maxHeight: '420px',
+              objectFit: 'contain',
+              borderRadius: '6px',
+              border: '1px solid rgba(255,255,255,0.16)',
+              display: 'block',
+              marginBottom: '10px',
+            },
+          }),
+          h(
+            'div',
+            { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+            ...(comfyGenerated.kind === 'portrait_4x4' || comfyGenerated.kind === 'portrait_3x3'
+              ? [
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-primary btn-sm',
+                      onClick: async () => {
+                        if (!comfyGenerated) return;
+                        const gSize = comfyGenerated.gridSize ?? 4;
+                        const prefix = (promptFocus.trim() || promptEra).slice(0, 18);
+                        try {
+                          const slices = await slicePortraitDataUri(comfyGenerated.dataUri, gSize, prefix);
+                          const diskSaved = await batchUploadDiskSharedAssets(
+                            'portraits',
+                            slices.map((s) => ({ label: s.label, dataUri: s.dataUri, tags: [promptEra, 'moss'] })),
+                          );
+                          const finalItems =
+                            diskSaved && diskSaved.length > 0
+                              ? diskSaved.map((d) => ({ id: d.id, label: d.label, uri: d.uri, savedAt: d.savedAt }))
+                              : slices.map((s) => savePortraitToShared({ label: s.label, uri: s.dataUri, tags: [promptEra, 'moss'] }).item);
+
+                          // Auto-bind to matched commanders in order if available
+                          let boundCount = 0;
+                          if (comfyGenerated.matchedCommanders.length > 0 && pack.strategic) {
+                            const count = Math.min(finalItems.length, comfyGenerated.matchedCommanders.length);
+                            for (let i = 0; i < count; i += 1) {
+                              applySharedPortraitToCommander(pack, finalItems[i], comfyGenerated.matchedCommanders[i].id);
+                              boundCount += 1;
+                            }
+                            ctx.onCommit(pack, 'MOSS 切圖並綁定將領頭像', `${boundCount} 位將領`);
+                          }
+                          ctx.onToast(
+                            boundCount > 0
+                              ? `✂ 已自動切出 ${finalItems.length} 張頭像存入全區庫，並依序綁定給 ${boundCount} 位將領！`
+                              : `✂ 已自動切出 ${finalItems.length} 張頭像存入全區頭像庫！`,
+                          );
+                          paint();
+                        } catch (err) {
+                          ctx.onToast(`切圖匯入失敗：${err instanceof Error ? err.message : String(err)}`);
+                        }
+                      },
+                    },
+                    comfyGenerated.matchedCommanders.length > 0
+                      ? `✂ 立即切出 ${(comfyGenerated.gridSize ?? 4) ** 2} 張存入全區庫，並依序綁定給本批 ${comfyGenerated.matchedCommanders.length} 位將領`
+                      : `✂ 立即切出 ${(comfyGenerated.gridSize ?? 4) ** 2} 張並存入全區頭像庫`,
+                  ),
+                ]
+              : comfyGenerated.kind === 'strategic_map' || comfyGenerated.kind === 'tactical_bg'
+                ? [
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-primary btn-sm',
+                        onClick: async () => {
+                          if (!comfyGenerated) return;
+                          const label = `${pack.strategic?.title || pack.rules.title}_${comfyGenerated.kind === 'strategic_map' ? '戰略輿圖' : '戰場底圖'}`;
+                          const diskRec = await uploadDiskSharedAsset('backgrounds', label, comfyGenerated.dataUri, [promptEra, comfyGenerated.kind]);
+                          const finalUri = diskRec?.uri ?? comfyGenerated.dataUri;
+                          if (!diskRec) saveBackgroundToShared({ label, uri: comfyGenerated.dataUri });
+                          const assetId = `bg_moss_${comfyGenerated.kind}_${Date.now().toString(36).slice(-4)}`;
+                          pack.assets = {
+                            ...(pack.assets ?? {}),
+                            [assetId]: { id: assetId, kind: 'background', uri: finalUri, source: 'pack', label },
+                          };
+                          pack.presentation = {
+                            ...(pack.presentation ?? {}),
+                            backgrounds: { ...(pack.presentation?.backgrounds ?? {}), [bgTargetKey]: assetId },
+                          };
+                          if (comfyGenerated.kind === 'strategic_map' && pack.strategic) {
+                            const others = (pack.strategic.assets ?? []).filter((a) => a.kind !== 'strategy_map');
+                            pack.strategic.assets = [
+                              ...others,
+                              { id: assetId, kind: 'strategy_map', path: finalUri, localOnly: true },
+                            ];
+                          }
+                          ctx.onCommit(pack, '套用 MOSS 直出背景圖', label);
+                          ctx.onToast(`✅ 已套用「${label}」為本專案背景並備份至全區背景庫！`);
+                          paint();
+                        },
+                      },
+                      comfyGenerated.kind === 'strategic_map'
+                        ? '✅ 套用為本專案大戰略輿圖＋預設背景（並存全區庫）'
+                        : `✅ 套用為「${bgTargetLabel}」背景（並存全區庫）`,
+                    ),
+                  ]
+                : [
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-primary btn-sm',
+                        onClick: async () => {
+                          if (!comfyGenerated) return;
+                          const label = `${pack.strategic?.title || pack.rules.title}_CutIn`;
+                          const diskRec = await uploadDiskSharedAsset('backgrounds', label, comfyGenerated.dataUri, [promptEra, 'cutin']);
+                          const finalUri = diskRec?.uri ?? comfyGenerated.dataUri;
+                          const assetId = `cutin_moss_${Date.now().toString(36).slice(-4)}`;
+                          pack.assets = {
+                            ...(pack.assets ?? {}),
+                            [assetId]: { id: assetId, kind: 'background', uri: finalUri, source: 'pack', label },
+                          };
+                          if (pack.strategic) {
+                            pack.strategic.assets = [
+                              ...(pack.strategic.assets ?? []),
+                              { id: assetId, kind: 'material', path: finalUri, localOnly: true },
+                            ];
+                          }
+                          ctx.onCommit(pack, '存入 MOSS 會戰 Cut-in 素材', label);
+                          ctx.onToast(`✅ 已將 Cut-in 橫幅存入本專案（${assetId}）！`);
+                          paint();
+                        },
+                      },
+                      '✅ 存入本專案會戰 Cut-in 演出素材',
+                    ),
+                  ]),
+          ),
+        )
+      : null;
 
     const promptCard = h(
       'div',
       { className: 'studio-card', style: { marginTop: '12px' } },
-      h('h3', null, '5. ✨ AI 生圖 Prompt 產生器（Nano Banana ／ MS MOSS Turbo ／ ComfyUI 專用）'),
+      h('h3', null, '5. ✨ AI 美術直出工作站（ComfyUI MOSS 直連・結構化 JSON・一鍵套用／切圖）'),
       h(
         'div',
         {
@@ -984,14 +1372,37 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
             marginBottom: '10px',
           },
         },
-        h('strong', null, '📖 使用說明（頭像批量偷吃步）：'),
-        h('div', null, '1. 系統已依本專案題材自動帶入時代與畫風，也可手動切換「3×3（切 9 張）」或「4×4（切 16 張）」網格模式，按「📋 一鍵複製 Prompt」。'),
-        h('div', null, '2. 貼到 Nano Banana、MS（MOSS-Image 4-step Turbo）或 ComfyUI，出圖比例請選 1:1 正方形（戰場背景圖選 16:9）。'),
-        h('div', null, '3. 存檔後點下方「✂ 前往全區頭像庫切圖匯入」，選同一格數即可自動去格線切出 9～16 張風格統一頭像，並一鍵輪替配對給本專案缺頭像的將領！'),
+        h('strong', null, '📖 本專案專屬直出流程（免離開 BF 工坊）：'),
+        h('div', null, '1. 選好素材類別（頭像 4×4／輿圖 16:9／戰場 16:9／Cut-in 21:9），程式會自動帶入深色低干擾背景與本專案將領，零秒產出 MOSS JSON。'),
+        h('div', null, '2. 有特殊構圖需求時可填下方「自訂需求」並按「✨ 用 LLM 細寫 JSON」；沒問題就直接按「🎨 直接以 ComfyUI (MOSS) 產圖」。'),
+        h('div', null, '3. 出圖完成後可直接於下方預覽，一鍵套用為本專案地圖／背景，或直接自動切出 9～16 張頭像並依序綁定給本批缺頭像將領！'),
       ),
       h(
         'div',
         { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px' } },
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '素材類別與標準比例'),
+          h(
+            'select',
+            {
+              className: 'select',
+              onChange: (e: Event) => {
+                promptKind = (e.target as HTMLSelectElement).value as MossAssetKind;
+                resetCustomLlm();
+                paint();
+              },
+            },
+            ...MOSS_ASSET_KIND_OPTIONS.map((k) =>
+              h(
+                'option',
+                { value: k.key, selected: k.key === promptKind ? true : undefined },
+                `${k.label}｜${k.ratioLabel} (${k.width}×${k.height})`,
+              ),
+            ),
+          ),
+        ),
         h(
           'div',
           { className: 'field' },
@@ -1002,31 +1413,13 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               className: 'select',
               onChange: (e: Event) => {
                 promptEra = (e.target as HTMLSelectElement).value as AiPromptEraKey;
+                resetCustomLlm();
                 paint();
               },
             },
             ...AI_PROMPT_ERA_OPTIONS.map((o) =>
               h('option', { value: o.key, selected: o.key === promptEra ? true : undefined }, o.label),
             ),
-          ),
-        ),
-        h(
-          'div',
-          { className: 'field' },
-          h('label', null, '出圖用途與格數'),
-          h(
-            'select',
-            {
-              className: 'select',
-              onChange: (e: Event) => {
-                promptKind = (e.target as HTMLSelectElement).value as AiPromptKind;
-                paint();
-              },
-            },
-            h('option', { value: 'portrait_3x3', selected: promptKind === 'portrait_3x3' ? true : undefined }, '將領頭像網格 3×3（1:1，切 9 張）'),
-            h('option', { value: 'portrait_4x4', selected: promptKind === 'portrait_4x4' ? true : undefined }, '將領頭像網格 4×4（1:1，切 16 張）'),
-            h('option', { value: 'portrait_single', selected: promptKind === 'portrait_single' ? true : undefined }, '單一核心名將精繪（1:1，單張）'),
-            h('option', { value: 'background_16x9', selected: promptKind === 'background_16x9' ? true : undefined }, '戰場／標題橫幅背景（16:9）'),
           ),
         ),
         h(
@@ -1039,6 +1432,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
               className: 'select',
               onChange: (e: Event) => {
                 promptStyle = (e.target as HTMLSelectElement).value as AiPromptStyleKey;
+                resetCustomLlm();
                 paint();
               },
             },
@@ -1050,41 +1444,259 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
         h(
           'div',
           { className: 'field' },
-          h('label', null, '指定勢力／角色補充（選填）'),
+          h('label', null, '深色背景基底（預設深色優先）'),
+          h(
+            'select',
+            {
+              className: 'select',
+              onChange: (e: Event) => {
+                promptDarkBg = (e.target as HTMLSelectElement).value as DarkBgToneKey;
+                resetCustomLlm();
+                paint();
+              },
+            },
+            ...AI_DARK_BG_OPTIONS.map((b) =>
+              h('option', { value: b.key, selected: b.key === promptDarkBg ? true : undefined }, b.label),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, 'ComfyUI MOSS 出圖模式'),
+          h(
+            'select',
+            {
+              className: 'select',
+              onChange: (e: Event) => {
+                comfyQuality = (e.target as HTMLSelectElement).value as 'turbo' | 'final';
+                paint();
+              },
+            },
+            h('option', { value: 'turbo', selected: comfyQuality === 'turbo' ? true : undefined }, '⚡ 4-step Turbo 速出（euler・cfg 1.0）'),
+            h('option', { value: 'final', selected: comfyQuality === 'final' ? true : undefined }, '💎 25-step 精修（er_sde・cfg 2.5）'),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', null, '自訂需求／勢力補充（選填）'),
           h('input', {
             className: 'input',
-            placeholder: '例如：南明弘光朝廷、大清八旗、史可法',
+            placeholder: '例如：鄭氏水師海將、揚州夜戰雪景、紅衣大砲齊射',
             value: promptFocus,
             onChange: (e: Event) => {
               promptFocus = (e.target as HTMLInputElement).value;
+              resetCustomLlm();
               paint();
             },
           }),
         ),
       ),
-      promptTextarea,
+      ...(isPortraitGrid && pack.strategic?.commanders?.length
+        ? [
+            h(
+              'div',
+              {
+                style: {
+                  display: 'flex',
+                  gap: '8px',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  marginTop: '8px',
+                  padding: '8px 10px',
+                  borderRadius: '6px',
+                  background: 'var(--bg-sunken)',
+                  border: '1px solid var(--line)',
+                  fontSize: '12px',
+                },
+              },
+              h('strong', null, '🎖 頭像排格來源：'),
+              h(
+                'select',
+                {
+                  className: 'select',
+                  style: { width: 'auto' },
+                  onChange: (e: Event) => {
+                    promptSourceMode = (e.target as HTMLSelectElement).value as 'pack_commanders' | 'era_archetypes';
+                    resetCustomLlm();
+                    paint();
+                  },
+                },
+                h('option', { value: 'pack_commanders', selected: promptSourceMode === 'pack_commanders' ? true : undefined }, '依本專案缺頭像將領自動排格（切圖後可依序對號入座）'),
+                h('option', { value: 'era_archetypes', selected: promptSourceMode === 'era_archetypes' ? true : undefined }, '依時代原型隨機生成（通用武將池）'),
+              ),
+              ...(promptSourceMode === 'pack_commanders'
+                ? [
+                    h(
+                      'select',
+                      {
+                        className: 'select',
+                        style: { width: 'auto' },
+                        onChange: (e: Event) => {
+                          const v = (e.target as HTMLSelectElement).value;
+                          promptFactionFilter = v === 'all' ? 'all' : Number(v);
+                          promptBatchIndex = 0;
+                          resetCustomLlm();
+                          paint();
+                        },
+                      },
+                      h('option', { value: 'all', selected: promptFactionFilter === 'all' ? true : undefined }, '全部勢力缺頭像將領'),
+                      ...strategicFactions.map((f) =>
+                        h('option', { value: String(f.id), selected: promptFactionFilter === f.id ? true : undefined }, `僅「${f.name}」`),
+                      ),
+                    ),
+                    h(
+                      'select',
+                      {
+                        className: 'select',
+                        style: { width: 'auto' },
+                        onChange: (e: Event) => {
+                          promptBatchIndex = Number((e.target as HTMLSelectElement).value) || 0;
+                          resetCustomLlm();
+                          paint();
+                        },
+                      },
+                      ...Array.from({ length: batchCount }, (_, i) =>
+                        h(
+                          'option',
+                          { value: String(i), selected: promptBatchIndex === i ? true : undefined },
+                          `第 ${i + 1} 批（#${i * perBatch + 1}–#${Math.min(totalCmdsForFilter, (i + 1) * perBatch)}）`,
+                        ),
+                      ),
+                    ),
+                    h(
+                      'span',
+                      { className: 'studio-muted' },
+                      `本批對位 ${builtMoss.matchedCommanders.length} 位：${builtMoss.matchedCommanders
+                        .slice(0, 6)
+                        .map((c) => c.name)
+                        .join('、')}${builtMoss.matchedCommanders.length > 6 ? '…' : ''}`,
+                    ),
+                  ]
+                : []),
+            ),
+          ]
+        : []),
       h(
         'div',
-        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' } },
+        { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginTop: '10px' } },
         h(
           'button',
           {
             type: 'button',
-            className: 'btn btn-primary btn-sm',
+            className: `btn btn-sm ${promptOutputView === 'json' ? 'btn-primary' : ''}`,
+            onClick: () => {
+              promptOutputView = 'json';
+              paint();
+            },
+          },
+          '🧩 MOSS 結構化 JSON',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `btn btn-sm ${promptOutputView === 'compiled' ? 'btn-primary' : ''}`,
+            onClick: () => {
+              promptOutputView = 'compiled';
+              paint();
+            },
+          },
+          '⚡ compiled_prompt（單段精簡）',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-sm',
+            disabled: llmRefining || comfyBusy ? true : undefined,
+            onClick: () => void triggerLlmRefine(),
+          },
+          llmRefining ? '⏳ LLM 細寫中…' : '✨ 用 LLM 依自訂需求細寫 JSON',
+        ),
+        ...(customLlmJsonText
+          ? [
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-sm',
+                  onClick: () => {
+                    resetCustomLlm();
+                    paint();
+                  },
+                },
+                '↺ 恢復程式直出 JSON',
+              ),
+            ]
+          : []),
+      ),
+      promptTextarea,
+      h(
+        'div',
+        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px', alignItems: 'center' } },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary',
+            disabled: comfyBusy || llmRefining ? true : undefined,
+            onClick: () => void triggerComfyGenerate(),
+          },
+          comfyBusy
+            ? '⏳ ComfyUI MOSS 繪製中…'
+            : `🎨 直接以 ComfyUI (MOSS) 產圖（${builtMoss.width}×${builtMoss.height}）`,
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-sm',
             onClick: async () => {
               try {
-                await navigator.clipboard.writeText(currentPromptText);
-                ctx.onToast('📋 已複製生圖 Prompt 到剪貼簿！可直接貼到 Nano Banana / MS / ComfyUI');
+                await navigator.clipboard.writeText(displayPromptText);
+                ctx.onToast(`📋 已複製 ${promptOutputView === 'json' ? 'MOSS JSON' : 'compiled_prompt'} 到剪貼簿！`);
               } catch {
                 promptTextarea.select();
-                ctx.onToast('已全選 Prompt 文字，請按 Ctrl+C 複製');
+                ctx.onToast('已全選文字，請按 Ctrl+C 複製');
               }
             },
           },
-          '📋 一鍵複製 Prompt',
+          promptOutputView === 'json' ? '📋 複製 JSON' : '📋 複製 compiled_prompt',
         ),
-        h('a', { className: 'btn btn-sm', href: '#/shared' }, '✂ 前往全區頭像庫切圖匯入'),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-sm',
+            onClick: () => {
+              const blob = new Blob([activeJsonText], { type: 'application/json;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `moss_${promptKind}_${promptEra}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            },
+          },
+          '💾 下載 .json',
+        ),
+        h('a', { className: 'btn btn-sm', href: '#/shared' }, '🌐 前往全區共用素材庫'),
       ),
+      ...(comfyStatusMsg
+        ? [
+            h(
+              'div',
+              {
+                className: 'studio-muted',
+                style: { marginTop: '8px', fontSize: '12px', fontWeight: '600' },
+              },
+              comfyStatusMsg,
+            ),
+          ]
+        : []),
+      ...(previewResultBox ? [previewResultBox] : []),
     );
 
     // ── Section 6: Standalone Game Frontpage Packaging (Intro Splash / Title / Ending) ──
