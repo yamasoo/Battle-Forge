@@ -29,9 +29,15 @@ if /I not "%BR%"=="advanced" (
   pause >nul
 )
 
-git status --porcelain | findstr . >nul
+rem Line-ending-only differences (CRLF vs LF) are not real changes; let git ignore them.
+git config core.autocrlf true
+
+rem Only tracked files matter: your own new files (untracked) are left alone.
+git status --porcelain --untracked-files=no | findstr . >nul
 if not errorlevel 1 (
-  echo [error] You have uncommitted changes. Commit or stash them first.
+  echo [error] You have uncommitted changes to tracked files:
+  git status --short --untracked-files=no
+  echo Commit or stash them first, then run this again.
   pause
   exit /b 1
 )
