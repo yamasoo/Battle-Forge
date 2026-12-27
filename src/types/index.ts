@@ -337,6 +337,8 @@ export interface CommanderSpec {
   mobility: number;
   melee: number;
   bio?: string;
+  /** Optional asset ID in pack.assets pointing to this commander's portrait image. */
+  portraitAssetId?: string;
   /** Optional active tactical skills usable by this commander in battle. */
   skills?: CommanderSkillSpec[];
 }

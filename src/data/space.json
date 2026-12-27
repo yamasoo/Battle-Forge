@@ -253,5 +253,8 @@
         { "id": "j_r_f2", "name": "掠影 II", "faction": "red", "templateId": "frigate", "divisionId": "j_div_r2", "divisionName": "敵突擊群", "divisionFormation": "wedge", "x": 25000, "y": 16300, "angleDeg": 98 }
       ]
     }
-  ]
+  ],
+  "presentation": {
+    "bgmProfile": "scifi_ambient"
+  }
 }

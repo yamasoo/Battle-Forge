@@ -352,5 +352,37 @@
         { "id": "n_r_dd2", "name": "黑影", "faction": "red", "templateId": "dd", "divisionId": "n_div_r2", "divisionName": "敵夜巡水雷戰隊", "divisionFormation": "line_ahead", "x": 22200, "y": 9600, "angleDeg": 90 }
       ]
     }
-  ]
+  ],
+  "assets": {
+    "shared_bg_disk_bac_1798337201064_7787": {
+      "id": "shared_bg_disk_bac_1798337201064_7787",
+      "kind": "background",
+      "uri": "./api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798337201064_7787.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "大艦巨砲海戰_戰場底圖"
+    },
+    "shared_map_disk_bac_1798337181870_4266": {
+      "id": "shared_map_disk_bac_1798337181870_4266",
+      "kind": "background",
+      "uri": "./api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798337181870_4266.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "大艦巨砲海戰_戰略輿圖"
+    },
+    "cutin_shared_disk_bac_1798337216881_6975": {
+      "id": "cutin_shared_disk_bac_1798337216881_6975",
+      "kind": "background",
+      "uri": "./api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798337216881_6975.png",
+      "mimeType": "image/png",
+      "source": "pack",
+      "label": "大艦巨砲海戰_CutIn"
+    }
+  },
+  "presentation": {
+    "bgmProfile": "naval_march",
+    "backgrounds": {
+      "default": "shared_bg_disk_bac_1798337201064_7787"
+    }
+  }
 }

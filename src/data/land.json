@@ -427,5 +427,8 @@
         { "id": "l_r_r_art1", "name": "北岸重砲兵連", "faction": "red", "templateId": "artillery", "divisionId": "l_r_div_r3", "divisionName": "敵北岸砲兵隊", "divisionFormation": "line_abreast", "x": 1400, "y": 660, "angleDeg": 90, "stanceId": "line" }
       ]
     }
-  ]
+  ],
+  "presentation": {
+    "bgmProfile": "napoleonic_fife"
+  }
 }

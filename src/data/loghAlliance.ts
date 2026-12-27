@@ -1,5 +1,4 @@
 import { getDataPack } from './index';
-import { applyBuiltInArtBackground } from './artCatalog';
 import { COMMANDER_SKILL_CATALOG } from '../engine/commanders';
 import { cloneDataPack, CURRENT_PACK_FORMAT_VERSION } from '../engine/forgeStore';
 import type {
@@ -1075,11 +1074,76 @@ export function buildLoghAlliancePack(): DataPack {
     skin: 'space-opera',
     termPackId: 'logh_alliance',
     bgmProfile: 'symphonic_space',
+    backgrounds: {
+      default: 'shared_bg_disk_bac_1798335943760_7072',
+    },
   };
-  applyBuiltInArtBackground(base, 'bg_nebula_imperial', 'default');
-  applyBuiltInArtBackground(base, 'bg_nebula_corridor', 'logh_05_corridor');
-  applyBuiltInArtBackground(base, 'bg_nebula_corridor', 'logh_06_iserlohn7');
-  applyBuiltInArtBackground(base, 'bg_nebula_corridor', 'logh_07_iserlohn8');
+
+  const sharedLoghAlliancePortraits = [
+    'disk_por_1798334763304_9066',
+    'disk_por_1798334763310_0327',
+    'disk_por_1798334763311_1525',
+    'disk_por_1798334763311_0506',
+    'disk_por_1798334763312_2485',
+    'disk_por_1798334763313_2440',
+    'disk_por_1798334763313_5072',
+    'disk_por_1798334763314_4769',
+    'disk_por_1798334763315_6129',
+    'disk_por_1798334763315_1524',
+    'disk_por_1798334763316_2931',
+  ];
+  const sharedLoghEmpirePortraits = [
+    'disk_por_1798334784371_3743',
+    'disk_por_1798334784376_6473',
+    'disk_por_1798334784377_2542',
+    'disk_por_1798334784378_4846',
+    'disk_por_1798334784378_0811',
+    'disk_por_1798334784379_5913',
+    'disk_por_1798334784380_1928',
+    'disk_por_1798334784381_0283',
+    'disk_por_1798334784381_5781',
+  ];
+
+  base.assets = {
+    ...(base.assets ?? {}),
+    shared_bg_disk_bac_1798335943760_7072: {
+      id: 'shared_bg_disk_bac_1798335943760_7072',
+      kind: 'background',
+      uri: './api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798335943760_7072.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '銀河英雄傳說：自由行星同盟軍戰役集_戰場底圖',
+    },
+    shared_map_disk_bac_1798335940847_9376: {
+      id: 'shared_map_disk_bac_1798335940847_9376',
+      kind: 'background',
+      uri: './api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798335940847_9376.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '銀河英雄傳說：自由行星同盟軍戰役集_戰略輿圖',
+    },
+  };
+
+  let allyIdx = 0;
+  let empIdx = 0;
+  const boundCommanders: Record<string, CommanderSpec> = {};
+  for (const [cid, spec] of Object.entries(LOGH_COMMANDERS)) {
+    const pid =
+      spec.faction === 'blue'
+        ? sharedLoghAlliancePortraits[allyIdx++ % sharedLoghAlliancePortraits.length]
+        : sharedLoghEmpirePortraits[empIdx++ % sharedLoghEmpirePortraits.length];
+    const assetId = `portrait_${cid}`;
+    base.assets[assetId] = {
+      id: assetId,
+      kind: 'sprite',
+      uri: `./api/shared-assets/file?path=portraits%2F${pid}.png`,
+      mimeType: 'image/png',
+      source: 'pack',
+      label: `${spec.name} 頭像`,
+    };
+    boundCommanders[cid] = { ...spec, portraitAssetId: assetId };
+  }
+  base.commanders = boundCommanders;
 
   base.campaigns = [
     {

@@ -73,17 +73,68 @@ function buildStrategicLogh3ProjectPack(): DataPack {
   base.rules.title = '銀河英雄傳說 III・大戰略模式';
   base.rules.subtitle = '帝國×同盟星系大戰略 × 回合制 41 槽位艦隊會戰（純 JSON 公開範本）';
   base.rules.tacticalMode = 'turn_based_fleet';
+  base.assets = {
+    ...(base.assets ?? {}),
+    shared_bg_disk_bac_1798335943760_7072: {
+      id: 'shared_bg_disk_bac_1798335943760_7072',
+      kind: 'background',
+      uri: './api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798335943760_7072.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '銀河英雄傳說：自由行星同盟軍戰役集_戰場底圖',
+    },
+    shared_map_disk_bac_1798335940847_9376: {
+      id: 'shared_map_disk_bac_1798335940847_9376',
+      kind: 'background',
+      uri: './api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798335940847_9376.png',
+      mimeType: 'image/png',
+      source: 'pack',
+      label: '銀河英雄傳說：自由行星同盟軍戰役集_戰略輿圖',
+    },
+  };
   base.presentation = {
     ...(base.presentation ?? {}),
     skin: 'space-opera',
     bgmProfile: 'symphonic_space',
+    backgrounds: {
+      ...(base.presentation?.backgrounds ?? {}),
+      default: 'shared_bg_disk_bac_1798335943760_7072',
+    },
   };
-  base.strategic = createStarterStrategicPack({
+  const strategic = createStarterStrategicPack({
     title: '銀河英雄傳說 III・雙迴廊大戰略',
     genre: 'logh_dual',
     domain: 'space',
     tacticalMode: 'turn_based_fleet',
   });
+  const sharedPortraitMap: Record<number, string> = {
+    0: './api/shared-assets/file?path=portraits%2Fdisk_por_1798334784371_3743.png',
+    1: './api/shared-assets/file?path=portraits%2Fdisk_por_1798334784376_6473.png',
+    10: './api/shared-assets/file?path=portraits%2Fdisk_por_1798334763304_9066.png',
+    11: './api/shared-assets/file?path=portraits%2Fdisk_por_1798334763310_0327.png',
+  };
+  strategic.assets = [
+    ...(strategic.assets ?? []),
+    {
+      id: 'shared_map_disk_bac_1798335940847_9376',
+      kind: 'strategy_map',
+      path: './api/shared-assets/file?path=backgrounds%2Fdisk_bac_1798335940847_9376.png',
+      localOnly: true,
+    },
+    ...strategic.commanders
+      .filter((c) => sharedPortraitMap[c.id])
+      .map((c) => {
+        const assetId = `portrait_cmd_${c.id}`;
+        c.portraitAssetId = assetId;
+        return {
+          id: assetId,
+          kind: 'portrait' as const,
+          path: sharedPortraitMap[c.id],
+          localOnly: true,
+        };
+      }),
+  ];
+  base.strategic = strategic;
   return base;
 }
 
