@@ -178,38 +178,57 @@ function sliceUnitSpritesWithChromaKey(
             const imgData = wg.getImageData(0, 0, workW, workH);
             const px = imgData.data;
 
-            // Sample corner background color to adapt to MOSS green screen hue
+            // Sample corner pixels: detect chroma-key green screen OR uniform solid dark/light background
             const corners = [
               0,
               (workW - 1) * 4,
               (workH - 1) * workW * 4,
               ((workH - 1) * workW + (workW - 1)) * 4,
             ];
-            let bgR = 0;
-            let bgG = 255;
-            let bgB = 0;
-            let samples = 0;
+            let greenR = 0;
+            let greenG = 0;
+            let greenB = 0;
+            let greenSamples = 0;
+            let avgR = 0;
+            let avgG = 0;
+            let avgB = 0;
             for (const off of corners) {
+              avgR += px[off];
+              avgG += px[off + 1];
+              avgB += px[off + 2];
               if (px[off + 1] > px[off] + 20 && px[off + 1] > px[off + 2] + 20) {
-                bgR += px[off];
-                bgG += px[off + 1];
-                bgB += px[off + 2];
-                samples += 1;
+                greenR += px[off];
+                greenG += px[off + 1];
+                greenB += px[off + 2];
+                greenSamples += 1;
               }
             }
-            if (samples > 0) {
-              bgR /= samples;
-              bgG /= samples;
-              bgB /= samples;
-            }
+            const isGreenMode = greenSamples >= 2;
+            const bgR = isGreenMode ? greenR / greenSamples : avgR / corners.length;
+            const bgG = isGreenMode ? greenG / greenSamples : avgG / corners.length;
+            const bgB = isGreenMode ? greenB / greenSamples : avgB / corners.length;
 
-            const isBgPixel = (idx: number): boolean => {
+            const isBgHard = (idx: number): boolean => {
               const r0 = px[idx];
               const g0 = px[idx + 1];
               const b0 = px[idx + 2];
-              const greenDom = g0 - Math.max(r0, b0);
               const distSq = (r0 - bgR) ** 2 + (g0 - bgG) ** 2 + (b0 - bgB) ** 2;
-              return greenDom > 26 || (greenDom > 14 && distSq < 9000);
+              if (isGreenMode) {
+                const greenDom = g0 - Math.max(r0, b0);
+                return greenDom > 26 || (greenDom > 14 && distSq < 9000);
+              }
+              return distSq <= 34 * 34;
+            };
+
+            const bgSoftAlpha = (idx: number): number | null => {
+              if (isGreenMode) return null;
+              const dr = px[idx] - bgR;
+              const dg = px[idx + 1] - bgG;
+              const db = px[idx + 2] - bgB;
+              const d = Math.sqrt(dr * dr + dg * dg + db * db);
+              if (d <= 34) return 0;
+              if (d <= 64) return Math.round(((d - 34) / 30) * 255);
+              return null;
             };
 
             // BFS flood-fill from all 4 edges so interior colors stay protected
@@ -220,9 +239,17 @@ function sliceUnitSpritesWithChromaKey(
             const push = (x: number, y: number) => {
               const p = y * workW + x;
               if (visited[p]) return;
-              if (!isBgPixel(p * 4)) return;
-              visited[p] = 1;
-              queue[qTail++] = p;
+              const off = p * 4;
+              if (isBgHard(off)) {
+                visited[p] = 1;
+                queue[qTail++] = p;
+              } else {
+                const softA = bgSoftAlpha(off);
+                if (softA !== null) {
+                  visited[p] = 1;
+                  px[off + 3] = Math.min(px[off + 3], softA);
+                }
+              }
             };
             for (let x = 0; x < workW; x += 1) {
               push(x, 0);
@@ -243,13 +270,15 @@ function sliceUnitSpritesWithChromaKey(
               if (y + 1 < workH) push(x, y + 1);
             }
 
-            // Soft green despill on remaining edge pixels
-            for (let i = 0; i < workW * workH; i += 1) {
-              const off = i * 4;
-              if (px[off + 3] === 0) continue;
-              const maxRB = Math.max(px[off], px[off + 2]);
-              if (px[off + 1] > maxRB + 12) {
-                px[off + 1] = Math.round((px[off + 1] + maxRB) * 0.5);
+            // Soft green despill on remaining edge pixels (chroma-key green mode only)
+            if (isGreenMode) {
+              for (let i = 0; i < workW * workH; i += 1) {
+                const off = i * 4;
+                if (px[off + 3] === 0) continue;
+                const maxRB = Math.max(px[off], px[off + 2]);
+                if (px[off + 1] > maxRB + 12) {
+                  px[off + 1] = Math.round((px[off + 1] + maxRB) * 0.5);
+                }
               }
             }
 
