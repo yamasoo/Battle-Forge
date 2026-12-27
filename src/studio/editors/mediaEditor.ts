@@ -74,6 +74,48 @@ const SKIN_CARDS: Array<{ id: PresentationSkin; title: string; desc: string; pre
 
 const BGM_SLOTS: BgmSlot[] = ['menu', 'deploy', 'battle', 'climax', 'victory', 'defeat'];
 
+const ACE_STEP_PROFILE_PRESETS: Record<string, { tags: string; bpm: number; keyscale: string; shortLabel: string }> = {
+  symphonic_space: {
+    tags: 'grand romantic classical symphony orchestra, Mahler and Dvorak style, sweeping strings, solemn French horns, resonant timpani, galactic space opera strategy game BGM, instrumental, no vocals',
+    bpm: 108,
+    keyscale: 'D minor',
+    shortLabel: '古典交響星海',
+  },
+  naval_march: {
+    tags: 'heroic early 20th century naval military brass march, heavy trombones, tubas, crisp marching snare drums, battleship fleet strategy game BGM, instrumental, no vocals',
+    bpm: 118,
+    keyscale: 'C minor',
+    shortLabel: '大艦巨砲軍樂',
+  },
+  eastern_war: {
+    tags: 'epic ancient Chinese historical war soundtrack, thunderous war drums and taiko, dramatic erhu, guzheng, bronze war horns, pentatonic scale, grand strategy battlefield BGM, instrumental, no vocals',
+    bpm: 114,
+    keyscale: 'D minor',
+    shortLabel: '東方五聲戰鼓',
+  },
+  napoleonic_fife: {
+    tags: '19th century Napoleonic military march, bright fifes and piccolos, crisp rhythmic military snare drums, brass fanfare, European line battle wargame BGM, instrumental, no vocals',
+    bpm: 120,
+    keyscale: 'G major',
+    shortLabel: '歐陸軍笛行軍',
+  },
+  scifi_ambient: {
+    tags: 'cinematic hard sci-fi deep space orchestral hybrid, wide atmospheric synth pads, pulsing sub-bass arpeggios, tense tactical starship bridge BGM, instrumental, no vocals',
+    bpm: 100,
+    keyscale: 'A minor',
+    shortLabel: '深空太空脈衝',
+  },
+};
+
+const ACE_STEP_SLOT_MOOD: Record<BgmSlot, { suffix: string; bpmDelta: number }> = {
+  menu: { suffix: 'majestic main title overture, noble theme, loopable', bpmDelta: -10 },
+  deploy: { suffix: 'calm tense strategic map planning, steady pulse, loopable', bpmDelta: -8 },
+  battle: { suffix: 'intense rhythmic tactical combat march, driving momentum, loopable', bpmDelta: 4 },
+  climax: { suffix: 'urgent climactic decisive battle crescendo, dramatic brass and percussion', bpmDelta: 12 },
+  victory: { suffix: 'triumphant heroic victory fanfare, uplifting brass resolution', bpmDelta: 0 },
+  defeat: { suffix: 'melancholic solemn elegy, slow somber strings, tragic aftermath', bpmDelta: -24 },
+};
+
 function readFileAsDataUri(file: File, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     if (file.size > maxBytes) {
@@ -189,6 +231,22 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   let comfyBusy = false;
   let comfyStatusMsg = '';
   let comfyStatusEl: HTMLElement | null = null;
+  let aceBgmSlot: BgmSlot = 'battle';
+  let aceBgmDuration = 60;
+  let aceBgmBusy = false;
+  let aceBgmStatusMsg = '';
+  let aceBgmStatusEl: HTMLElement | null = null;
+  let aceBgmGenerated: {
+    profileId: string;
+    profileTitle: string;
+    slot: BgmSlot;
+    audioUrl: string;
+    label: string;
+    duration: number;
+    seed: number;
+    elapsedSec: number;
+    savedToShared: boolean;
+  } | null = null;
   let comfyGenerated: {
     kind: MossAssetKind;
     dataUri: string;
@@ -203,6 +261,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
   let asStatusText = '尚未載入（若本機有開 Audio Studio，可點右側按鈕載入曲庫）';
 
   const body = h('div');
+  const bgmAceHost = h('div');
   const promptHost = h('div');
 
   const stopPreview = () => {
@@ -774,6 +833,215 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
       (Boolean(pack.presentation?.scenarioBgmProfiles?.[bgmTargetKey]) ||
         Object.keys(pack.presentation?.scenarioBgm?.[bgmTargetKey] ?? {}).length > 0);
 
+    const triggerAceBgmGenerate = async (profileId: string, profileTitle: string) => {
+      if (aceBgmBusy) return;
+      const preset = ACE_STEP_PROFILE_PRESETS[profileId] ?? ACE_STEP_PROFILE_PRESETS.symphonic_space;
+      const slotMood = ACE_STEP_SLOT_MOOD[aceBgmSlot] ?? ACE_STEP_SLOT_MOOD.battle;
+      const bpm = Math.max(60, Math.min(180, preset.bpm + slotMood.bpmDelta));
+      const tags = `${preset.tags}, ${slotMood.suffix}`;
+      const sharedLabel = `ACE1.5_${preset.shortLabel}_${BGM_SLOT_LABELS[aceBgmSlot].split('（')[0]}_${aceBgmDuration}s`;
+
+      aceBgmBusy = true;
+      const started = Date.now();
+      aceBgmStatusMsg = `⏳ 已送出至本機 ComfyUI（ACE-Step 1.5 Turbo）：正在為「${preset.shortLabel}・${BGM_SLOT_LABELS[aceBgmSlot]}」作曲（${aceBgmDuration}s）…`;
+      paintBgmAceBar();
+      const timer = window.setInterval(() => {
+        if (!aceBgmBusy) return;
+        const sec = Math.floor((Date.now() - started) / 1000);
+        aceBgmStatusMsg = `⏳ ComfyUI ACE-Step 1.5 作曲中（+${sec}s，${preset.shortLabel}・${aceBgmDuration}s・自動存進全區共用 BGM 庫）…`;
+        if (aceBgmStatusEl) aceBgmStatusEl.textContent = aceBgmStatusMsg;
+      }, 1000);
+
+      try {
+        const res = await fetch('./api/integrations/comfy-bgm-generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            comfyUrl: endpoints.comfyUrl || 'http://127.0.0.1:8188',
+            tags,
+            lyrics: '[Instrumental]',
+            bpm,
+            duration: aceBgmDuration,
+            keyscale: preset.keyscale,
+            savePrefix: `bgm_${profileId}_${aceBgmSlot}`,
+            saveToShared: true,
+            sharedLabel,
+            sharedTags: ['ace-step-1.5', profileId, aceBgmSlot],
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          audioUrl?: string;
+          dataUri?: string;
+          sharedItem?: { id: string; uri: string; label: string } | null;
+          duration?: number;
+          seed?: number;
+          elapsedSec?: number;
+          error?: string;
+        };
+        if (!res.ok || !data.ok || !(data.audioUrl || data.dataUri)) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        const finalUrl = data.audioUrl || data.dataUri || '';
+        aceBgmGenerated = {
+          profileId,
+          profileTitle,
+          slot: aceBgmSlot,
+          audioUrl: finalUrl,
+          label: data.sharedItem?.label || sharedLabel,
+          duration: data.duration || aceBgmDuration,
+          seed: data.seed || 0,
+          elapsedSec: data.elapsedSec || 0,
+          savedToShared: Boolean(data.sharedItem),
+        };
+        aceBgmStatusMsg = `✅ ACE-Step 1.5 作曲完成（${aceBgmGenerated.elapsedSec}s，Seed ${aceBgmGenerated.seed}）！${aceBgmGenerated.savedToShared ? '已自動存入「全區共用素材庫 → BGM 音樂收藏」（跨專案共用）' : ''}`;
+        ctx.onToast(`🎵 ACE-Step 1.5 已產出共用 BGM：${aceBgmGenerated.label}`);
+      } catch (err) {
+        aceBgmStatusMsg = `❌ ACE-Step 1.5 作曲失敗：${err instanceof Error ? err.message : String(err)}`;
+        ctx.onToast('ACE-Step 1.5 作曲失敗，請確認本機 ComfyUI (:8188) 已啟動');
+      } finally {
+        window.clearInterval(timer);
+        aceBgmBusy = false;
+        paintBgmAceBar();
+      }
+    };
+
+    const paintBgmAceBar = () => {
+      clearChildren(bgmAceHost);
+      bgmAceHost.append(
+        h(
+          'div',
+          {
+            style: {
+              padding: '8px 10px',
+              borderRadius: '8px',
+              background: 'var(--bg-sunken)',
+              border: '1px solid var(--line)',
+              marginBottom: '12px',
+              fontSize: '12px',
+            },
+          },
+          h(
+            'div',
+            { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+            h('strong', null, '🎼 ComfyUI ACE-Step 1.5 共用 BGM 直出設定：'),
+            h('span', { className: 'studio-muted' }, '目標情境：'),
+            h(
+              'select',
+              {
+                className: 'select',
+                style: { width: 'auto' },
+                onChange: (e: Event) => {
+                  aceBgmSlot = (e.target as HTMLSelectElement).value as BgmSlot;
+                  paintBgmAceBar();
+                },
+              },
+              ...BGM_SLOTS.map((s) =>
+                h('option', { value: s, selected: s === aceBgmSlot ? true : undefined }, BGM_SLOT_LABELS[s]),
+              ),
+            ),
+            h('span', { className: 'studio-muted' }, '長度：'),
+            h(
+              'select',
+              {
+                className: 'select',
+                style: { width: 'auto' },
+                onChange: (e: Event) => {
+                  aceBgmDuration = Number((e.target as HTMLSelectElement).value) || 60;
+                  paintBgmAceBar();
+                },
+              },
+              h('option', { value: '45', selected: aceBgmDuration === 45 ? true : undefined }, '45 秒（快速）'),
+              h('option', { value: '60', selected: aceBgmDuration === 60 ? true : undefined }, '60 秒（標準循環）'),
+              h('option', { value: '90', selected: aceBgmDuration === 90 ? true : undefined }, '90 秒（完整交響）'),
+            ),
+            h('span', { className: 'studio-muted' }, '（點上方任一曲風卡片的「🎵 ACE 1.5 生曲入全區庫」即可直出 MP3 並跨專案共用）'),
+          ),
+          (aceBgmStatusEl = h(
+            'div',
+            {
+              className: 'studio-muted',
+              style: {
+                marginTop: '6px',
+                fontWeight: '600',
+                display: aceBgmStatusMsg ? 'block' : 'none',
+              },
+            },
+            aceBgmStatusMsg,
+          )),
+          ...(aceBgmGenerated
+            ? [
+                h(
+                  'div',
+                  {
+                    style: {
+                      marginTop: '8px',
+                      padding: '8px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--accent)',
+                      display: 'flex',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                    },
+                  },
+                  h('strong', null, `🎵 ${aceBgmGenerated.label}`),
+                  h('audio', {
+                    controls: true,
+                    src: aceBgmGenerated.audioUrl,
+                    style: { height: '30px' },
+                  }),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-primary btn-sm',
+                      onClick: () => {
+                        if (!aceBgmGenerated) return;
+                        const slot = aceBgmGenerated.slot;
+                        const assetId = `bgm_ace_${aceBgmGenerated.profileId}_${slot}_${Date.now().toString(36).slice(-4)}`;
+                        pack.assets = {
+                          ...(pack.assets ?? {}),
+                          [assetId]: {
+                            id: assetId,
+                            kind: 'bgm',
+                            uri: aceBgmGenerated.audioUrl,
+                            mimeType: 'audio/mpeg',
+                            source: 'pack',
+                            label: aceBgmGenerated.label,
+                          },
+                        };
+                        if (isScenarioBgmMode && slot !== 'menu') {
+                          const prev = pack.presentation?.scenarioBgm ?? {};
+                          pack.presentation = {
+                            ...(pack.presentation ?? {}),
+                            scenarioBgm: {
+                              ...prev,
+                              [bgmTargetKey]: { ...(prev[bgmTargetKey] ?? {}), [slot]: assetId },
+                            },
+                          };
+                        } else {
+                          pack.presentation = {
+                            ...(pack.presentation ?? {}),
+                            bgm: { ...(pack.presentation?.bgm ?? {}), [slot]: assetId },
+                          };
+                        }
+                        ctx.onCommit(pack, `套用 ACE-Step 1.5 共用 BGM（${BGM_SLOT_LABELS[slot]}）`, aceBgmGenerated.label);
+                        ctx.onToast(`✅ 已套用「${aceBgmGenerated.label}」至本專案「${BGM_SLOT_LABELS[slot]}」槽位！`);
+                        paint();
+                      },
+                    },
+                    `✅ 套用到本專案「${BGM_SLOT_LABELS[aceBgmGenerated.slot]}」`,
+                  ),
+                  h('a', { className: 'btn btn-sm', href: '#/shared' }, '🌐 前往全區 BGM 庫'),
+                ),
+              ]
+            : []),
+        ),
+      );
+    };
+    paintBgmAceBar();
+
     const bgmProfileGrid = h(
       'div',
       {
@@ -781,7 +1049,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
           gap: '8px',
-          marginBottom: '12px',
+          marginBottom: '10px',
         },
       },
       ...BGM_PROFILES.map((prof) => {
@@ -801,7 +1069,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
           h('div', { className: 'theme-card-sub' }, prof.subtitle),
           h(
             'div',
-            { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+            { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' } },
             h(
               'button',
               {
@@ -834,6 +1102,16 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
                 },
               },
               isThisPlaying ? '⏹ 停止試聽' : active ? '▶ 試聽此曲風' : '套用並試聽',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-sm',
+                disabled: aceBgmBusy ? true : undefined,
+                onClick: () => void triggerAceBgmGenerate(prof.id, prof.title),
+              },
+              '🎵 ACE 1.5 生曲入全區庫',
             ),
           ),
         );
@@ -946,6 +1224,7 @@ export function renderMediaEditor(container: HTMLElement, ctx: MediaEditorContex
         `內建 5 套多聲部管弦／軍樂風格（目前套用至：${bgmTargetLabel}）`,
       ),
       bgmProfileGrid,
+      bgmAceHost,
       h('div', { className: 'studio-muted', style: { fontSize: '12px', marginBottom: '10px' } }, asStatusText),
       h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, ...bgmRows),
     );

@@ -143,6 +143,25 @@ class ComfyMossGenerateRequest(BaseModel):
     savePrefix: str = "studio_gen"
 
 
+class ComfyAceStepBgmRequest(BaseModel):
+    comfyUrl: str = "http://127.0.0.1:8188"
+    tags: str
+    lyrics: str = "[Instrumental]"
+    bpm: int = 116
+    duration: float = 60.0
+    keyscale: str = "D minor"
+    timesignature: str = "4"
+    seed: int = 0
+    unet: str = "acestep_v1.5_xl_turbo_bf16.safetensors"
+    clip1: str = "qwen_0.6b_ace15.safetensors"
+    clip2: str = "qwen_1.7b_ace15.safetensors"
+    vae: str = "ace_1.5_vae.safetensors"
+    savePrefix: str = "bgm_acestep"
+    saveToShared: bool = True
+    sharedLabel: str = ""
+    sharedTags: list[str] = []
+
+
 class SharedAssetUploadRequest(BaseModel):
     category: str
     label: str
@@ -1496,6 +1515,210 @@ def create_app(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> FastAPI:
                 "height": h,
                 "seed": seed,
                 "quality": "turbo" if is_turbo else "final",
+                "elapsedSec": round(time.time() - started, 1),
+                "promptId": prompt_id,
+            }
+        )
+
+    @app.post("/api/integrations/comfy-bgm-generate")
+    def api_comfy_bgm_generate(req: ComfyAceStepBgmRequest) -> JSONResponse:
+        import random
+
+        started = time.time()
+        try:
+            base = validate_loopback_url(req.comfyUrl or "http://127.0.0.1:8188")
+        except HTTPException as exc:
+            return JSONResponse({"ok": False, "error": exc.detail}, status_code=400)
+
+        bpm = max(40, min(220, int(req.bpm or 116)))
+        duration = max(15.0, min(180.0, float(req.duration or 60.0)))
+        seed = int(req.seed) if int(req.seed or 0) > 0 else random.randint(1, 2_147_483_647)
+        prefix = _safe_stem(req.savePrefix, "bgm_acestep")
+        tsig = req.timesignature if req.timesignature in {"2", "3", "4", "6"} else "4"
+
+        # 100% official ComfyUI ACE-Step 1.5 Turbo workflow
+        api_prompt: dict[str, Any] = {
+            "1": {
+                "class_type": "UNETLoader",
+                "inputs": {"unet_name": req.unet, "weight_dtype": "default"},
+            },
+            "2": {
+                "class_type": "ModelSamplingAuraFlow",
+                "inputs": {"model": ["1", 0], "shift": 3.0},
+            },
+            "3": {
+                "class_type": "DualCLIPLoader",
+                "inputs": {
+                    "clip_name1": req.clip1,
+                    "clip_name2": req.clip2,
+                    "type": "ace",
+                    "device": "default",
+                },
+            },
+            "4": {
+                "class_type": "VAELoader",
+                "inputs": {"vae_name": req.vae},
+            },
+            "5": {
+                "class_type": "EmptyAceStep1.5LatentAudio",
+                "inputs": {"seconds": duration, "batch_size": 1},
+            },
+            "6": {
+                "class_type": "TextEncodeAceStepAudio1.5",
+                "inputs": {
+                    "clip": ["3", 0],
+                    "tags": req.tags,
+                    "lyrics": req.lyrics or "[Instrumental]",
+                    "seed": seed,
+                    "bpm": bpm,
+                    "duration": duration,
+                    "timesignature": tsig,
+                    "language": "en",
+                    "keyscale": req.keyscale or "D minor",
+                    "generate_audio_codes": True,
+                    "cfg_scale": 2.0,
+                    "temperature": 0.85,
+                    "top_p": 0.9,
+                    "top_k": 0,
+                    "min_p": 0.0,
+                },
+            },
+            "7": {
+                "class_type": "ConditioningZeroOut",
+                "inputs": {"conditioning": ["6", 0]},
+            },
+            "8": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "model": ["2", 0],
+                    "seed": seed,
+                    "steps": 8,
+                    "cfg": 1.0,
+                    "sampler_name": "euler",
+                    "scheduler": "simple",
+                    "positive": ["6", 0],
+                    "negative": ["7", 0],
+                    "latent_image": ["5", 0],
+                    "denoise": 1.0,
+                },
+            },
+            "9": {
+                "class_type": "VAEDecodeAudio",
+                "inputs": {"samples": ["8", 0], "vae": ["4", 0]},
+            },
+            "10": {
+                "class_type": "SaveAudioMP3",
+                "inputs": {
+                    "audio": ["9", 0],
+                    "filename_prefix": f"BattleForge/{prefix}",
+                    "quality": "V0",
+                },
+            },
+        }
+
+        try:
+            submit_body = json.dumps(
+                {"prompt": api_prompt, "client_id": "battle-forge-studio"}
+            ).encode("utf-8")
+            submit_req = urllib.request.Request(
+                f"{base}/prompt",
+                data=submit_body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(submit_req, timeout=15.0) as resp:
+                submit_res = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")[:400]
+            except Exception:
+                pass
+            return JSONResponse(
+                {"ok": False, "error": f"ComfyUI 拒絕 ACE-Step 1.5 排程 (HTTP {exc.code})：{err_body}"},
+                status_code=502,
+            )
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"無法送出 ACE-Step 1.5 任務：{exc}"}, status_code=502)
+
+        prompt_id = str(submit_res.get("prompt_id") or "")
+        if not prompt_id:
+            return JSONResponse({"ok": False, "error": f"ComfyUI 未回傳 prompt_id：{submit_res}"}, status_code=502)
+
+        deadline = time.time() + 240.0
+        audio_meta: dict[str, Any] | None = None
+        while time.time() < deadline:
+            time.sleep(0.9)
+            ok_hist, hist, _ = _http_get_json_loopback(
+                base,
+                f"/history/{urllib.parse.quote(prompt_id, safe='')}",
+                timeout=5.0,
+            )
+            if not ok_hist or not isinstance(hist, dict):
+                continue
+            entry = hist.get(prompt_id)
+            if not isinstance(entry, dict):
+                continue
+            status = entry.get("status") if isinstance(entry.get("status"), dict) else {}
+            if status.get("status_str") == "error":
+                return JSONResponse(
+                    {"ok": False, "error": f"ACE-Step 1.5 執行失敗：{status.get('messages') or '未知錯誤'}"},
+                    status_code=502,
+                )
+            outputs = entry.get("outputs") if isinstance(entry.get("outputs"), dict) else {}
+            save_out = outputs.get("10") if isinstance(outputs.get("10"), dict) else {}
+            auds = save_out.get("audio") if isinstance(save_out.get("audio"), list) else []
+            if not auds:
+                for node_out in outputs.values():
+                    if isinstance(node_out, dict) and isinstance(node_out.get("audio"), list) and node_out["audio"]:
+                        auds = node_out["audio"]
+                        break
+            if auds and isinstance(auds[0], dict):
+                audio_meta = auds[0]
+                break
+
+        if not audio_meta:
+            return JSONResponse({"ok": False, "error": "ACE-Step 1.5 產曲逾時（超過 240 秒）"}, status_code=504)
+
+        qs = urllib.parse.urlencode(
+            {
+                "filename": str(audio_meta.get("filename") or ""),
+                "subfolder": str(audio_meta.get("subfolder") or ""),
+                "type": str(audio_meta.get("type") or "output"),
+            }
+        )
+        try:
+            with urllib.request.urlopen(f"{base}/view?{qs}", timeout=25.0) as resp:
+                raw_audio = resp.read()
+                ctype = _detect_audio_mime(raw_audio, str(audio_meta.get("filename") or ""), resp.headers.get("Content-Type"))
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"讀取 ACE-Step 1.5 音檔失敗：{exc}"}, status_code=502)
+
+        b64 = base64.b64encode(raw_audio).decode("ascii")
+        data_uri = f"data:{ctype};base64,{b64}"
+        shared_item: dict[str, Any] | None = None
+        if req.saveToShared:
+            try:
+                label = (req.sharedLabel or prefix).strip()
+                shared_item = _store_shared_asset(
+                    "bgm",
+                    label,
+                    data_uri,
+                    tags=list(req.sharedTags or ["ace-step-1.5"]),
+                )
+            except Exception:
+                shared_item = None
+
+        return JSONResponse(
+            {
+                "ok": True,
+                "dataUri": data_uri,
+                "audioUrl": shared_item["uri"] if shared_item else data_uri,
+                "sharedItem": shared_item,
+                "filename": str(audio_meta.get("filename") or f"{prefix}.mp3"),
+                "duration": duration,
+                "bpm": bpm,
+                "seed": seed,
                 "elapsedSec": round(time.time() - started, 1),
                 "promptId": prompt_id,
             }
