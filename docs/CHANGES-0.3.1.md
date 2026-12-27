@@ -64,7 +64,7 @@
 - 新增 `.github/workflows/ci.yml`：前端建置與測試、Python lint 與測試。
 - 新增 `requirements-dev.txt`、`ruff.toml`。
 
-目前結果：前端 325 個測試、Python 27 個測試全部通過。
+目前結果：前端 323 個測試、Python 27 個測試全部通過。
 
 ## 七、這次沒有處理的項目
 
