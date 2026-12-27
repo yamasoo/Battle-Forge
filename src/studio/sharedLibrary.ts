@@ -553,8 +553,10 @@ export function hydratePackWithDiskSharedAssets(
   }
 
   // 4. Unit/Ship sprites: auto-bind disk sprites tagged with `tpl_<templateId>`
+  // Skip space-opera tactical packs (LOGH Alliance) which intentionally use crisp vector fleet icons.
   const sprites = diskItems.filter((i) => i.category === 'sprites');
-  if (sprites.length > 0 && pack.templates) {
+  const skipAutoSprites = pack.presentation?.skin === 'space-opera' && !pack.strategic;
+  if (!skipAutoSprites && sprites.length > 0 && pack.templates) {
     for (const [tplId, tpl] of Object.entries(pack.templates)) {
       const assetId = `unit_${tplId}`;
       if (pack.assets?.[assetId]?.uri) continue;

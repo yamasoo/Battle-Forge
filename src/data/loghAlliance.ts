@@ -1079,16 +1079,6 @@ export function buildLoghAlliancePack(): DataPack {
     ['defeat', '戰役敗北'],
   ] as const;
 
-  const loghSprites: Record<string, string> = {
-    alliance_line_div: '同盟主力戰列分艦隊精靈圖',
-    alliance_heavy_div: '同盟重砲旗艦分艦隊精靈圖',
-    alliance_fast_div: '同盟高速突擊分艦隊精靈圖',
-    alliance_carrier_div: '同盟空母艦載機分艦隊精靈圖',
-    empire_line_div: '帝國標準戰列分艦隊精靈圖',
-    empire_heavy_div: '帝國旗艦重裝分艦隊精靈圖',
-    empire_lancer_div: '帝國高速槍騎兵分艦隊精靈圖',
-  };
-
   base.assets = {
     builtin_bg_logh_tactical: {
       id: 'builtin_bg_logh_tactical',
@@ -1115,18 +1105,6 @@ export function buildLoghAlliancePack(): DataPack {
       label: '銀河英雄傳說・會戰 Cut-in',
     },
   };
-
-  for (const [tplId, label] of Object.entries(loghSprites)) {
-    const assetId = `unit_${tplId}`;
-    base.assets[assetId] = {
-      id: assetId,
-      kind: 'sprite',
-      uri: `./assets/builtin/sprites/logh_${tplId}.png`,
-      mimeType: 'image/png',
-      source: 'pack',
-      label,
-    };
-  }
 
   const bgmMap: Record<string, string> = {};
   for (const [slot, slotLabel] of symphonicBgmSlots) {

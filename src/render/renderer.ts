@@ -347,7 +347,34 @@ export class TacticalRenderer {
       if (p.x < -120 || p.x > canvasW + 120 || p.y < -120 || p.y > canvasH + 120) continue;
 
       const isSel = ent.id === selectedId || (divisionMode && selected !== null && ent.divisionId === selected.divisionId);
-      const customSpriteUri = sim.pack.assets?.[`unit_${ent.templateId}`]?.uri;
+      const customSpriteUri = (() => {
+        const assets = sim.pack.assets;
+        if (!assets) return undefined;
+        const exact = assets[`unit_${ent.templateId}`]?.uri;
+        if (exact) return exact;
+        // Fallback by unitClass & templateId keywords so historical preset ships/regiments inherit closest sprite
+        const uc = (ent.unitClass || '').toLowerCase();
+        const tid = (ent.templateId || '').toLowerCase();
+        const domain = sim.pack.rules.domain;
+        if (domain === 'naval') {
+          if (uc === 'transport' || /transport|convoy|merchant/.test(tid)) return assets.unit_transport?.uri;
+          if (uc === 'destroyer' || /destroyer|torpedo|gunboat|_dd\b/.test(tid)) return assets.unit_dd?.uri;
+          if (uc === 'cruiser' || /cruiser|frigate|_ca\b|_cl\b/.test(tid)) return assets.unit_ca?.uri;
+          return assets.unit_bb?.uri || assets.unit_ca?.uri;
+        }
+        if (domain === 'space') {
+          if (/carrier/.test(uc) || /carrier/.test(tid)) return assets.unit_sp_carrier?.uri || assets.unit_dreadnought?.uri;
+          if (/battlecruiser/.test(uc) || /battlecruiser/.test(tid)) return assets.unit_sp_battlecruiser?.uri || assets.unit_dreadnought?.uri;
+          if (uc === 'frigate' || uc === 'destroyer' || /frigate|destroyer|corvette/.test(tid)) return assets.unit_frigate?.uri;
+          return assets.unit_dreadnought?.uri || assets.unit_frigate?.uri;
+        }
+        // Land domain (skip LOGH space-opera land-physics pack so it keeps crisp vector fleet icons)
+        if (sim.pack.presentation?.skin === 'space-opera') return undefined;
+        if (uc === 'artillery' || /artillery|cannon|gun|mortar|catapult/.test(tid)) return assets.unit_artillery?.uri;
+        if (uc === 'cavalry' || /cavalry|lancer|cuirassier|hussar|horse|knight/.test(tid)) return assets.unit_cavalry?.uri;
+        if (/bow|archer|crossbow|skirmisher|rifle/.test(tid)) return assets.unit_longbowmen?.uri || assets.unit_infantry?.uri;
+        return assets.unit_infantry?.uri;
+      })();
       let drewCustomSprite = false;
       if (customSpriteUri && typeof Image !== 'undefined') {
         let spriteImg = this.bgImgCache.get(customSpriteUri);

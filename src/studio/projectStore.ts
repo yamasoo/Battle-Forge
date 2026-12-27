@@ -161,8 +161,8 @@ function buildStrategicThreeKingdomsProjectPack(): DataPack {
 function buildStrategicLogh3ProjectPack(): DataPack {
   const base = cloneDataPack(getDataPack('space'));
   base.formatVersion = CURRENT_PACK_FORMAT_VERSION;
-  base.rules.title = '銀河英雄傳說 III・大戰略模式';
-  base.rules.subtitle = '帝國×同盟星系大戰略 × 回合制 41 槽位艦隊會戰（純 JSON 公開範本）';
+  base.rules.title = '星海雙迴廊・大戰略示範範本';
+  base.rules.subtitle = '6 星域 × 雙勢力 × 4 位示範提督 × 回合制 41 槽位艦隊會戰（純 JSON 精簡教學範本，非完整 18 星域戰役）';
   base.rules.tacticalMode = 'turn_based_fleet';
   const symphonicBgm = buildBuiltinBgmAssets('symphonic_space', '古典交響・星海史詩');
   base.assets = {
@@ -203,7 +203,7 @@ function buildStrategicLogh3ProjectPack(): DataPack {
     bgm: symphonicBgm.bgm,
   };
   const strategic = createStarterStrategicPack({
-    title: '銀河英雄傳說 III・雙迴廊大戰略',
+    title: '星海雙迴廊・大戰略示範範本（6 星域 × 41 槽位回合制）',
     genre: 'logh_dual',
     domain: 'space',
     tacticalMode: 'turn_based_fleet',
