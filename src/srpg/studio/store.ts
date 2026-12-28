@@ -57,6 +57,16 @@ export class SrpgProjectStore {
     this.storage.setItem(INDEX_KEY, JSON.stringify(this.list().filter((m) => m.id !== id)));
   }
 
+  /** A new project kept in memory only: it is saved on the first edit, so an untouched blank never piles up. */
+  draft(name?: string): RtkProject {
+    const id = `srpg_${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
+    return newProject(id, name);
+  }
+
+  has(id: string): boolean {
+    return this.list().some((m) => m.id === id);
+  }
+
   create(name?: string): RtkProject {
     const id = `srpg_${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
     const p = newProject(id, name);

@@ -479,7 +479,12 @@ function render() {
     : renderCheck(issues);
   renderPreview(issues);
   const sel = $<HTMLSelectElement>('#project');
-  sel.innerHTML = store.list().map((m) => opt(m.id, m.name, project.id)).join('');
+  const metas = store.list();
+  const unsaved = !metas.some((m) => m.id === project.id);
+  sel.innerHTML = (unsaved ? opt(project.id, `${project.name}（尚未儲存）`, project.id) : '') + metas.map((m) => opt(m.id, m.name, project.id)).join('');
+  const del = $<HTMLButtonElement>('#delete-project');
+  del.disabled = unsaved;
+  del.title = unsaved ? '這個劇本還沒編輯過，沒有存起來，不需要刪除' : `刪除劇本「${project.name}」`;
   $<HTMLButtonElement>('#undo').disabled = !history.length;
   $('#ai-status').innerHTML = llm ? `<span class="ok">● AI：${esc(llmName)}</span>` : '<span class="muted">● AI 未連線（內建產生器可用）</span>';
   if (step === 'interview') w.querySelector<HTMLInputElement>('form[data-form="answer"] input')?.focus();
@@ -957,19 +962,19 @@ async function start() {
   const q = new URLSearchParams(location.search);
   const last = q.get('project') ?? localStorage.getItem('bf.rtk.lastProject');
   const list = store.list();
-  const p = q.has('new') ? store.create(q.get('name')?.trim() || undefined) : (last && store.load(last)) || (list[0] && store.load(list[0].id)) || store.create();
+  const p = q.has('new') ? store.create(q.get('name')?.trim() || undefined) : (last && store.load(last)) || (list[0] && store.load(list[0].id)) || store.draft();
   if (q.has('project') || q.has('new')) window.history.replaceState(null, '', location.pathname);
   for (const id of ['#steps', '#work', '#preview']) $(id).addEventListener('click', onClick);
   $('#work').addEventListener('change', onChange);
   $('#work').addEventListener('submit', onSubmit);
   $('#project').addEventListener('change', onChange);
-  $('#new-project').addEventListener('click', () => openProject(store.create()));
+  $('#new-project').addEventListener('click', () => openProject(store.draft()));
   $('#undo').addEventListener('click', undo);
   $('#delete-project').addEventListener('click', () => {
     if (!confirm(`刪除劇本「${project.name}」？這無法復原。`)) return;
     store.remove(project.id);
     const rest = store.list();
-    openProject((rest[0] && store.load(rest[0].id)) || store.create());
+    openProject((rest[0] && store.load(rest[0].id)) || store.draft());
   });
   $('#import').addEventListener('click', () => $<HTMLInputElement>('#import-file').click());
   $<HTMLInputElement>('#import-file').addEventListener('change', (e) => {
