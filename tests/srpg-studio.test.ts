@@ -229,3 +229,28 @@ describe('AI 從原文', () => {
     expect(r.ok).toBe(true);
   });
 });
+
+describe('兵種與道具 overrides', () => {
+  it('edited and added classes, treasures and items reach the pack', () => {
+    const p = interview({ base: 'demo' });
+    const c = p.content!;
+    c.classes = { light_cav: { ...toPack(p).classes.light_cav, attack: 30, spriteAssetId: 'sprite_land_cavalry' } };
+    c.classes.white_horse = { ...c.classes.light_cav, id: 'white_horse', name: '白馬義從', upgradesTo: undefined, upgradeLevel: undefined };
+    c.items = { salve: { id: 'salve', name: '傷藥', price: 10, effect: 'heal', amount: 0.5, text: '' } };
+    const pack = toPack(p);
+    expect(pack.classes.light_cav.attack).toBe(30);
+    expect(pack.classes.white_horse.name).toBe('白馬義從');
+    expect(pack.classes.heavy_cav).toBeDefined();
+    expect(pack.items!.salve.amount).toBe(0.5);
+    expect(pack.items!.beans).toBeDefined();
+    expect(validateProject(p).filter((i) => i.level === 'error')).toEqual([]);
+  });
+
+  it('a broken class edit is reported on the 兵種與道具 step', () => {
+    const p = interview({ base: 'demo' });
+    p.content!.classes = { light_cav: { ...toPack(p).classes.light_cav, upgradesTo: 'nowhere' } };
+    const errs = validateProject(p).filter((i) => i.level === 'error');
+    expect(errs.length).toBeGreaterThan(0);
+    expect(errs[0].step).toBe('data');
+  });
+});

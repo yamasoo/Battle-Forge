@@ -1,4 +1,4 @@
-import { BGM_OPTIONS, BGM_SCENE_NAMES, type BgmScene, portraitField, resolveAssetValues, withExportAssets } from '../../shared/assets.ts';
+import { BGM_OPTIONS, BGM_SCENE_NAMES, BUILTIN_SPRITES, type BgmScene, portraitField, resolveAssetValues, withExportAssets } from '../../shared/assets.ts';
 import { exportGameHtml } from '../../shared/exportGame.ts';
 /**
  * 戰棋工坊：left = steps, middle = the current step (AI helper on top, list, then the
@@ -9,6 +9,8 @@ import { type HexTuple, hexCorners, hexToPixel, pixelToHex, toTuple } from '@bat
 import {
   type ChapterSpec,
   DEFAULT_CLASSES,
+  DEFAULT_ITEMS,
+  DEFAULT_LINES,
   DEFAULT_TREASURES,
   DEFAULT_MODULES,
   DEFAULT_SRPG_RULES,
@@ -17,11 +19,16 @@ import {
   DEFAULT_LINE_SPIRITS,
   MODULE_INFO,
   SPIRITS,
+  SRPG_TACTICS,
   SRPG_TERRAINS,
   type EnemySpec,
+  type ItemSpec,
   type Line,
+  type SrpgClassSpec,
   type TreasureSlot,
+  type TreasureSpec,
 } from '@battle-forge/srpg-rules';
+import type { TacticSpec } from '@battle-forge/rtk-rules';
 import { DEMO_PACK } from '../demo.ts';
 import { type LlmCall, SOURCE_LIMIT, aiDialogue, aiEnemies, aiFromSource, aiOutline, srpgLlm } from './ai.ts';
 import {
@@ -121,6 +128,11 @@ function toast(text: string) {
 
 const C = () => project.content!;
 const ch = () => C().chapters[Math.min(chapterIdx, C().chapters.length - 1)];
+/** Built-in classes / treasures / tactics / items with this work's edits on top. */
+const CLS = (): Record<string, SrpgClassSpec> => ({ ...DEFAULT_CLASSES, ...project.content?.classes });
+const TRS = (): Record<string, TreasureSpec> => ({ ...DEFAULT_TREASURES, ...project.content?.treasures });
+const TCS = (): Record<string, TacticSpec> => ({ ...SRPG_TACTICS, ...project.content?.tactics });
+const ITS = (): Record<string, ItemSpec> => ({ ...DEFAULT_ITEMS, ...project.content?.items });
 const offName = (id: string) => C()?.officers[id]?.name ?? id;
 const editCh = (fn: (c: ChapterSpec, p: SrpgProject) => void, note?: string) =>
   edit((p) => {
@@ -236,9 +248,9 @@ function renderRoster() {
     .join('');
   const o = c.officers[selOfficer];
   const start = c.startRoster.find((r) => r.officerId === selOfficer);
-  const classOpts = (sel: string) => Object.values(DEFAULT_CLASSES).filter((k) => k.tier === 1 || k.id === sel).map((k) => opt(k.id, `${k.name}（${k.tier} 階）`, sel)).join('');
+  const classOpts = (sel: string) => Object.values(CLS()).filter((k) => k.tier === 1 || k.id === sel).map((k) => opt(k.id, `${k.name}（${k.tier} 階）`, sel)).join('');
   const treasureSel = (slot: TreasureSlot, cur?: string) =>
-    `<select data-start-treasure="${slot}">${opt('', '—', cur ?? '')}${Object.values(DEFAULT_TREASURES).filter((t) => t.slot === slot).map((t) => opt(t.id, t.name, cur ?? '')).join('')}</select>`;
+    `<select data-start-treasure="${slot}">${opt('', '—', cur ?? '')}${Object.values(TRS()).filter((t) => t.slot === slot).map((t) => opt(t.id, t.name, cur ?? '')).join('')}</select>`;
   const demoLeft = Object.values(DEMO_PACK.officers).filter((x) => !c.officers[x.id]);
   const detail = o
     ? `<div class="box"><h3>${esc(o.name)}<span class="grow"></span>
@@ -286,7 +298,7 @@ function renderChapters() {
     .join('');
   const joinsNow = cur.rewards.joins ?? [];
   const candidates = Object.values(c.officers).filter((o) => !army.includes(o.id) && !joinsNow.some((j) => j.officerId === o.id));
-  const shopRows = Object.values(DEFAULT_TREASURES)
+  const shopRows = Object.values(TRS())
     .filter((t) => t.price !== undefined)
     .map((t) => `<label><input type="checkbox" data-shop="${t.id}" ${cur.shop?.includes(t.id) ? 'checked' : ''}/>${esc(t.name)} ${t.price}</label>`)
     .join('');
@@ -305,9 +317,9 @@ function renderChapters() {
       <div class="wide"><h4>必須出擊</h4><div class="links">${army.map((id) => `<label><input type="checkbox" data-forced="${id}" ${cur.forced.includes(id) ? 'checked' : ''}/>${esc(offName(id))}</label>`).join('')}</div></div>
       <h4 class="wide" style="margin:6px 0 0">勝利獎勵</h4>
       <label>金<input type="number" min="0" data-ch="gold" value="${cur.rewards.gold}"/></label>
-      <label class="wide">寶物<span class="links">${Object.values(DEFAULT_TREASURES).map((t) => `<label><input type="checkbox" data-reward="${t.id}" ${cur.rewards.treasures?.includes(t.id) ? 'checked' : ''}/>${esc(t.name)}</label>`).join('')}</span></label>
+      <label class="wide">寶物<span class="links">${Object.values(TRS()).map((t) => `<label><input type="checkbox" data-reward="${t.id}" ${cur.rewards.treasures?.includes(t.id) ? 'checked' : ''}/>${esc(t.name)}</label>`).join('')}</span></label>
       <div class="wide"><h4>戰後加入</h4>
-        ${joinsNow.map((j, i) => `<div class="row"><b>${esc(offName(j.officerId))}</b><select data-join="${i}:classId">${Object.values(DEFAULT_CLASSES).filter((k) => k.tier === 1).map((k) => opt(k.id, k.name, j.classId)).join('')}</select>Lv<input type="number" min="1" max="50" data-join="${i}:level" value="${j.level}" style="width:60px"/><button data-unjoin="${i}">移除</button></div>`).join('')}
+        ${joinsNow.map((j, i) => `<div class="row"><b>${esc(offName(j.officerId))}</b><select data-join="${i}:classId">${Object.values(CLS()).filter((k) => k.tier === 1).map((k) => opt(k.id, k.name, j.classId)).join('')}</select>Lv<input type="number" min="1" max="50" data-join="${i}:level" value="${j.level}" style="width:60px"/><button data-unjoin="${i}">移除</button></div>`).join('')}
         <div class="row"><select id="join-pick" ${candidates.length ? '' : 'disabled'}>${candidates.map((o) => opt(o.id, o.name, '')).join('')}</select><button data-action="add-join" ${candidates.length ? '' : 'disabled'}>＋ 加入</button></div></div>
       <div class="wide"><h4>開戰前的商店</h4><div class="links">${shopRows}</div></div>
       <div class="wide"><h4>這一章的規則</h4><div class="muted" style="font-size:12px;margin-bottom:4px">「沿用」＝照「規則」步驟的設定；也可以只在這一章打開或關閉，例如 CT 行動順序只用在魔王戰。</div>
@@ -484,9 +496,9 @@ function renderMap() {
   const toolBtn = (id: string, label: string, sw?: string) => `<button data-tool="${id}" class="${tool === id ? 'on' : ''}">${sw ? `<span class="sw" style="background:${sw}"></span>` : ''}${label}</button>`;
   const found = selEnemy ? findEnemy(c, selEnemy) : null;
   const officerOpts = (sel: string) => Object.values(C().officers).filter((o) => !armyAt(C().chapters.length).includes(o.id)).map((o) => opt(o.id, o.name, sel)).join('');
-  const classOpts = (sel: string) => Object.values(DEFAULT_CLASSES).map((k) => opt(k.id, k.name, sel)).join('');
+  const classOpts = (sel: string) => Object.values(CLS()).map((k) => opt(k.id, k.name, sel)).join('');
   const enemyRows = [...c.enemies.map((e) => ({ e, turn: 0 })), ...(c.reinforcements ?? []).flatMap((r) => r.units.map((e) => ({ e, turn: r.turn })))]
-    .map(({ e, turn }) => `<tr data-select-enemy="${e.id}" class="${e.id === selEnemy ? 'sel' : ''}"><td>${esc(offName(e.officerId))}</td><td>${esc(DEFAULT_CLASSES[e.classId]?.name ?? e.classId)}</td><td class="num">${e.level}</td><td>${BEHAVIOUR[e.behaviour ?? 'aggressive']}</td><td>${turn ? `第 ${turn} 回合援軍` : '開場'}</td><td>${e.drop ? esc(DEFAULT_TREASURES[e.drop]?.name ?? e.drop) : ''}</td></tr>`)
+    .map(({ e, turn }) => `<tr data-select-enemy="${e.id}" class="${e.id === selEnemy ? 'sel' : ''}"><td>${esc(offName(e.officerId))}</td><td>${esc(CLS()[e.classId]?.name ?? e.classId)}</td><td class="num">${e.level}</td><td>${BEHAVIOUR[e.behaviour ?? 'aggressive']}</td><td>${turn ? `第 ${turn} 回合援軍` : '開場'}</td><td>${e.drop ? esc(TRS()[e.drop]?.name ?? e.drop) : ''}</td></tr>`)
     .join('');
   return `${stepHeader(chapterPicker())}${aiBox(['依大綱重新配置敵軍', '加兩隊騎兵從側翼包抄', '讓敵將守在城裡，城門外放步兵'], '請 AI 配置敵軍')}
     <div class="box"><h3>工具<span class="grow"></span><span class="muted" style="font-weight:400">地圖 ${c.map.cols}×${c.map.rows}</span>
@@ -511,12 +523,12 @@ function renderMap() {
         <label>等級<input type="number" min="1" max="50" data-enemy="level" value="${found.e.level}"/></label>
         <label>行動<select data-enemy="behaviour">${Object.entries(BEHAVIOUR).map(([k, v]) => opt(k, v, found.e.behaviour ?? 'aggressive')).join('')}</select></label>
         <label>登場回合（0＝開場）<input type="number" min="0" max="${c.maxDays}" data-enemy="turn" value="${found.turn}"/></label>
-        <label>擊倒掉落<select data-enemy="drop">${opt('', '—', found.e.drop ?? '')}${Object.values(DEFAULT_TREASURES).map((t) => opt(t.id, t.name, found.e.drop ?? '')).join('')}</select></label>
-        ${(['weapon', 'horse', 'book'] as TreasureSlot[]).map((s) => `<label>${SLOT_NAME[s]}<select data-enemy-treasure="${s}">${opt('', '—', found.e.treasures?.[s] ?? '')}${Object.values(DEFAULT_TREASURES).filter((t) => t.slot === s).map((t) => opt(t.id, t.name, found.e.treasures?.[s] ?? '')).join('')}</select></label>`).join('')}
+        <label>擊倒掉落<select data-enemy="drop">${opt('', '—', found.e.drop ?? '')}${Object.values(TRS()).map((t) => opt(t.id, t.name, found.e.drop ?? '')).join('')}</select></label>
+        ${(['weapon', 'horse', 'book'] as TreasureSlot[]).map((s) => `<label>${SLOT_NAME[s]}<select data-enemy-treasure="${s}">${opt('', '—', found.e.treasures?.[s] ?? '')}${Object.values(TRS()).filter((t) => t.slot === s).map((t) => opt(t.id, t.name, found.e.treasures?.[s] ?? '')).join('')}</select></label>`).join('')}
       </div></div>`
         : ''
     }
-    ${(c.villages ?? []).length ? `<div class="box"><h3>村莊</h3>${(c.villages ?? []).map((v, i) => `<div class="row"><span class="muted">${offsetOf(v.hex).col},${offsetOf(v.hex).row}</span><select data-village="${i}:treasure">${opt('', '（無寶物）', v.treasure ?? '')}${Object.values(DEFAULT_TREASURES).map((t) => opt(t.id, t.name, v.treasure ?? '')).join('')}</select>金<input type="number" min="0" data-village="${i}:gold" value="${v.gold ?? 0}" style="width:70px"/><input data-village="${i}:text" value="${esc(v.text)}" style="flex:1"/></div>`).join('')}</div>` : ''}
+    ${(c.villages ?? []).length ? `<div class="box"><h3>村莊</h3>${(c.villages ?? []).map((v, i) => `<div class="row"><span class="muted">${offsetOf(v.hex).col},${offsetOf(v.hex).row}</span><select data-village="${i}:treasure">${opt('', '（無寶物）', v.treasure ?? '')}${Object.values(TRS()).map((t) => opt(t.id, t.name, v.treasure ?? '')).join('')}</select>金<input type="number" min="0" data-village="${i}:gold" value="${v.gold ?? 0}" style="width:70px"/><input data-village="${i}:text" value="${esc(v.text)}" style="flex:1"/></div>`).join('')}</div>` : ''}
     ${(c.gates ?? []).length ? `<div class="box"><h3>城門</h3>${(c.gates ?? []).map((gt, i) => `<div class="row"><span class="muted">${offsetOf(gt.pos).col},${offsetOf(gt.pos).row}</span>耐久<input type="number" min="1" data-gate="${i}" value="${gt.hp}" style="width:80px"/></div>`).join('')}</div>` : ''}
     ${eventsBox(c)}`;
 }
@@ -573,6 +585,147 @@ function renderDialogue() {
 
 const EXP_LABEL: Record<string, string> = { attack: '攻擊', tactic: '計策', support: '支援（回復、村莊）', kill: '擊倒', commanderKill: '擊倒目標敵將', counter: '反擊' };
 
+// ---------------- 兵種與道具 ----------------
+
+type DataTab = 'classes' | 'tactics' | 'treasures' | 'items';
+let dataTab: DataTab = 'classes';
+let dataSel = '';
+const DATA_TABS: Array<[DataTab, string]> = [
+  ['classes', '兵種'],
+  ['tactics', '計策'],
+  ['treasures', '寶物'],
+  ['items', '道具'],
+];
+const BUILTIN_OF: Record<DataTab, () => Record<string, { id: string; name: string }>> = {
+  classes: () => DEFAULT_CLASSES,
+  tactics: () => SRPG_TACTICS,
+  treasures: () => DEFAULT_TREASURES,
+  items: () => DEFAULT_ITEMS,
+};
+const MERGED_OF: Record<DataTab, () => Record<string, { id: string; name: string }>> = { classes: CLS, tactics: TCS, treasures: TRS, items: ITS };
+const MOVE_TYPES: Array<[string, string]> = [
+  ['foot', '步行'],
+  ['cavalry', '騎馬'],
+  ['archer', '弓（步行）'],
+];
+const TACTIC_KIND: Record<string, string> = { fire: '火計', damage: '傷害', confuse: '混亂', morale: '士氣', heal: '回復' };
+const ITEM_EFFECT: Record<string, string> = { heal: '回復兵力（比例）', sp: '回復策略（點）', morale: '提升士氣（點）', cure: '解除混亂' };
+
+/** Where an id is used, so a custom entry in use is not deleted. */
+function dataUses(tab: DataTab, id: string): string[] {
+  const c = C();
+  const out: string[] = [];
+  if (tab === 'classes') {
+    if (c.startRoster.some((r) => r.classId === id)) out.push('起始名單');
+    c.chapters.forEach((ch) => {
+      if ([...ch.enemies, ...(ch.allies ?? []), ...(ch.reinforcements ?? []).flatMap((r) => r.units)].some((e) => e.classId === id) || (ch.rewards.joins ?? []).some((j) => j.classId === id)) out.push(ch.title);
+    });
+    if (Object.values(CLS()).some((k) => k.upgradesTo === id)) out.push('其他兵種的升階');
+  } else if (tab === 'tactics') {
+    if (Object.values(CLS()).some((k) => k.learn?.some((l) => l.tactic === id))) out.push('兵種習得');
+  } else if (tab === 'treasures') {
+    if (c.startRoster.some((r) => Object.values(r.treasures ?? {}).includes(id))) out.push('起始裝備');
+    c.chapters.forEach((ch) => {
+      if (ch.rewards.treasures?.includes(id) || ch.shop?.includes(id) || ch.villages?.some((v) => v.treasure === id) || ch.enemies.some((e) => e.drop === id)) out.push(ch.title);
+    });
+  }
+  return out;
+}
+
+function renderData() {
+  const merged = MERGED_OF[dataTab]();
+  const builtin = BUILTIN_OF[dataTab]();
+  const own = (project.content?.[dataTab] ?? {}) as Record<string, unknown>;
+  if (!merged[dataSel]) dataSel = Object.keys(merged)[0] ?? '';
+  const tabs = DATA_TABS.map(([id, l]) => `<button data-datatab="${id}" class="${dataTab === id ? 'on' : ''}">${l}</button>`).join('');
+  const tag = (id: string) => (!builtin[id] ? '<span class="ok">新增</span>' : own[id] ? '<span class="warn">已修改</span>' : '<span class="muted">內建</span>');
+  const list = Object.values(merged)
+    .map((x) => `<tr data-datasel="${x.id}" class="${x.id === dataSel ? 'sel' : ''}"><td>${esc(x.name)}</td><td class="muted">${esc(x.id)}</td><td>${tag(x.id)}</td></tr>`)
+    .join('');
+  const n = (key: string, v: number | undefined, step = 1, min = 0) => `<input type="number" step="${step}" min="${min}" data-dv="${key}" value="${v ?? ''}"/>`;
+  let form = '';
+  if (dataTab === 'classes' && merged[dataSel]) {
+    const k = merged[dataSel] as SrpgClassSpec;
+    const others = Object.values(CLS()).filter((x) => x.id !== k.id && x.line === k.line && x.tier === k.tier + 1);
+    form = `<label>名稱<input data-dv="name" value="${esc(k.name)}"/></label>
+      <label>系統<select data-dv="line">${Object.values(DEFAULT_LINES).map((l) => opt(l.id, l.name, k.line)).join('')}</select></label>
+      <label>階級<select data-dv="tier">${[1, 2, 3].map((t) => opt(String(t), `${t} 階`, String(k.tier))).join('')}</select></label>
+      <label>升階到<select data-dv="upgradesTo">${opt('', '—（最高階）', k.upgradesTo ?? '')}${others.map((x) => opt(x.id, x.name, k.upgradesTo ?? '')).join('')}</select></label>
+      <label>升階等級${n('upgradeLevel', k.upgradeLevel, 1, 2)}</label>
+      <label>移動力${n('move', k.move, 1, 1)}</label>
+      <label>移動方式<select data-dv="moveType">${MOVE_TYPES.map(([v, l]) => opt(v, l, k.moveType)).join('')}</select></label>
+      <label>最小射程${n('minRange', k.minRange, 1, 1)}</label>
+      <label>最大射程${n('maxRange', k.maxRange, 1, 1)}</label>
+      <label>攻擊${n('attack', k.attack)}</label>
+      <label>防禦${n('defense', k.defense)}</label>
+      <label>攻城倍率${n('siege', k.siege, 0.1)}</label>
+      <label>Lv1 兵力${n('troopsBase', k.troopsBase, 10, 1)}</label>
+      <label>每級兵力${n('troopsPerLevel', k.troopsPerLevel, 1)}</label>
+      <label class="wide">習得計策（計策 id:等級，逗號分隔）<input data-dv="learn" value="${esc((k.learn ?? []).map((l) => `${l.tactic}:${l.level}`).join(', '))}" placeholder="fire:1, heal:3"/>
+        <span class="muted" style="font-size:11px">可用：${Object.values(TCS()).map((t) => `${t.id}=${esc(t.name)}`).join('、')}</span></label>
+      <label class="wide">地圖小人圖<input data-dv="spriteAssetId" value="${esc(k.spriteAssetId ?? '')}" placeholder="sprite_land_cavalry、./assets/... 或 https://...（留空＝色塊）"/>
+        <span class="muted" style="font-size:11px">內建：${Object.keys(BUILTIN_SPRITES).join('、')}。兵種相剋由「系統」決定（騎克步、步克弓、弓克騎）。</span></label>`;
+  } else if (dataTab === 'tactics' && merged[dataSel]) {
+    const t = merged[dataSel] as TacticSpec;
+    form = `<label>名稱<input data-dv="name" value="${esc(t.name)}"/></label>
+      <label>種類<input value="${TACTIC_KIND[t.kind] ?? t.kind}" disabled/></label>
+      <label>策略點${n('cost', t.cost, 1, 0)}</label>
+      <label>射程${n('range', t.range, 1, 1)}</label>
+      <label>基本成功率 %${n('successBase', t.successBase, 1, 0)}</label>
+      <label>威力${n('power', t.power, 1, 0)}</label>`;
+  } else if (dataTab === 'treasures' && merged[dataSel]) {
+    const t = merged[dataSel] as TreasureSpec;
+    form = `<label>名稱<input data-dv="name" value="${esc(t.name)}"/></label>
+      <label>部位<select data-dv="slot">${(['weapon', 'horse', 'book'] as TreasureSlot[]).map((x) => opt(x, SLOT_NAME[x], t.slot)).join('')}</select></label>
+      ${(['lead', 'war', 'int'] as const).map((k) => `<label>${{ lead: '統率', war: '武力', int: '智力' }[k]} +${n(`stats.${k}`, t.stats?.[k], 1, 0)}</label>`).join('')}
+      <label>移動 +${n('move', t.move, 1, 0)}</label>
+      <label>兵力 +${n('troops', t.troops, 10, 0)}</label>
+      <label>價格（空白＝不賣）${n('price', t.price, 10, 0)}</label>
+      <label class="wide">說明<input data-dv="description" value="${esc(t.description ?? '')}"/></label>`;
+  } else if (dataTab === 'items' && merged[dataSel]) {
+    const it = merged[dataSel] as ItemSpec;
+    form = `<label>名稱<input data-dv="name" value="${esc(it.name)}"/></label>
+      <label>效果<select data-dv="effect">${Object.entries(ITEM_EFFECT).map(([v, l]) => opt(v, l, it.effect)).join('')}</select></label>
+      <label>數值${n('amount', it.amount, it.effect === 'heal' ? 0.05 : 1, 0)}</label>
+      <label>價格（空白＝不賣）${n('price', it.price, 10, 0)}</label>
+      <label class="wide">說明<input data-dv="text" value="${esc(it.text)}"/></label>`;
+  }
+  const uses = dataSel ? dataUses(dataTab, dataSel) : [];
+  const canDelete = !!dataSel && !builtin[dataSel] && !uses.length;
+  return `${stepHeader()}
+    <div class="box"><div class="tabs">${tabs}</div>
+      <div class="muted" style="font-size:12px;margin-top:6px">內建資料可以直接改數值（只影響這個作品）；「複製新增」會用目前選的當範本。改壞了按「還原內建」。</div></div>
+    <div class="box"><div class="list"><table><thead><tr><th>名稱</th><th>id</th><th></th></tr></thead><tbody>${list}</tbody></table></div>
+      <div class="row" style="margin-top:8px"><button data-action="data-copy" ${dataSel ? '' : 'disabled'}>複製新增</button>
+      <button data-action="data-reset" ${builtin[dataSel] && own[dataSel] ? '' : 'disabled'}>還原內建</button>
+      <button class="danger" data-action="data-del" ${canDelete ? '' : 'disabled'} title="${uses.length ? `使用中：${esc(uses.join('、'))}` : ''}">刪除</button></div></div>
+    ${dataSel ? `<div class="box"><h3>${esc(merged[dataSel].name)}<span class="muted" style="font-weight:400">（${esc(dataSel)}）</span></h3><div class="form">${form}</div>${uses.length ? `<div class="muted" style="font-size:12px;margin-top:6px">使用中：${esc(uses.join('、'))}</div>` : ''}</div>` : ''}`;
+}
+
+/** Edit one field of the selected class / tactic / treasure / item (copying the built-in entry on first edit). */
+function editData(key: string, raw: string) {
+  edit((p) => {
+    const c = p.content!;
+    const bag = ((c as unknown as Record<string, Record<string, Record<string, unknown>>>)[dataTab] ??= {});
+    const cur = (bag[dataSel] ??= structuredClone(MERGED_OF[dataTab]()[dataSel]) as unknown as Record<string, unknown>);
+    const numVal = raw === '' ? undefined : Number(raw);
+    if (key === 'learn') {
+      cur.learn = raw
+        .split(/[,，、\s]+/)
+        .map((x) => x.split(/[:：]/))
+        .filter(([t, l]) => t && TCS()[t.trim()] && Number(l) >= 1)
+        .map(([t, l]) => ({ tactic: t.trim(), level: Math.round(Number(l)) }));
+    } else if (key.startsWith('stats.')) {
+      const st = ((cur.stats as Record<string, number> | undefined) ?? {}) as Record<string, number | undefined>;
+      st[key.slice(6)] = numVal || undefined;
+      cur.stats = st;
+    } else if (['name', 'line', 'moveType', 'slot', 'effect', 'description', 'text'].includes(key)) cur[key] = raw;
+    else if (key === 'upgradesTo' || key === 'spriteAssetId') cur[key] = raw.trim() || undefined;
+    else if (key === 'tier') cur.tier = Number(raw);
+    else cur[key] = numVal !== undefined && Number.isFinite(numVal) ? numVal : undefined;
+  });
+}
+
 function renderRules() {
   const c = C();
   const r = c.rules ?? {};
@@ -621,7 +774,7 @@ function renderRules() {
           ? `<h4 style="margin-top:8px">我方武將的精神指令</h4><table><thead><tr><th>武將</th>${Object.values(SPIRITS).map((sp) => `<th title="${esc(sp.text)}">${esc(sp.name)}</th>`).join('')}<th></th></tr></thead><tbody>${army
               .map((id) => {
                 const own = c.spirits?.[id];
-                const line = DEFAULT_CLASSES[c.startRoster.find((r) => r.officerId === id)?.classId ?? c.chapters.flatMap((x) => x.rewards.joins ?? []).find((j) => j.officerId === id)?.classId ?? '']?.line ?? '';
+                const line = CLS()[c.startRoster.find((r) => r.officerId === id)?.classId ?? c.chapters.flatMap((x) => x.rewards.joins ?? []).find((j) => j.officerId === id)?.classId ?? '']?.line ?? '';
                 const list = own ?? DEFAULT_LINE_SPIRITS[line] ?? [];
                 return `<tr><td>${esc(offName(id))}</td>${Object.keys(SPIRITS).map((sp) => `<td><input type="checkbox" data-spirit="${id}:${sp}" ${list.includes(sp) ? 'checked' : ''}/></td>`).join('')}<td class="muted">${own ? '' : '（兵種預設）'}</td></tr>`;
               })
@@ -722,6 +875,7 @@ function render() {
     : step === 'map' ? renderMap()
     : step === 'dialogue' ? renderDialogue()
     : step === 'rules' ? renderRules()
+    : step === 'data' ? renderData()
     : renderCheck(issues);
   if (step === 'map' && project.content) drawMap();
   renderPreview(issues);
@@ -871,7 +1025,7 @@ function download(name: string, text: string) {
 
 function onClick(ev: MouseEvent) {
   const t = (ev.target as HTMLElement).closest<HTMLElement>(
-    '[data-step],[data-answer],[data-action],[data-example],[data-select-officer],[data-select-chapter],[data-select-enemy],[data-move],[data-tool],[data-unjoin],[data-line-add],[data-line-del],[data-line-move],[data-talk-del],[data-goto],[data-bond-del],[data-ev-del],[data-wf-del],[data-br-del]',
+    '[data-step],[data-answer],[data-action],[data-example],[data-select-officer],[data-select-chapter],[data-select-enemy],[data-move],[data-tool],[data-unjoin],[data-line-add],[data-line-del],[data-line-move],[data-talk-del],[data-goto],[data-bond-del],[data-ev-del],[data-wf-del],[data-br-del],[data-datatab],[data-datasel]',
   );
   if (!t) return;
   const d = t.dataset;
@@ -916,6 +1070,15 @@ function onClick(ev: MouseEvent) {
   }
   if (d.talkDel) return editCh((c) => c.talks!.splice(Number(d.talkDel), 1));
   if (d.evDel) return editCh((c) => c.events!.splice(Number(d.evDel), 1));
+  if (d.datatab) {
+    dataTab = d.datatab as DataTab;
+    dataSel = '';
+    return render();
+  }
+  if (d.datasel) {
+    dataSel = d.datasel;
+    return render();
+  }
   if (d.wfDel) return editCh((c) => c.winFlags!.splice(Number(d.wfDel), 1));
   if (d.brDel) return editCh((c) => c.next!.splice(Number(d.brDel), 1));
   if (d.bondDel) return edit((p) => p.content!.bonds!.splice(Number(d.bondDel), 1));
@@ -1007,6 +1170,26 @@ function onClick(ev: MouseEvent) {
       const id = $<HTMLSelectElement>('#join-pick').value;
       return editCh((c) => (c.rewards.joins ??= []).push({ officerId: id, classId: 'militia', level: Math.max(1, 2 + chapterIdx * 2) }));
     }
+    case 'data-copy': {
+      const src = MERGED_OF[dataTab]()[dataSel];
+      if (!src) return;
+      const id = uniqueId(`${dataSel.replace(/\d+$/, '')}_`, Object.keys(MERGED_OF[dataTab]()));
+      return edit((p) => {
+        const bag = ((p.content! as unknown as Record<string, Record<string, unknown>>)[dataTab] ??= {});
+        bag[id] = { ...structuredClone(src), id, name: `${src.name}（新）` };
+        dataSel = id;
+      }, '已複製，改名稱與數值吧');
+    }
+    case 'data-reset':
+      return edit((p) => {
+        delete (p.content! as unknown as Record<string, Record<string, unknown> | undefined>)[dataTab]?.[dataSel];
+      }, '已還原內建數值');
+    case 'data-del':
+      if (!confirm('刪除這個項目？')) return;
+      return edit((p) => {
+        delete (p.content! as unknown as Record<string, Record<string, unknown> | undefined>)[dataTab]?.[dataSel];
+        dataSel = '';
+      });
     case 'add-event':
       return editCh((c) => {
         c.events ??= [];
@@ -1229,6 +1412,7 @@ function onChange(ev: Event) {
     });
   }
   if (d.gate) return editCh((c) => (c.gates![Number(d.gate)].hp = Math.max(1, num())));
+  if (d.dv) return editData(d.dv, el.value);
   if (d.bgm)
     return edit((p) => {
       const c = p.content!;
@@ -1282,7 +1466,7 @@ function onChange(ev: Event) {
     return edit((p) => {
       const [id, sp] = d.spirit!.split(':');
       const c = p.content!;
-      const line = DEFAULT_CLASSES[c.startRoster.find((r) => r.officerId === id)?.classId ?? c.chapters.flatMap((x) => x.rewards.joins ?? []).find((j) => j.officerId === id)?.classId ?? '']?.line ?? '';
+      const line = CLS()[c.startRoster.find((r) => r.officerId === id)?.classId ?? c.chapters.flatMap((x) => x.rewards.joins ?? []).find((j) => j.officerId === id)?.classId ?? '']?.line ?? '';
       const cur = c.spirits?.[id] ?? DEFAULT_LINE_SPIRITS[line] ?? [];
       (c.spirits ??= {})[id] = (el as HTMLInputElement).checked ? [...new Set([...cur, sp])] : cur.filter((x) => x !== sp);
     });

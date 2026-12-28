@@ -35,7 +35,7 @@ import {
 } from '@battle-forge/srpg-rules';
 import { DEMO_PACK } from '../demo.ts';
 
-export type StepId = 'interview' | 'roster' | 'chapters' | 'map' | 'dialogue' | 'rules' | 'check';
+export type StepId = 'interview' | 'roster' | 'chapters' | 'map' | 'dialogue' | 'rules' | 'data' | 'check';
 
 export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'interview', title: '起手問答', hint: '先決定作品名稱、章數與主角' },
@@ -44,6 +44,7 @@ export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'map', title: '地圖與配置', hint: '畫地形、放起點、敵軍、村莊' },
   { id: 'dialogue', title: '對話', hint: '開戰、回合中、結束的劇情' },
   { id: 'rules', title: '規則', hint: '成長、戰鬥係數、擴充模組' },
+  { id: 'data', title: '兵種與道具', hint: '兵種、計策、寶物、道具的數值' },
   { id: 'check', title: '檢查與試玩', hint: '問題清單、平衡模擬、試玩、匯出' },
 ];
 
@@ -402,7 +403,7 @@ export function validateProject(p: SrpgProject): Issue[] {
   if (!pack.startRoster.length) out.push({ step: 'roster', level: 'error', text: '起始名單是空的。' });
   for (const id of pack.rules.lords) if (!pack.startRoster.some((r) => r.officerId === id)) out.push({ step: 'roster', level: 'error', text: `主角 ${pack.officers[id]?.name ?? id} 不在起始名單。` });
   for (const e of validatePack(pack)) {
-    const step: StepId = /羈絆|得意地形|精神/.test(e) ? 'rules' : /敵|兵種|掉落|地圖|地形|出擊位置|城門|目標/.test(e) ? 'map' : /寶物|加入|必出擊/.test(e) ? 'chapters' : 'roster';
+    const step: StepId = /^(兵種 [a-z0-9_]+ (的系統|升階|缺少|學到)|道具 )/.test(e) ? 'data' : /羈絆|得意地形|精神/.test(e) ? 'rules' : /敵|兵種|掉落|地圖|地形|出擊位置|城門|目標/.test(e) ? 'map' : /寶物|加入|必出擊/.test(e) ? 'chapters' : 'roster';
     out.push({ step, level: 'error', text: e });
   }
   if (out.some((i) => i.level === 'error')) return out;
