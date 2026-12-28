@@ -1,3 +1,4 @@
+import { exportGameHtml } from '../../shared/exportGame.ts';
 /**
  * 群雄劇本工坊: left = steps, middle = the current step (AI helper on top, list,
  * then the selected item's form), right = live map and problem list.
@@ -379,9 +380,10 @@ function renderCheck(issues: Issue[]): string {
     <div class="box"><h3>平衡快速檢查 <span class="grow"></span><button data-action="sim" ${errs.length || busy ? 'disabled' : ''}>${busy ? '模擬中…' : '跑 10 年 × 3'}</button></h3>${simHtml}</div>
     <div class="box"><h3>試玩與匯出</h3>
       <div class="row"><button class="primary" data-action="playtest" ${errs.length ? 'disabled' : ''}>▶ 在內政試玩頁開啟</button>
+      <button data-action="export-html" ${errs.length || exporting ? 'disabled' : ''}>${exporting ? '匯出中…' : '匯出單檔遊戲 HTML'}</button>
       <button data-action="export" ${errs.length ? 'disabled' : ''}>匯出劇本 JSON</button>
       <button data-action="mark-done">標記此劇本完成</button></div>
-      <div class="muted" style="font-size:12px;margin-top:6px">匯出的 JSON 包含劇本、武將能力、地圖座標與規則，可以再匯入或交給 SLG Studio 使用。</div></div>`;
+      <div class="muted" style="font-size:12px;margin-top:6px">單檔 HTML 可以直接雙擊開啟、傳給別人玩，不需要伺服器。匯出的 JSON 包含劇本、武將能力、地圖座標與規則，可以再匯入或交給 SLG Studio 使用。</div></div>`;
 }
 
 // ---------------- right: preview ----------------
@@ -532,6 +534,8 @@ function acceptPending() {
   pending = null;
   commit(next, '已套用 AI 提案');
 }
+
+let exporting = false;
 
 function download(name: string, text: string) {
   const a = document.createElement('a');
@@ -745,6 +749,15 @@ function onClick(ev: MouseEvent) {
     case 'playtest':
       localStorage.setItem(PLAYTEST_KEY, JSON.stringify(toPlaytest(project)));
       window.open('./campaignlab.html?custom=1', '_blank');
+      return;
+    case 'export-html':
+      exporting = true;
+      render();
+      void exportGameHtml('rtk', toPlaytest(project), project.name).then((err) => {
+        exporting = false;
+        render();
+        if (err) alert(err);
+      });
       return;
     case 'export':
       return exportProject();

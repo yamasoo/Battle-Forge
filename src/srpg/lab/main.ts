@@ -37,8 +37,14 @@ import {
   buy,
   canVisit,
   className,
+  SAVE_FORMAT_VERSION,
+  SAVE_SLOTS,
+  type SuspendRecord,
+  checkSave,
   createSrpgBattle,
   currentChapter,
+  resumeBattle,
+  suspendBattle,
   effectiveStats,
   equip,
   finishChapter,
@@ -56,10 +62,20 @@ import type { Command } from '@battle-forge/turnkit';
 import { DEMO_PACK } from '../demo.ts';
 import { SRPG_PLAYTEST_KEY, loadPlaytestPack } from '../studio/model.ts';
 
-/** ?custom=1 plays the pack handed over by 戰棋工坊; otherwise the built-in demo. */
-const custom = new URLSearchParams(location.search).has('custom') ? loadPlaytestPack(localStorage.getItem(SRPG_PLAYTEST_KEY)) : null;
+/**
+ * A single-file export carries its work in window.__BF_EMBEDDED_GAME__; ?custom=1 plays
+ * the pack handed over by 戰棋工坊; otherwise the built-in demo.
+ */
+const embeddedGame = (window as unknown as { __BF_EMBEDDED_GAME__?: { kind: string; bundle: unknown } }).__BF_EMBEDDED_GAME__;
+const embedded = embeddedGame?.kind === 'srpg' ? loadPlaytestPack(JSON.stringify(embeddedGame.bundle)) : null;
+const custom =
+  embedded ?? (new URLSearchParams(location.search).has('custom') ? loadPlaytestPack(localStorage.getItem(SRPG_PLAYTEST_KEY)) : null);
 const pack = custom ?? DEMO_PACK;
-const SAVE_KEY = custom ? `bf.srpg.save.v1.${pack.id}` : 'bf.srpg.save.v1';
+/** Saves live per pack: three campaign slots plus one 中斷存檔 for a battle left part-way. */
+const SAVE_KEY = embedded ? `bf.srpg.game.v1.${pack.id}` : custom ? `bf.srpg.save.v1.${pack.id}` : 'bf.srpg.save.v1';
+const slotKey = (i: number) => `${SAVE_KEY}.slot${i}`;
+const SUSPEND_KEY = `${SAVE_KEY}.suspend`;
+const LAST_KEY = `${SAVE_KEY}.last`;
 const SIZE = 26;
 const PAD = 30;
 const FILL: Record<string, string> = {
@@ -76,7 +92,10 @@ const esc = (v: unknown) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&
 const offName = (id: string) => pack.officers[id]?.name ?? id;
 const trName = (id: string) => pack.treasures[id]?.name ?? id;
 
-let save: SrpgSave | null = loadSave();
+migrateOldSave();
+let slot = Number(readKey(LAST_KEY) ?? 1) || 1;
+let notice = '';
+let save: SrpgSave | null = loadSlot(slot);
 let deploy: string[] = [];
 let prepTab: 'deploy' | 'equip' | 'shop' = 'deploy';
 let equipFor = '';
@@ -90,26 +109,74 @@ let busy = false;
 let scriptShown = 0;
 let lastReport: { report: ChapterReport; lines: Line[] } | null = null;
 let pickedDifficulty: Difficulty = 'normal';
+let newSlot = 0;
 
 /** Rule modules for the chapter being prepared or played (chapters can switch modules on or off). */
 function curMods() {
   return modulesOf(pack, battle?.chapter ?? (save ? currentChapter(pack, save) : null));
 }
 
-function loadSave(): SrpgSave | null {
+function readKey(k: string): string | null {
   try {
-    const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as SrpgSave | null;
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
+function writeKey(k: string, v: string | null) {
+  try {
+    if (v === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, v);
+  } catch {
+    /* storage full or blocked: the run still works in memory */
+  }
+}
+/** Saves from before slots (one key) move into slot 1. */
+function migrateOldSave() {
+  const old = readKey(SAVE_KEY);
+  if (old && !readKey(slotKey(1))) writeKey(slotKey(1), old);
+  if (old) writeKey(SAVE_KEY, null);
+}
+function peekSlot(i: number): SrpgSave | null {
+  try {
+    const s = JSON.parse(readKey(slotKey(i)) ?? 'null') as SrpgSave | null;
     return s && s.packId === pack.id ? s : null;
   } catch {
     return null;
   }
 }
-function storeSave() {
+/** Read a slot and fit it to the current pack; anything the pack lost is skipped with a notice. */
+function loadSlot(i: number): SrpgSave | null {
+  const raw = peekSlot(i);
+  if (!raw) return null;
   try {
-    if (save) localStorage.setItem(SAVE_KEY, JSON.stringify(save));
-  } catch {
-    /* storage full or blocked: the run still works in memory */
+    const r = checkSave(pack, raw);
+    if (r.warnings.length) notice = `存檔 ${i}：${r.warnings.join('；')}`;
+    return r.save;
+  } catch (err) {
+    notice = `存檔 ${i} 無法讀取：${(err as Error).message}`;
+    return null;
   }
+}
+function storeSave() {
+  if (!save) return;
+  save = { ...save, formatVersion: SAVE_FORMAT_VERSION, savedAt: Date.now() };
+  writeKey(slotKey(slot), JSON.stringify(save));
+  writeKey(LAST_KEY, String(slot));
+}
+function readSuspend(): SuspendRecord | null {
+  try {
+    const r = JSON.parse(readKey(SUSPEND_KEY) ?? 'null') as SuspendRecord | null;
+    return r && r.packId === pack.id ? r : null;
+  } catch {
+    return null;
+  }
+}
+const clearSuspend = () => writeKey(SUSPEND_KEY, null);
+const when = (t?: number) => (t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+function slotSummary(s: SrpgSave) {
+  const ch = currentChapter(pack, s);
+  return `${ch ? esc(ch.title) : '<span class="good">已全部通關</span>'}　金 ${s.gold}　${DIFFICULTIES[s.difficulty ?? 'normal'].name}${s.ironman ? '　<span class="warn">鐵人</span>' : ''}　<span class="muted">${when(s.savedAt)}</span>`;
 }
 
 function show(id: 'title' | 'prep' | 'battle' | 'result') {
@@ -148,22 +215,32 @@ $('#talk').addEventListener('click', nextLine);
 
 function renderTitle() {
   show('title');
-  const ch = save ? currentChapter(pack, save) : null;
+  const suspend = readSuspend();
+  if (newSlot < 1) newSlot = Array.from({ length: SAVE_SLOTS }, (_, k) => k + 1).find((i) => !peekSlot(i)) ?? slot;
   $('#title-screen').innerHTML = `
-    <div class="card"><p class="big">${esc(pack.name)}</p>${custom ? '<p class="warn">戰棋工坊試玩中（進度與示範分開保存）</p>' : ''}
+    <div class="card"><p class="big">${esc(pack.name)}</p>${custom && !embedded ? '<p class="warn">戰棋工坊試玩中（進度與示範分開保存）</p>' : ''}
       <p class="muted">英傑傳式戰棋：武將帶兵、兵力即血量、等級與兵種三階升級、計策耗策略點、寶物三格。三國線的六角格、兵種相剋、火計與一騎討直接沿用。</p></div>
-    <div class="card"><h2>開始</h2>
-      ${save ? `<p>目前進度：${ch ? esc(ch.title) : '<span class="good">已全部通關</span>'}　金 ${save.gold}　${DIFFICULTIES[save.difficulty ?? 'normal'].name}${save.ironman ? '　<span class="warn">鐵人模式</span>' : ''}</p>
-        <div class="buttons"><button class="primary" data-go="continue" ${ch ? '' : 'disabled'}>繼續</button></div><hr style="border-color:#3a3d47">` : ''}
+    ${notice ? `<div class="card warn">${esc(notice)}</div>` : ''}
+    ${suspend ? `<div class="card"><h2>中斷的戰鬥</h2><p>存檔 ${suspend.slot}：${esc(pack.chapters.find((c) => c.id === suspend.chapterId)?.title ?? suspend.chapterId)}　第 ${suspend.turn} 回合　<span class="muted">${when(suspend.savedAt)}</span></p>
+      <div class="buttons"><button class="primary" data-go="resume">繼續戰鬥</button><button data-go="drop-suspend">放棄這一戰</button></div>
+      <p class="muted" style="font-size:13px">${suspend.save.ironman ? '鐵人模式：讀取後這份中斷存檔就會刪除。' : '戰鬥結束或放棄後，這份中斷存檔才會刪除。'}</p></div>` : ''}
+    <div class="card"><h2>存檔</h2><table class="slots"><tbody>${Array.from({ length: SAVE_SLOTS }, (_, k) => {
+      const i = k + 1;
+      const s = peekSlot(i);
+      return `<tr class="${i === slot ? 'on' : ''}"><td>存檔 ${i}</td><td>${s ? slotSummary(s) : '<span class="muted">空</span>'}</td>
+        <td class="buttons">${s ? `<button data-go="continue" data-slot="${i}" ${currentChapter(pack, s) ? '' : 'disabled'}>繼續</button><button data-go="delete" data-slot="${i}">刪除</button>` : ''}</td></tr>`;
+    }).join('')}</tbody></table></div>
+    <div class="card"><h2>新遊戲</h2>
+      <div class="row-choice">存到：${Array.from({ length: SAVE_SLOTS }, (_, k) => `<label><input type="radio" name="newslot" value="${k + 1}" ${k + 1 === newSlot ? 'checked' : ''}> 存檔 ${k + 1}${peekSlot(k + 1) ? '（覆蓋）' : ''}</label>`).join('　')}</div>
       <div class="row-choice">難易度：${(Object.keys(DIFFICULTIES) as Difficulty[])
         .map((d) => `<label><input type="radio" name="difficulty" value="${d}" ${d === pickedDifficulty ? 'checked' : ''}> ${DIFFICULTIES[d].name}</label>`)
         .join('　')}</div>
       <p class="muted" style="font-size:13px">每一章在任何難易度都打得過；難易度只改敵軍的等級（±2）、統率／武力／智力（±4）與兵力（簡單 85%、困難 115%）。</p>
       <div class="buttons">
-        <button data-go="new-casual" ${save ? '' : 'class="primary"'}>新遊戲・休閒</button>
+        <button data-go="new-casual" ${peekSlot(newSlot) ? '' : 'class="primary"'}>新遊戲・休閒</button>
         <button data-go="new-ironman">新遊戲・鐵人</button>
       </div>
-      <p class="muted" style="font-size:13px">休閒：兵力歸零的武將撤退，下一章回來。鐵人：兵力歸零就永久陣亡（劉備撤退一律敗北）。${save ? '開新遊戲會覆蓋目前進度。' : ''}</p></div>
+      <p class="muted" style="font-size:13px">休閒：兵力歸零的武將撤退，下一章回來。鐵人：兵力歸零就永久陣亡（劉備撤退一律敗北）。章節之間自動存檔。</p></div>
     <div class="card"><h2>章節</h2><ul class="chapters">${pack.chapters
       .map((c, i) => {
         const won = save?.history.some((h) => h.chapter === c.id && h.result === 'win');
@@ -175,12 +252,41 @@ function renderTitle() {
 $('#title-screen').addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.name === 'difficulty') pickedDifficulty = el.value as Difficulty;
+  if (el.name === 'newslot') {
+    newSlot = Number(el.value);
+    renderTitle();
+  }
 });
 $('#title-screen').addEventListener('click', (e) => {
-  const go = (e.target as HTMLElement).closest<HTMLElement>('[data-go]')?.dataset.go;
+  const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-go]');
+  const go = btn?.dataset.go;
   if (!go) return;
+  notice = '';
+  const at = Number(btn!.dataset.slot ?? 0);
+  if (go === 'delete') {
+    if (!confirm(`刪除存檔 ${at}？`)) return;
+    writeKey(slotKey(at), null);
+    if (readSuspend()?.slot === at) clearSuspend();
+    if (at === slot) save = null;
+    return renderTitle();
+  }
+  if (go === 'drop-suspend') {
+    if (!confirm('放棄這一戰？進度回到這一戰開始前。')) return;
+    clearSuspend();
+    return renderTitle();
+  }
+  if (go === 'resume') return resumeSuspended();
+  if (go === 'continue') {
+    slot = at;
+    save = loadSlot(at);
+    if (!save) return renderTitle();
+    writeKey(LAST_KEY, String(slot));
+    if (notice) alert(notice);
+  }
   if (go.startsWith('new')) {
-    if (save && !confirm('開始新遊戲會覆蓋目前進度，確定？')) return;
+    if (peekSlot(newSlot) && !confirm(`存檔 ${newSlot} 已有進度，開新遊戲會覆蓋，確定？`)) return;
+    slot = newSlot;
+    if (readSuspend()?.slot === slot) clearSuspend();
     save = newSave(pack, { ironman: go === 'new-ironman', difficulty: pickedDifficulty });
     storeSave();
   }
@@ -339,6 +445,34 @@ function startBattle() {
   show('battle');
   draw();
   talk(ch.before, () => flushScript(() => (B().engine.ctMode ? afterCtStep() : undefined)));
+}
+
+/** Rebuild the suspended battle from its log and carry on from where it was left. */
+function resumeSuspended() {
+  const rec = readSuspend();
+  if (!rec) return renderTitle();
+  const b = resumeBattle(pack, rec);
+  if (!b) {
+    clearSuspend();
+    notice = '這份中斷存檔和目前的作品內容對不上（作品改過了），已刪除。';
+    return renderTitle();
+  }
+  slot = rec.slot;
+  save = rec.save;
+  writeKey(LAST_KEY, String(slot));
+  if (rec.save.ironman) clearSuspend();
+  battle = b;
+  deploy = [...rec.deploy];
+  selected = null;
+  mode = { kind: 'attack' };
+  busy = false;
+  scriptShown = srpgOf(S()).script.length;
+  layout();
+  show('battle');
+  draw();
+  if (S().outcome) return finishBattle();
+  if (B().engine.ctMode) afterCtStep();
+  else if (B().engine.activeSide !== 'player') enemyTurn();
 }
 
 function layout() {
@@ -730,6 +864,7 @@ let finishing = false;
 function finishBattle() {
   if (!battle || !S().outcome || finishing) return;
   finishing = true;
+  clearSuspend();
   const ch = B().chapter;
   const r = finishChapter(pack, save!, B());
   const won = r.report.result === 'win';
@@ -834,22 +969,34 @@ $('#btn-danger').addEventListener('click', () => {
   showDanger = !showDanger;
   draw();
 });
+$('#btn-suspend').addEventListener('click', () => {
+  if (!battle || busy || S().outcome || !$('#talk').hidden) return;
+  writeKey(SUSPEND_KEY, JSON.stringify(suspendBattle(B(), save!, slot)));
+  battle = null;
+  notice = '已中斷存檔，可以隨時從這裡繼續戰鬥。';
+  renderTitle();
+});
 $('#btn-retry').addEventListener('click', () => {
   if (battle && confirm('放棄這一戰，回到出擊準備？')) {
+    clearSuspend();
     battle = null;
     openPrep();
   }
 });
 $('#btn-title').addEventListener('click', () => {
-  if (battle && !confirm('放棄這一戰並回到章節選單？')) return;
+  if (battle && !confirm('放棄這一戰並回到章節選單？（想保留進度請用「中斷存檔」）')) return;
+  if (battle) clearSuspend();
   battle = null;
   $('#talk').hidden = true;
   renderTitle();
 });
 
 $('#pack-title').textContent = `⚔ ${pack.name}`;
-if (custom) $('#pack-sub').textContent = '戰棋工坊試玩';
-document.title = `戰棋試玩 · ${pack.name}`;
+if (custom && !embedded) $('#pack-sub').textContent = '戰棋工坊試玩';
+document.title = embedded ? pack.name : `戰棋試玩 · ${pack.name}`;
+// An exported game stands alone: no links back into the workshops.
+if (embedded) for (const a of document.querySelectorAll<HTMLElement>('[data-dev-link]')) a.hidden = true;
+if (embeddedGame && !embedded) $('#pack-sub').textContent = '內嵌的作品讀取失敗，改玩示範';
 renderTitle();
 
 if (import.meta.env.DEV) {

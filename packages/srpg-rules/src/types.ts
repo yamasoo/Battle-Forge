@@ -230,6 +230,10 @@ export interface DifficultySpec {
 
 export interface SrpgSave {
   packId: string;
+  /** Save layout version (SAVE_FORMAT_VERSION); missing in saves from before slots existed. */
+  formatVersion?: number;
+  /** When the save was written (ms since epoch), for the slot list. */
+  savedAt?: number;
   /** Missing in saves made before R6: treated as normal. */
   difficulty?: Difficulty;
   /** Index of the next chapter to play; === chapters.length when finished. */

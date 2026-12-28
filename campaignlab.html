@@ -52,6 +52,10 @@
       #battle-layer[hidden] { display: none; }
       .battle-head { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #33353d; font-size: 15px; }
       #battle-result:empty { display: none; }
+      #save-dialog { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 40; }
+      #save-dialog[hidden] { display: none; }
+      .save-card { background: #2a2c33; border: 1px solid #4a4d58; border-radius: 10px; padding: 16px 20px; width: min(640px, 94vw); font-size: 14px; }
+      .save-card td { padding: 6px 4px; text-align: left; }
     </style>
   </head>
   <body>
@@ -63,6 +67,7 @@
       <div id="head"></div>
       <button id="end-month">結束本月</button>
       <button id="year">快轉一年</button>
+      <button id="save-btn">存檔／讀檔</button>
       <button id="restart-btn">重新開始</button>
     </header>
     <main>
@@ -80,6 +85,7 @@
       <div class="battle-head"><div id="battle-title"></div><div id="battle-result"></div></div>
       <div id="battle-root"></div>
     </div>
+    <div id="save-dialog" hidden></div>
     <script type="module" src="./src/rtk/campaignlab/main.ts"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import { exportGameHtml } from '../../shared/exportGame.ts';
 /**
  * 戰棋工坊：left = steps, middle = the current step (AI helper on top, list, then the
  * selected item's form), right = chapter flow and problems. Step 1 asks questions to build
@@ -589,9 +590,10 @@ function renderCheck(issues: Issue[]) {
       ${simTable ? `<table><thead><tr><th>難易度</th>${C().chapters.map((_, i) => `<th>${i + 1}</th>`).join('')}</tr></thead><tbody>${simTable}</tbody></table>` : ''}</div>
     <div class="box"><h3>試玩與匯出</h3><div class="row">
       <button class="primary" data-action="playtest" ${errs.length ? 'disabled' : ''}>▶ 在戰棋試玩頁開啟</button>
+      <button data-action="export-html" ${errs.length || exporting ? 'disabled' : ''}>${exporting ? '匯出中…' : '匯出單檔遊戲 HTML'}</button>
       <button data-action="export" ${errs.length ? 'disabled' : ''}>匯出作品 JSON</button>
       <button data-action="mark-done">標記完成</button></div>
-      <div class="muted" style="font-size:12px;margin-top:6px">試玩頁的進度與內建示範分開保存。</div></div>`;
+      <div class="muted" style="font-size:12px;margin-top:6px">試玩頁的進度與內建示範分開保存。單檔 HTML 可以直接雙擊開啟、傳給別人玩，不需要伺服器；存檔留在玩家自己的瀏覽器。</div></div>`;
 }
 
 // ---------------- right ----------------
@@ -753,6 +755,8 @@ async function runAi(request: string) {
     render();
   }
 }
+
+let exporting = false;
 
 function download(name: string, text: string) {
   const a = document.createElement('a');
@@ -932,6 +936,15 @@ function onClick(ev: MouseEvent) {
     case 'playtest':
       localStorage.setItem(SRPG_PLAYTEST_KEY, JSON.stringify(exportBundle(project)));
       window.open('./srpg.html?custom=1', '_blank');
+      return;
+    case 'export-html':
+      exporting = true;
+      render();
+      void exportGameHtml('srpg', exportBundle(project), project.name).then((err) => {
+        exporting = false;
+        render();
+        if (err) alert(err);
+      });
       return;
     case 'export':
       return download(`${project.name.replace(/[\\/:*?"<>|]/g, '_')}.json`, JSON.stringify(exportBundle(project), null, 2));

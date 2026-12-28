@@ -538,4 +538,18 @@ describe('battles fought by hand', () => {
     expect(e.pendingBattles()).toHaveLength(0);
     expect(e.state.battles.at(-1)!.days).toBeGreaterThan(0);
   });
+
+  it('a saved snapshot (with a pending battle) plays on exactly like the original', () => {
+    const { e } = manual();
+    e.dispatch(marchEast);
+    const saved = JSON.parse(JSON.stringify(e.snapshot()));
+    const loaded = new CampaignEngine(saved, DATA, { manualBattles: true });
+    expect(loaded.pendingBattleInput(1)).toEqual(e.pendingBattleInput(1));
+    for (const x of [e, loaded]) {
+      x.dispatch({ kind: 'fight', battle: 1, log: [] });
+      x.dispatch({ kind: 'endMonth' });
+      runAiMonth(x);
+    }
+    expect(loaded.state).toEqual(e.state);
+  });
 });

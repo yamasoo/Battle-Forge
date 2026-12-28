@@ -35,21 +35,26 @@ const SCENARIOS: LabScenario[] = [
   { spec: CAMPAIGN_194, data: CAMPAIGN_DATA, pos: CITY_POS },
 ];
 /** 群雄劇本工坊「試玩」hands its project over through localStorage and ?custom=1. */
+/** A single-file export carries its scenario in window.__BF_EMBEDDED_GAME__. */
+const embeddedGame = (window as unknown as { __BF_EMBEDDED_GAME__?: { kind: string; bundle: PlaytestBundle } }).__BF_EMBEDDED_GAME__;
+const isEmbedded = embeddedGame?.kind === 'rtk';
 function customScenario(): LabScenario | null {
-  if (!new URLSearchParams(location.search).has('custom')) return null;
+  if (!isEmbedded && !new URLSearchParams(location.search).has('custom')) return null;
   try {
-    const b = JSON.parse(localStorage.getItem(PLAYTEST_KEY) ?? 'null') as PlaytestBundle | null;
+    const b = isEmbedded ? embeddedGame!.bundle : (JSON.parse(localStorage.getItem(PLAYTEST_KEY) ?? 'null') as PlaytestBundle | null);
     if (!b?.spec) return null;
     const data = { terrains: DEFAULT_TERRAINS, unitTypes: DEFAULT_UNIT_TYPES, tactics: DEFAULT_TACTICS, officers: b.roster };
     createCampaignState(b.spec, data);
-    return { spec: { ...b.spec, name: `【工坊】${b.name}` }, data, pos: b.positions, rules: b.rules, ai: b.ai };
+    return { spec: { ...b.spec, name: isEmbedded ? b.name : `【工坊】${b.name}` }, data, pos: b.positions, rules: b.rules, ai: b.ai };
   } catch (err) {
     console.warn('custom scenario failed to load', err);
     return null;
   }
 }
 const custom = customScenario();
-if (custom) SCENARIOS.unshift(custom);
+// An exported game plays only its own scenario.
+if (custom && isEmbedded) SCENARIOS.splice(0, SCENARIOS.length, custom);
+else if (custom) SCENARIOS.unshift(custom);
 let scenarioIndex = 0;
 /** 「親自指揮戰鬥」: battles the player takes part in open on the hex map. */
 const manualBattles = () => document.querySelector<HTMLInputElement>('#manual')?.checked ?? true;
@@ -391,6 +396,7 @@ function render() {
 function restart() {
   view?.destroy();
   view = null;
+  onField = null;
   layer.hidden = true;
   monthsLeft = 0;
   aiMoved = false;
@@ -446,7 +452,10 @@ let view: FieldView | null = null;
 const battleOpen = () => !layer.hidden;
 
 /** Fight every pending battle in turn, then call `done`. */
-function fightPending(done: () => void) {
+/** The battle on screen, so a save made mid-battle can record it. */
+let onField: { id: number; battle: ReturnType<typeof buildCampaignBattle> } | null = null;
+
+function fightPending(done: () => void, resumeLog: unknown[] = []) {
   const p = engine.pendingBattles()[0];
   if (!p) return done();
   const input = engine.pendingBattleInput(p.id);
@@ -456,6 +465,8 @@ function fightPending(done: () => void) {
     return fightPending(done);
   }
   const battle = buildCampaignBattle(input, engine.data);
+  for (const c of resumeLog) if (battle.engine.state.outcome || !battle.engine.dispatch(c as never).ok) break;
+  onField = { id: p.id, battle };
   const human = p.attacker === me() ? 'attacker' : 'defender';
   const army = (f: string) => { const n = factionName(f); return n.endsWith("軍") ? n : `${n}軍`; };
   const names = { attacker: army(p.attacker), defender: army(input.defender!.faction) };
@@ -467,7 +478,7 @@ function fightPending(done: () => void) {
     battle,
     human,
     sideNames: names,
-    extraButtons: [{ id: 'auto', label: '交給電腦打完', onClick: () => {
+    extraButtons: [{ id: 'save', label: '存檔', onClick: openSaves }, { id: 'auto', label: '交給電腦打完', onClick: () => {
       finishBattleByAi(battle);
       view?.draw();
     } }],
@@ -479,6 +490,7 @@ function fightPending(done: () => void) {
         settle(p, b.engine.log);
         view?.destroy();
         view = null;
+        onField = null;
         layer.hidden = true;
         fightPending(done);
       });
@@ -494,6 +506,124 @@ function settle(p: PendingBattle, log: unknown[]) {
   news.push(...engine.state.log.slice(before));
 }
 
+// ---- Saves: three slots per scenario, the whole campaign state (plus a battle in progress) ----
+const SAVE_FORMAT = 1;
+interface CampaignSaveRecord {
+  formatVersion: number;
+  scenarioId: string;
+  scenarioName: string;
+  playAs: string;
+  manual: boolean;
+  state: ReturnType<CampaignEngine['snapshot']>;
+  /** Computer factions already moved this month (the month is waiting for battles). */
+  aiMoved: boolean;
+  /** A battle left part-way: its pending id and the field commands so far. */
+  battle?: { id: number; log: unknown[] };
+  savedAt: number;
+}
+const saveKey = (i: number) => `bf.rtk.campaign.v1.${SCENARIOS[scenarioIndex].spec.id}.slot${i}`;
+function peekCampaignSave(i: number): CampaignSaveRecord | null {
+  try {
+    const r = JSON.parse(localStorage.getItem(saveKey(i)) ?? 'null') as CampaignSaveRecord | null;
+    return r && r.formatVersion <= SAVE_FORMAT && r.scenarioId === SCENARIOS[scenarioIndex].spec.id ? r : null;
+  } catch {
+    return null;
+  }
+}
+function writeCampaignSave(i: number) {
+  const rec: CampaignSaveRecord = {
+    formatVersion: SAVE_FORMAT,
+    scenarioId: SCENARIOS[scenarioIndex].spec.id,
+    scenarioName: SCENARIOS[scenarioIndex].spec.name,
+    playAs: me(),
+    manual: manualBattles(),
+    state: engine.snapshot(),
+    aiMoved,
+    battle: onField && !onField.battle.engine.state.outcome ? { id: onField.id, log: structuredClone(onField.battle.engine.log) } : undefined,
+    savedAt: Date.now(),
+  };
+  try {
+    localStorage.setItem(saveKey(i), JSON.stringify(rec));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function loadCampaignSave(rec: CampaignSaveRecord) {
+  const sc = SCENARIOS[scenarioIndex];
+  view?.destroy();
+  view = null;
+  onField = null;
+  layer.hidden = true;
+  playAs = rec.playAs;
+  factionSel.value = playAs;
+  $<HTMLInputElement>('#manual').checked = rec.manual;
+  engine = new CampaignEngine(rec.state, sc.data, { rules: sc.rules, manualBattles: rec.manual });
+  aiMoved = rec.aiMoved;
+  monthsLeft = 0;
+  selectedCity = engine.citiesOf(me())[0]?.id ?? Object.keys(engine.state.cities)[0];
+  message = '已讀取存檔';
+  news.length = 0;
+  news.push(...engine.state.log.slice(-30).filter((l) => NEWS.test(l)));
+  render();
+  if (engine.pendingBattles().length) {
+    // Carry on: battles the computer started finish the month; the player's own march just returns to the map.
+    const after = aiMoved
+      ? () => {
+          monthsLeft = 1;
+          stepMonths();
+        }
+      : render;
+    const log = rec.battle && rec.battle.id === engine.pendingBattles()[0].id ? rec.battle.log : [];
+    fightPending(after, log);
+  }
+}
+const saveDialog = $<HTMLDivElement>('#save-dialog');
+function openSaves() {
+  const when = (t: number) => new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const rows = [1, 2, 3]
+    .map((i) => {
+      const r = peekCampaignSave(i);
+      const what = r
+        ? `${r.state.year} 年 ${r.state.month} 月　${esc(factionName(r.playAs) || '觀戰')}${r.battle ? '　<span class="msg">戰鬥中</span>' : ''}　<span class="muted">${when(r.savedAt)}</span>`
+        : '<span class="muted">空</span>';
+      return `<tr><td>存檔 ${i}</td><td>${what}</td><td><button data-save="${i}">存到這裡</button> <button data-load="${i}" ${r ? '' : 'disabled'}>讀取</button> <button data-del="${i}" ${r ? '' : 'disabled'}>刪除</button></td></tr>`;
+    })
+    .join('');
+  saveDialog.innerHTML = `<div class="save-card"><h2>存檔／讀檔　<small class="muted">${esc(SCENARIOS[scenarioIndex].spec.name)}</small></h2>
+    <table>${rows}</table>
+    <p class="muted">存下整個戰役（含這個月還沒打的仗；在戰場上存會連戰鬥進度一起存）。</p>
+    <p class="msg" id="save-msg"></p><button id="save-close">關閉</button></div>`;
+  saveDialog.hidden = false;
+}
+saveDialog.addEventListener('click', (e) => {
+  const el = e.target as HTMLElement;
+  if (el.id === 'save-close' || el === saveDialog) {
+    saveDialog.hidden = true;
+    return;
+  }
+  const b = el.closest<HTMLButtonElement>('button');
+  if (!b) return;
+  if (b.dataset.save) {
+    const i = Number(b.dataset.save);
+    if (peekCampaignSave(i) && !confirm(`覆蓋存檔 ${i}？`)) return;
+    const ok = writeCampaignSave(i);
+    openSaves();
+    $('#save-msg').textContent = ok ? `已存到存檔 ${i}` : '存檔失敗（瀏覽器空間不足或被封鎖）';
+  } else if (b.dataset.load) {
+    const r = peekCampaignSave(Number(b.dataset.load));
+    if (!r || (engine.log.length && !confirm('讀取存檔會放棄目前沒存的進度，確定？'))) return;
+    saveDialog.hidden = true;
+    loadCampaignSave(r);
+  } else if (b.dataset.del) {
+    const i = Number(b.dataset.del);
+    if (!confirm(`刪除存檔 ${i}？`)) return;
+    localStorage.removeItem(saveKey(i));
+    openSaves();
+  }
+});
+$('#save-btn').addEventListener('click', openSaves);
+
 $('#end-month').addEventListener('click', () => advance(1));
 $('#year').addEventListener('click', () => advance(12));
 $('#restart-btn').addEventListener('click', restart);
@@ -504,6 +634,11 @@ function fillFactions() {
   const sc = SCENARIOS[scenarioIndex].spec;
   factionSel.innerHTML = options([...sc.factions.map((f) => [f.id, f.name] as [string, string]), ['', '觀戰（電腦對電腦）']]);
   factionSel.value = playAs;
+}
+if (isEmbedded && custom) {
+  scenarioSel.hidden = true;
+  document.title = custom.spec.name;
+  $('h1').textContent = custom.spec.name;
 }
 scenarioSel.innerHTML = options(SCENARIOS.map((sc, i) => [String(i), sc.spec.name]));
 scenarioSel.addEventListener('change', () => {
