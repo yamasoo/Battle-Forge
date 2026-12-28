@@ -89,7 +89,11 @@ if "%NEED_BUILD%"=="1" (
     pause
     exit /b 1
   )
-  if not exist "node_modules" (
+  set "NEED_INSTALL="
+  if not exist "node_modules" set "NEED_INSTALL=1"
+  rem a new package under packages\ needs npm install to be linked into node_modules\@battle-forge
+  for /d %%P in (packages\*) do if not exist "node_modules\@battle-forge\%%~nxP" set "NEED_INSTALL=1"
+  if defined NEED_INSTALL (
     echo [build] Installing Node packages...
     call npm.cmd install
     if errorlevel 1 (
