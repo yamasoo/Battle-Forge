@@ -141,6 +141,11 @@ function bootstrapStudio(): void {
         window.location.href = ws;
         return;
       }
+      if (nextId === 'new:tactical' || nextId === 'new:strategic') {
+        (e.target as HTMLSelectElement).value = activeProjectId;
+        openNewProjectForm(nextId === 'new:tactical' ? 'space_opera_land' : 'strategic_three_kingdoms');
+        return;
+      }
       activeProjectId = nextId;
       saveActiveProjectId(activeProjectId);
       pack = loadProjectPack(activeProjectId);
@@ -171,7 +176,7 @@ function bootstrapStudio(): void {
     const tacticalProjects = projects.filter((p) => p.projectKind !== 'strategic');
     const strategicProjects = projects.filter((p) => p.projectKind === 'strategic');
 
-    const tacGroup = h('optgroup', { label: '🎯 戰術戰役專案' });
+    const tacGroup = h('optgroup', { label: '🎯 戰術戰役' });
     for (const p of tacticalProjects) {
       const prefix = p.builtIn ? '[內建] ' : '★ ';
       tacGroup.appendChild(
@@ -182,7 +187,7 @@ function bootstrapStudio(): void {
         ),
       );
     }
-    const stratGroup = h('optgroup', { label: '🗺️ 大戰略專案' });
+    const stratGroup = h('optgroup', { label: '🗺️ 大戰略' });
     for (const p of strategicProjects) {
       const prefix = p.builtIn ? '[內建] ' : '★ ';
       const detail = p.regionCount ? `${p.regionCount} 領地・${p.scenarioCount} 劇本` : `${p.scenarioCount} 劇本`;
@@ -194,14 +199,18 @@ function bootstrapStudio(): void {
         ),
       );
     }
-    const rtkGroup = h('optgroup', { label: '🏯 群雄劇本（三國線・在群雄劇本工坊編輯）' });
+    // Every group ends the same way: ＋ 新增 (and ▶ 試玩 for the lines whose demo is a game page).
+    tacGroup.appendChild(h('option', { value: 'new:tactical' }, '＋ 新增戰術戰役…'));
+    stratGroup.appendChild(h('option', { value: 'new:strategic' }, '＋ 新增大戰略…'));
+    // 群雄劇本 and 戰棋 works open in their own workshop page (↗).
+    const rtkGroup = h('optgroup', { label: '🏯 群雄劇本' });
     for (const m of workshopProjects('rtk')) rtkGroup.appendChild(h('option', { value: `ws:rtk:${m.id}` }, `★ ${m.name} ↗`));
-    rtkGroup.appendChild(h('option', { value: 'ws:rtk:new' }, '＋ 新的群雄劇本… ↗'));
-    rtkGroup.appendChild(h('option', { value: 'ws:rtk:demo' }, '▶ 試玩內建劇本：194 群雄割據 ↗'));
-    const srpgGroup = h('optgroup', { label: '⚔ 戰棋作品（英傑傳式・在戰棋工坊編輯）' });
+    rtkGroup.appendChild(h('option', { value: 'ws:rtk:new' }, '＋ 新增群雄劇本 ↗'));
+    rtkGroup.appendChild(h('option', { value: 'ws:rtk:demo' }, '▶ 試玩：194 群雄割據 ↗'));
+    const srpgGroup = h('optgroup', { label: '⚔ 戰棋' });
     for (const m of workshopProjects('srpg')) srpgGroup.appendChild(h('option', { value: `ws:srpg:${m.id}` }, `★ ${m.name} ↗`));
-    srpgGroup.appendChild(h('option', { value: 'ws:srpg:new' }, '＋ 新的戰棋作品… ↗'));
-    srpgGroup.appendChild(h('option', { value: 'ws:srpg:demo' }, '▶ 試玩內建示範：桃園英傑傳 ↗'));
+    srpgGroup.appendChild(h('option', { value: 'ws:srpg:new' }, '＋ 新增戰棋作品 ↗'));
+    srpgGroup.appendChild(h('option', { value: 'ws:srpg:demo' }, '▶ 試玩：桃園英傑傳 ↗'));
     domainSelect.append(tacGroup, stratGroup, rtkGroup, srpgGroup);
     domainSelect.value = activeProjectId;
 
@@ -270,6 +279,16 @@ function bootstrapStudio(): void {
     }
   };
 
+  /** Open the 新增專案 form with a starting template picked (from the picker's ＋ 新增 entries). */
+  const openNewProjectForm = (preset: NewProjectPreset) => {
+    newProjFormOpen = true;
+    newProjFormBox.style.display = 'block';
+    newProjPreset = preset;
+    const sel = newProjFormBox.querySelector<HTMLSelectElement>('select[data-role="new-preset"]');
+    if (sel) sel.value = preset;
+    newProjFormBox.querySelector<HTMLInputElement>('input')?.focus();
+  };
+
   newProjFormBox.append(
     h(
       'div',
@@ -289,6 +308,7 @@ function bootstrapStudio(): void {
         'select',
         {
           className: 'select',
+          'data-role': 'new-preset',
           onChange: (e: Event) => (newProjPreset = (e.target as HTMLSelectElement).value as NewProjectPreset),
         },
         h(
@@ -308,9 +328,9 @@ function bootstrapStudio(): void {
         ),
         h(
           'optgroup',
-          { label: '🏯 三國線・⚔ 戰棋線（各自的工坊）' },
-          h('option', { value: 'ws:rtk:new' }, '群雄劇本（城市・勢力・武將・事件）↗'),
-          h('option', { value: 'ws:srpg:new' }, '戰棋作品（英傑傳式關卡）↗'),
+          { label: '🏯 群雄劇本・⚔ 戰棋（各自的工坊）' },
+          h('option', { value: 'ws:rtk:new' }, '群雄劇本 ↗'),
+          h('option', { value: 'ws:srpg:new' }, '戰棋作品 ↗'),
         ),
         h(
           'optgroup',
@@ -561,38 +581,6 @@ function bootstrapStudio(): void {
       domainSelect,
       projectActionsRow,
       newProjFormBox,
-      // 三國戰略劇本有自己的資料格式與流程，放在獨立頁面，不與戰術／大戰略專案混在一起。
-      h('label', { style: { display: 'block', marginTop: '12px' } }, '三國線・戰棋線工坊（也可從上方選單直接開作品）'),
-      h(
-        'a',
-        {
-          href: './rtk-studio.html',
-          className: 'btn btn-sm',
-          style: { display: 'block', marginTop: '8px', textAlign: 'center', textDecoration: 'none' },
-          title: '三國線（城市、武將、事件）劇本在獨立的群雄劇本工坊製作，資料與這裡的專案分開存放',
-        },
-        '🏯 群雄劇本工坊（城市・勢力・武將・事件）→',
-      ),
-      h(
-        'a',
-        {
-          href: './srpg.html',
-          className: 'btn btn-sm',
-          style: { display: 'block', marginTop: '6px', textAlign: 'center', textDecoration: 'none' },
-          title: '戰棋線（英傑傳式）示範：等級、兵種升階、寶物、關卡推進',
-        },
-        '⚔ 戰棋試玩（桃園英傑傳）→',
-      ),
-      h(
-        'a',
-        {
-          href: './srpg-studio.html',
-          className: 'btn btn-sm',
-          style: { display: 'block', marginTop: '6px', textAlign: 'center', textDecoration: 'none' },
-          title: '戰棋（英傑傳式）作品在獨立的戰棋工坊製作：名冊、章節、地圖配置、對話',
-        },
-        '🗺 戰棋工坊（英傑傳式作品）→',
-      ),
     ),
     navGroups,
     navFoot,
