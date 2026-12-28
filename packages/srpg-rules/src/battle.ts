@@ -22,9 +22,9 @@ import {
   isActive,
 } from '@battle-forge/rtk-rules';
 import { type TurnRules, TurnEngine } from '@battle-forge/turnkit';
-import { DEFAULT_LINE_SPIRITS, DEFAULT_MODULES, DIFFICULTIES, SPIRITS } from './defaults.ts';
+import { DEFAULT_ITEMS, DEFAULT_LINE_SPIRITS, DEFAULT_MODULES, DIFFICULTIES, SPIRITS } from './defaults.ts';
 import { type Growable, classOf, effectiveStats, gainExp, knownTactics, maxSp, maxTroops, moveOf } from './growth.ts';
-import type { ChapterSpec, EnemySpec, Line, ModuleId, RosterOfficer, SrpgModules, SrpgPack, SrpgSave } from './types.ts';
+import type { ChapterSpec, EnemySpec, ItemSpec, Line, ModuleId, RosterOfficer, SrpgModules, SrpgPack, SrpgSave } from './types.ts';
 
 /** Module settings with defaults filled in; a chapter may switch modules on or off for itself. */
 export function modulesOf(pack: SrpgPack, chapter?: ChapterSpec | null): Required<SrpgModules> {
@@ -91,6 +91,38 @@ export interface SrpgExtra {
   effects: Record<string, SpiritEffects>;
   /** 詠唱 in progress: goes off at the start of the caster's side's turn `due` or later. */
   chants: Array<{ caster: string; tactic: string; target: string; due: number }>;
+  /** Consumables left (start = the save's counts); missing in battles saved before items. */
+  items?: Record<string, number>;
+  /** Strategy points each unit starts with: the cap for 豆. */
+  spMax?: Record<string, number>;
+}
+
+/** The pack's consumables (DEFAULT_ITEMS when it lists none). */
+export const itemsOf = (pack: SrpgPack): Record<string, ItemSpec> => pack.items ?? DEFAULT_ITEMS;
+
+/** Hexes (unit ids) a unit can use an item on: itself and adjacent friendly units. */
+export function itemTargets(s: FieldState, u: FieldUnit): string[] {
+  const here = parseHexKey(u.pos);
+  return s.units
+    .filter((o) => isActive(o) && o.side === u.side && (o.id === u.id || hexDistance(here, parseHexKey(o.pos)) === 1))
+    .map((o) => o.id);
+}
+
+/** Whether an item would do anything for this unit (no healing at full troops, etc.). */
+export function itemUseful(pack: SrpgPack, s: FieldState, item: string, target: FieldUnit): boolean {
+  const it = itemsOf(pack)[item];
+  if (!it) return false;
+  const x = srpgOf(s);
+  switch (it.effect) {
+    case 'heal':
+      return target.troops < target.maxTroops;
+    case 'sp':
+      return target.sp < (x.spMax?.[target.id] ?? target.sp + 1);
+    case 'morale':
+      return target.morale < 100;
+    case 'cure':
+      return target.confused > 0;
+  }
 }
 
 export type SrpgFieldExtra = FieldExtra & { srpg: SrpgExtra };
@@ -394,6 +426,8 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
     spiritLeft: {},
     effects: {},
     chants: [],
+    items: { ...(save.items ?? {}) },
+    spMax: Object.fromEntries(initial.units.map((u) => [u.id, u.sp])),
   };
   (initial.extra as SrpgFieldExtra).srpg = srpg;
   const modsEarly = modulesOf(pack, chapter);
@@ -436,6 +470,11 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
         return mods.will.on && (x.will[u.id] ?? 0) >= mods.will.specialAt && base.rules.canAct!(s, u, 'attack', target, d);
       }
       if (action === 'retreat') return false;
+      if (action === 'item') {
+        const id = (d as { item?: string } | undefined)?.item ?? '';
+        const t = s.units.find((o) => o.id === target);
+        return u.side === PLAYER && !!itemsOf(pack)[id] && (srpgOf(s).items?.[id] ?? 0) > 0 && !!t && itemTargets(s, u).includes(t.id) && itemUseful(pack, s, id, t);
+      }
       return base.rules.canAct!(s, u, action, target, d);
     },
     applyAction: (s, u, action, target, d, rng) => {
@@ -446,6 +485,32 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
         if (v.treasure) x.found.push(v.treasure);
         if (v.gold) x.gold += v.gold;
         s.extra.messages.push(`${u.name}拜訪村莊：${v.text}`);
+        award(s, u, pack.rules.exp.support);
+        return;
+      }
+      if (action === 'item') {
+        const it = itemsOf(pack)[(d as { item: string }).item];
+        const t = s.units.find((o) => o.id === target)!;
+        x.items![it.id] -= 1;
+        let what = '';
+        if (it.effect === 'heal') {
+          const n = Math.min(t.maxTroops - t.troops, Math.max(1, Math.ceil(t.maxTroops * it.amount)));
+          t.troops += n;
+          what = `兵力 +${n}`;
+        } else if (it.effect === 'sp') {
+          const cap = x.spMax?.[t.id] ?? t.sp + it.amount;
+          const n = Math.min(cap - t.sp, it.amount);
+          t.sp += n;
+          what = `策略 +${n}`;
+        } else if (it.effect === 'morale') {
+          const n = Math.min(100 - t.morale, it.amount);
+          t.morale += n;
+          what = `士氣 +${n}`;
+        } else {
+          t.confused = 0;
+          what = '解除混亂';
+        }
+        s.extra.messages.push(`${u.name}${t.id === u.id ? '' : `對${t.name}`}使用${it.name}：${what}。`);
         award(s, u, pack.rules.exp.support);
         return;
       }

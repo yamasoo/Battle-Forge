@@ -1,7 +1,7 @@
 /** Between chapters: the roster and 輸送隊 carry over; results, shop and equipment. */
 import { isActive } from '@battle-forge/rtk-rules';
-import { PLAYER, type SrpgBattle, srpgOf } from './battle.ts';
-import { SPIRITS } from './defaults.ts';
+import { PLAYER, type SrpgBattle, itemsOf, srpgOf } from './battle.ts';
+import { DEFAULT_START_ITEMS, SPIRITS } from './defaults.ts';
 import { SLOTS, classForLevel, classOf } from './growth.ts';
 import type { Difficulty, RosterJoin, RosterOfficer, SrpgPack, SrpgSave, TreasureSlot } from './types.ts';
 
@@ -26,6 +26,7 @@ export function newSave(pack: SrpgPack, opts: { ironman?: boolean; difficulty?: 
     roster: pack.startRoster.map((j) => joinToRoster(pack, j)),
     gold: pack.startGold,
     inventory: [],
+    items: { ...(pack.startItems ?? DEFAULT_START_ITEMS) },
     ironman: !!opts.ironman,
     visited: [],
     history: [],
@@ -101,6 +102,8 @@ export function finishChapter(pack: SrpgPack, save: SrpgSave, b: SrpgBattle): { 
     report.treasures = [...x.found, ...(b.chapter.rewards.treasures ?? [])];
     next.gold += report.gold;
     next.inventory.push(...report.treasures);
+    // Consumables used in a won battle stay used; a lost battle is replayed from the old save.
+    if (x.items) next.items = Object.fromEntries(Object.entries(x.items).filter(([, n]) => n > 0));
     for (const key of x.visited) next.visited.push(`${b.chapter.id}:${key}`);
     for (const j of b.chapter.rewards.joins ?? []) {
       if (next.roster.some((r) => r.officerId === j.officerId)) continue;
@@ -129,6 +132,33 @@ export function buy(pack: SrpgPack, save: SrpgSave, treasureId: string): SrpgSav
   const next = structuredClone(save);
   next.gold -= t.price;
   next.inventory.push(treasureId);
+  return next;
+}
+
+/** Consumables for sale: every item of the pack with a price (shops always stock them). */
+export function itemStock(pack: SrpgPack): string[] {
+  return Object.values(itemsOf(pack))
+    .filter((i) => i.price !== undefined)
+    .map((i) => i.id);
+}
+
+export function buyItem(pack: SrpgPack, save: SrpgSave, itemId: string, count = 1): SrpgSave {
+  const it = itemsOf(pack)[itemId];
+  if (!it || it.price === undefined) throw new Error('這個道具買不到');
+  if (count < 1 || save.gold < it.price * count) throw new Error('金錢不足');
+  const next = structuredClone(save);
+  next.gold -= it.price * count;
+  next.items = { ...next.items, [itemId]: (next.items?.[itemId] ?? 0) + count };
+  return next;
+}
+
+export function sellItem(pack: SrpgPack, save: SrpgSave, itemId: string): SrpgSave {
+  if ((save.items?.[itemId] ?? 0) <= 0) throw new Error('沒有這個道具');
+  const it = itemsOf(pack)[itemId];
+  const next = structuredClone(save);
+  next.items = { ...next.items, [itemId]: next.items![itemId] - 1 };
+  if (!next.items[itemId]) delete next.items[itemId];
+  next.gold += Math.floor((it?.price ?? 0) * pack.rules.sellRate);
   return next;
 }
 

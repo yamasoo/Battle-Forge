@@ -8,3 +8,4 @@ export * from './campaign/types.ts';
 export * from './campaign/battle.ts';
 export * from './campaign/engine.ts';
 export * from './campaign/ai.ts';
+export * from './balance.ts';

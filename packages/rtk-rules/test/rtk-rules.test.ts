@@ -18,6 +18,10 @@ import {
   runAiPhase,
   tacticOptions,
   type FieldUnit,
+  DEFAULT_TERRAINS,
+  DEFAULT_TACTICS,
+  simulateDuels,
+  simulateMatchup,
 } from '../src/index.ts';
 import { DATA, at, openField, smallSiege } from './fixtures.ts';
 
@@ -412,5 +416,23 @@ describe('field AI', () => {
     runAiPhase(b.ctx, b.engine);
     const ms = performance.now() - t0;
     expect(ms).toBeLessThan(1000);
+  });
+});
+
+describe('balance sims', () => {
+  const data = { terrains: DEFAULT_TERRAINS, unitTypes: DEFAULT_UNIT_TYPES, tactics: DEFAULT_TACTICS, officers: {} };
+  const avg = { lead: 70, war: 70, int: 60, pol: 50, cha: 50 };
+  it('mirror matchups are close to even, are reproducible, and counters show', () => {
+    const m = simulateMatchup(data, { unitType: 'foot', stats: avg, troops: 3000 }, { unitType: 'foot', stats: avg, troops: 3000 }, 60, 1);
+    expect(m.winsA + m.winsB + m.draws).toBe(60);
+    expect(simulateMatchup(data, { unitType: 'foot', stats: avg, troops: 3000 }, { unitType: 'foot', stats: avg, troops: 3000 }, 60, 1)).toEqual(m);
+    const strong = simulateMatchup(data, { unitType: 'foot', stats: { ...avg, war: 95, lead: 95 }, troops: 5000 }, { unitType: 'foot', stats: avg, troops: 2000 }, 40, 1);
+    expect(strong.winsA).toBeGreaterThan(strong.winsB);
+  });
+  it('duel odds favour the stronger officer', () => {
+    const d = simulateDuels(95, 70, 500, 1);
+    expect(d.refused + d.winsA + d.winsB + d.draws).toBe(500);
+    expect(d.winRateA).toBeGreaterThan(0.6);
+    expect(simulateDuels(70, 70, 500, 1).winRateA).toBeGreaterThan(0.3);
   });
 });

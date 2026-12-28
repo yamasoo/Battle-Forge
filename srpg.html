@@ -58,6 +58,8 @@
       .forecast { margin-top: 6px; color: #ff9c8a; font-weight: 600; }
       #actions { display: flex; flex-wrap: wrap; gap: 6px; }
       .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+      label.speed { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: #c9c5b8; }
+      label.speed select { background: #1e1f24; color: var(--text); border: 1px solid #4a4d58; border-radius: 6px; padding: 3px 4px; font: inherit; }
       table.slots td { padding: 6px 6px; vertical-align: middle; }
       table.slots tr.on td:first-child { color: var(--gold); font-weight: 600; }
       #log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 220px; overflow: auto; }
@@ -109,10 +111,11 @@
         <div class="card buttons">
           <button id="btn-danger">危險範圍 <kbd>D</kbd></button>
           <button id="btn-end" class="primary">結束回合 <kbd>E</kbd></button>
+          <label class="speed">敵方速度 <select id="speed"></select></label>
           <button id="btn-suspend">中斷存檔</button>
           <button id="btn-retry">重打本章</button>
         </div>
-        <div class="card muted" style="font-size:13px">選取我軍 → 點藍色格移動 → 在上方選行動、點目標。紅＝攻擊、紫＝計策、黃＝一騎討、金框＝村莊。右鍵或 Esc 撤回。</div>
+        <div class="card muted" style="font-size:13px">選取我軍 → 點藍色格移動 → 在上方選行動、點目標。紅＝攻擊、紫＝計策、黃＝一騎討、金框＝村莊。右鍵或 Esc 撤回。<kbd>Tab</kbd> 下一支未行動部隊，按住 <kbd>Space</kbd> 加快敵方回合。</div>
         <div class="card"><ul id="log"></ul></div>
       </aside>
     </section>

@@ -1,5 +1,5 @@
 import type { Command } from '@battle-forge/turnkit';
-import { type SrpgBattle, createSrpgBattle } from './battle.ts';
+import { type SrpgBattle, createSrpgBattle, itemsOf } from './battle.ts';
 import type { SrpgPack, SrpgSave, TreasureSlot } from './types.ts';
 
 /** Bump when the save layout changes in a way old readers cannot handle. */
@@ -65,6 +65,11 @@ export function checkSave(pack: SrpgPack, raw: SrpgSave): SaveCheck {
     warnings.push(`找不到寶物 ${t}，已略過`);
     return false;
   });
+  for (const [id, n] of Object.entries(save.items ?? {})) {
+    if (itemsOf(pack)[id] && n > 0) continue;
+    if (n > 0) warnings.push(`找不到道具 ${id}，已略過`);
+    delete save.items![id];
+  }
   if (save.strategist && !save.roster.some((r) => r.officerId === save.strategist)) delete save.strategist;
   save.chapter = Math.max(0, Math.min(save.chapter, pack.chapters.length));
   save.formatVersion = SAVE_FORMAT_VERSION;

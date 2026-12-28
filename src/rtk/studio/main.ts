@@ -4,7 +4,8 @@ import { exportGameHtml } from '../../shared/exportGame.ts';
  * then the selected item's form), right = live map and problem list.
  * Step 1 asks questions to build a skeleton; every later step expands it.
  */
-import type { CampaignRules, CampaignScenarioSpec } from '@battle-forge/rtk-rules';
+import { DEFAULT_TACTICS, DEFAULT_TERRAINS, DEFAULT_UNIT_TYPES, simulateDuels, simulateMatchup } from '@battle-forge/rtk-rules';
+import type { CampaignRules, CampaignScenarioSpec, DuelOdds, MatchupResult } from '@battle-forge/rtk-rules';
 import { RTK194 } from '../scenarios/rtk194.ts';
 import { type LlmCall, aiExpand, aiSkeleton, describeSummary, serverLlm, type PatchSummary } from './ai.ts';
 import {
@@ -47,6 +48,39 @@ let officerFilter = '*';
 let llm: LlmCall | null = null;
 let llmName = '';
 let busy = '';
+/** 平衡工具 settings and last results (兵種對打, 一騎討). */
+const tool = {
+  a: { unitType: 'cavalry', lead: 70, war: 70, troops: 3000 },
+  b: { unitType: 'foot', lead: 70, war: 70, troops: 3000 },
+  duelA: 80,
+  duelB: 70,
+  matchup: null as MatchupResult | null,
+  duel: null as DuelOdds | null,
+};
+function toolHtml() {
+  const types = Object.values(DEFAULT_UNIT_TYPES);
+  const side = (k: 'a' | 'b', label: string) => {
+    const v = tool[k];
+    return `<div class="row"><b>${label}</b>
+      <select data-tool="${k}.unitType">${types.map((t) => `<option value="${t.id}" ${t.id === v.unitType ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+      <label>統 <input type="number" min="1" max="120" data-tool="${k}.lead" value="${v.lead}" style="width:56px"></label>
+      <label>武 <input type="number" min="1" max="120" data-tool="${k}.war" value="${v.war}" style="width:56px"></label>
+      <label>兵 <input type="number" min="100" max="30000" step="100" data-tool="${k}.troops" value="${v.troops}" style="width:76px"></label></div>`;
+  };
+  const pct = (n: number, d: number) => `${Math.round((n / d) * 100)}%`;
+  const m = tool.matchup;
+  const d = tool.duel;
+  return `<div class="box"><h3>平衡工具</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:6px">在空曠平原上讓兩支部隊由電腦對打，看兵種相剋與能力差距的效果；每次用不同種子，結果可重現。</div>
+    ${side('a', '甲（先動）')}${side('b', '乙')}
+    <div class="row"><button data-action="matchup" ${busy ? 'disabled' : ''}>${busy === 'matchup' ? '模擬中…' : '對打 1000 次'}</button>
+    ${m ? `<span>甲勝 <b>${pct(m.winsA, m.runs)}</b>　乙勝 <b>${pct(m.winsB, m.runs)}</b>　30 天未分 ${pct(m.draws, m.runs)}　平均 ${m.avgDays} 天　勝方剩兵 ${Math.round(m.avgWinnerTroops * 100)}%</span>` : ''}</div>
+    <div class="row" style="margin-top:8px"><b>一騎討</b>
+      <label>挑戰者武力 <input type="number" min="1" max="120" data-tool="duelA" value="${tool.duelA}" style="width:56px"></label>
+      <label>對手武力 <input type="number" min="1" max="120" data-tool="duelB" value="${tool.duelB}" style="width:56px"></label>
+      <button data-action="duel-odds" ${busy ? 'disabled' : ''}>挑戰 1000 次</button>
+      ${d ? `<span>挑戰者勝率 <b>${Math.round(d.winRateA * 100)}%</b>（拒絕 ${d.refused}、平手或撤退 ${d.draws}）</span>` : ''}</div></div>`;
+}
 let pending: { project: RtkProject; summary: PatchSummary; request: string } | null = null;
 let aiError = '';
 let sims: SimResult[] = [];
@@ -377,7 +411,8 @@ function renderCheck(issues: Issue[]): string {
   return `${stepHeader()}
     <div class="box"><h3>問題清單 <span class="grow"></span>${errs.length ? `<span class="err">${errs.length} 個錯誤</span>` : '<span class="ok">可以載入</span>'}</h3>
       ${issues.length ? `<ul style="margin:0;padding-left:18px">${issues.map((i) => `<li class="${i.level === 'error' ? 'err' : 'warn'}">${esc(i.text)} <button class="link" data-step="${i.step}">前往${STEPS.find((s) => s.id === i.step)!.title}</button></li>`).join('')}</ul>` : '<div class="ok">沒有發現問題。</div>'}</div>
-    <div class="box"><h3>平衡快速檢查 <span class="grow"></span><button data-action="sim" ${errs.length || busy ? 'disabled' : ''}>${busy ? '模擬中…' : '跑 10 年 × 3'}</button></h3>${simHtml}</div>
+    <div class="box"><h3>平衡快速檢查 <span class="grow"></span><button data-action="sim" ${errs.length || busy ? 'disabled' : ''}>${busy === 'sim' ? '模擬中…' : '跑 10 年 × 3'}</button></h3>${simHtml}</div>
+    ${toolHtml()}
     <div class="box"><h3>試玩與匯出</h3>
       <div class="row"><button class="primary" data-action="playtest" ${errs.length ? 'disabled' : ''}>▶ 在內政試玩頁開啟</button>
       <button data-action="export-html" ${errs.length || exporting ? 'disabled' : ''}>${exporting ? '匯出中…' : '匯出單檔遊戲 HTML'}</button>
@@ -737,6 +772,20 @@ function onClick(ev: MouseEvent) {
         p.scenario!.events = (p.scenario!.events ?? []).filter((e) => e.id !== selected.events);
         delete selected.events;
       });
+    case 'matchup':
+      busy = 'matchup';
+      render();
+      setTimeout(() => {
+        const data = { terrains: DEFAULT_TERRAINS, unitTypes: DEFAULT_UNIT_TYPES, tactics: DEFAULT_TACTICS, officers: {} };
+        const side = (v: typeof tool.a) => ({ unitType: v.unitType, troops: v.troops, stats: { lead: v.lead, war: v.war, int: 60, pol: 50, cha: 50 } });
+        tool.matchup = simulateMatchup(data, side(tool.a), side(tool.b), 1000, 1);
+        busy = '';
+        render();
+      }, 20);
+      return;
+    case 'duel-odds':
+      tool.duel = simulateDuels(tool.duelA, tool.duelB, 1000, 1);
+      return render();
     case 'sim':
       busy = 'sim';
       render();
@@ -771,6 +820,18 @@ function onClick(ev: MouseEvent) {
 /** Form fields commit on change (blur / Enter), so typing never loses focus. */
 function onChange(ev: Event) {
   const el = ev.target as HTMLInputElement | HTMLSelectElement;
+  if (el.dataset.tool) {
+    const [k, f] = el.dataset.tool.split('.') as [keyof typeof tool, string | undefined];
+    if (f) {
+      const side = tool[k] as Record<string, unknown>;
+      side[f] = f === 'unitType' ? el.value : Math.max(1, Math.round(Number(el.value) || 1));
+      tool.matchup = null;
+    } else {
+      (tool as Record<string, unknown>)[k] = Math.max(1, Math.round(Number(el.value) || 1));
+      tool.duel = null;
+    }
+    return render();
+  }
   if (el.id === 'officer-filter') {
     officerFilter = el.value;
     delete selected.officers;

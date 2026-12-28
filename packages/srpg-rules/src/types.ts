@@ -102,6 +102,18 @@ export interface BondSpec {
   name?: string;
 }
 
+/** A consumable (傷藥 and the like): kept as a count in the save, used up in battle. */
+export interface ItemSpec {
+  id: string;
+  name: string;
+  /** Shop price; undefined = not for sale. */
+  price?: number;
+  effect: 'heal' | 'sp' | 'morale' | 'cure';
+  /** heal: share of max troops (0..1); sp / morale: points; cure: unused. */
+  amount: number;
+  text: string;
+}
+
 export interface SrpgPack {
   id: string;
   name: string;
@@ -122,6 +134,10 @@ export interface SrpgPack {
   /** Roster at the start of chapter 1. */
   startRoster: RosterJoin[];
   startGold: number;
+  /** Consumables; missing = DEFAULT_ITEMS. */
+  items?: Record<string, ItemSpec>;
+  /** Consumables at the start of chapter 1; missing = DEFAULT_START_ITEMS. */
+  startItems?: Record<string, number>;
 }
 
 export interface RosterJoin {
@@ -242,6 +258,8 @@ export interface SrpgSave {
   gold: number;
   /** Unequipped treasures (the 輸送隊). */
   inventory: string[];
+  /** Consumables by id (missing in saves from before items existed). */
+  items?: Record<string, number>;
   ironman: boolean;
   /** The 軍師 picked in the deployment screen (used when modules.strategist is on). */
   strategist?: string;

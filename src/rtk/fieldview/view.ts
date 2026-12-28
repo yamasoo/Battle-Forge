@@ -73,7 +73,41 @@ export const OUTCOME_REASON: Record<string, string> = {
   commander_retreated: '總大將撤退',
 };
 
+/** How fast computer phases play out; the choice is remembered per browser. */
+export const SPEEDS = [
+  { id: 'normal', name: '中', ms: 300 },
+  { id: 'fast', name: '快', ms: 120 },
+  { id: 'slow', name: '慢', ms: 700 },
+  { id: 'instant', name: '略過', ms: 0 },
+] as const;
+const SPEED_KEY = 'bf.battle.speed';
+export function readSpeed(): (typeof SPEEDS)[number] {
+  let id = 'normal';
+  try {
+    id = localStorage.getItem(SPEED_KEY) ?? 'normal';
+  } catch {
+    /* storage blocked */
+  }
+  return SPEEDS.find((x) => x.id === id) ?? SPEEDS[0];
+}
+export function writeSpeed(id: string) {
+  try {
+    localStorage.setItem(SPEED_KEY, id);
+  } catch {
+    /* storage blocked */
+  }
+}
+/** Units of `side` that can still act, in a stable order, for Tab cycling. */
+export function nextReady<T extends { id: string; side: string; acted: boolean }>(units: T[], side: string, current: string | null, active: (u: T) => boolean): T | undefined {
+  const ready = units.filter((u) => u.side === side && !u.acted && active(u)).sort((a, b) => a.id.localeCompare(b.id));
+  if (!ready.length) return undefined;
+  const i = ready.findIndex((u) => u.id === current);
+  return ready[(i + 1) % ready.length];
+}
+
 const CSS = `
+.fv label.speed { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: #c9c5b8; }
+.fv label.speed select { background: #1e1f24; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 6px; padding: 3px 4px; font: inherit; }
 .fv { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .fv .fv-status { width: 100%; display: flex; gap: 16px; flex-wrap: wrap; }
 .fv .fv-status b { color: #ffd24a; }
@@ -128,9 +162,10 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
       <div class="card buttons">
         <button data-b="danger">危險範圍 <kbd>D</kbd></button>
         <button data-b="end">結束回合 <kbd>E</kbd></button>
+        <label class="speed">敵方速度 <select data-b="speed">${SPEEDS.map((o) => `<option value="${o.id}">${o.name}</option>`).join('')}</select></label>
         ${(opts.extraButtons ?? []).map((b) => `<button data-x="${b.id}">${b.label}</button>`).join('')}
       </div>
-      <div class="card muted">選取我軍 → 點藍色格移動 → 在上方選行動、點目標。紅色 = 可攻擊，紫色 = 計策目標，黃色 = 可一騎討。虛線格是撤退點。右鍵或 Esc 取消、撤回移動。</div>
+      <div class="card muted">選取我軍 → 點藍色格移動 → 在上方選行動、點目標。紅色 = 可攻擊，紫色 = 計策目標，黃色 = 可一騎討。虛線格是撤退點。右鍵或 Esc 取消、撤回移動。<kbd>Tab</kbd> 下一支未行動部隊，按住 <kbd>Space</kbd> 加快敵方回合。</div>
       <div class="card"><ul class="fv-log" data-r="log"></ul></div>
     </aside>
   </div>`;
@@ -431,10 +466,19 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
     const u = selectedUnit();
     if (canControl(u)) act({ kind: 'wait', unitId: u.id });
   }
-  /** Computer sides take their phases, one every 300 ms so the player can follow. */
+  let speed = readSpeed();
+  let rushing = false;
+  /** Computer sides take their phases one at a time (speed setting; hold Space to rush) so the player can follow. */
   function computerTurns() {
     if (destroyed || state().outcome || engine().activeSide === human) return;
     busy = true;
+    if (speed.ms === 0) {
+      let guard = 0;
+      while (!state().outcome && engine().activeSide !== human && guard++ < 50) runAiPhase(ctx(), engine());
+      busy = false;
+      draw();
+      return;
+    }
     timer = setTimeout(() => {
       timer = null;
       if (destroyed) return;
@@ -442,7 +486,15 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
       busy = false;
       draw();
       computerTurns();
-    }, 300);
+    }, rushing ? Math.min(40, speed.ms) : speed.ms);
+  }
+  function selectNext() {
+    if (busy || state().outcome || engine().activeSide !== human || state().pendingMove) return;
+    const n = nextReady(state().units, human, selected, isActive);
+    if (!n) return;
+    selected = n.id;
+    mode = { kind: 'attack' };
+    draw();
   }
   function endTurn() {
     if (busy || state().outcome || engine().activeSide !== human) return;
@@ -505,7 +557,32 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
     hover = null;
     draw();
   });
-  canvas.addEventListener('click', (e) => clickHex(pointer(e)));
+  // Touch: a long press shows a hex's info (like hovering) instead of clicking it.
+  let pressTimer: ReturnType<typeof setTimeout> | null = null;
+  let longPressed = false;
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    longPressed = false;
+    const h = pointer(e);
+    pressTimer = setTimeout(() => {
+      longPressed = true;
+      hover = h;
+      draw();
+    }, 450);
+  });
+  const cancelPress = () => {
+    if (pressTimer) clearTimeout(pressTimer);
+    pressTimer = null;
+  };
+  canvas.addEventListener('pointerup', cancelPress);
+  canvas.addEventListener('pointercancel', cancelPress);
+  canvas.addEventListener('click', (e) => {
+    if (longPressed) {
+      longPressed = false;
+      return;
+    }
+    clickHex(pointer(e));
+  });
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     undoOrCancel();
@@ -529,12 +606,31 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
   const onKey = (e: KeyboardEvent) => {
     if (!duelBox.hidden || !root.isConnected) return;
     if ((e.target as HTMLElement | null)?.closest?.('input, select, textarea')) return;
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      return selectNext();
+    }
+    if (e.key === ' ') {
+      e.preventDefault();
+      rushing = true;
+      return;
+    }
     if (e.key === 'Escape') undoOrCancel();
     else if (e.key === 'w' || e.key === 'W') waitSelected();
     else if (e.key === 'e' || e.key === 'E') endTurn();
     else if (e.key === 'd' || e.key === 'D') toggleDanger();
   };
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (e.key === ' ') rushing = false;
+  };
   window.addEventListener('keydown', onKey);
+  window.addEventListener('keyup', onKeyUp);
+  const speedSel = q<HTMLSelectElement>('[data-b="speed"]');
+  speedSel.value = speed.id;
+  speedSel.addEventListener('change', () => {
+    writeSpeed(speedSel.value);
+    speed = readSpeed();
+  });
   q('[data-b="end"]').addEventListener('click', endTurn);
   q('[data-b="danger"]').addEventListener('click', toggleDanger);
   for (const b of opts.extraButtons ?? []) q(`[data-x="${b.id}"]`).addEventListener('click', b.onClick);
@@ -551,6 +647,7 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
       destroyed = true;
       if (timer) clearTimeout(timer);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
       duelBox.remove();
       root.innerHTML = '';
     },

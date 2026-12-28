@@ -23,5 +23,12 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts', 'packages/*/test/**/*.test.ts'],
+    coverage: {
+      provider: 'v8',
+      // The shared rules packages are what the plan holds to 80%; app pages are checked in the browser.
+      include: ['packages/*/src/**/*.ts'],
+      reporter: ['text-summary', 'text'],
+      thresholds: { lines: 80, statements: 80, functions: 80, branches: 70 },
+    },
   },
 });

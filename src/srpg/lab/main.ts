@@ -53,12 +53,18 @@ import {
   moveOf,
   newSave,
   sell,
+  buyItem,
+  itemStock,
+  itemTargets,
+  itemsOf,
+  sellItem,
   shopStock,
   srpgOf,
   suggestDeployment,
   validateDeployment,
 } from '@battle-forge/srpg-rules';
 import type { Command } from '@battle-forge/turnkit';
+import { SPEEDS, nextReady, readSpeed, writeSpeed } from '../../rtk/fieldview/view.ts';
 import { DEMO_PACK } from '../demo.ts';
 import { SRPG_PLAYTEST_KEY, loadPlaytestPack } from '../studio/model.ts';
 
@@ -101,7 +107,7 @@ let prepTab: 'deploy' | 'equip' | 'shop' = 'deploy';
 let equipFor = '';
 let battle: SrpgBattle | null = null;
 let selected: string | null = null;
-type Mode = { kind: 'attack' } | { kind: 'tactic'; tactic: string } | { kind: 'duel' } | { kind: 'gate' } | { kind: 'special' };
+type Mode = { kind: 'attack' } | { kind: 'tactic'; tactic: string } | { kind: 'duel' } | { kind: 'gate' } | { kind: 'special' } | { kind: 'item'; item: string };
 let mode: Mode = { kind: 'attack' };
 let hover: Hex | null = null;
 let showDanger = false;
@@ -373,7 +379,13 @@ function renderPrep() {
       stock.length
         ? `<table><tbody>${stock.map((id) => `<tr><td>${esc(trName(id))}</td><td class="muted">${esc(pack.treasures[id].description ?? '')}</td><td class="num">${pack.treasures[id].price} 金</td><td><button data-buy="${id}" ${s.gold < (pack.treasures[id].price ?? 0) ? 'disabled' : ''}>買</button></td></tr>`).join('')}</tbody></table>`
         : '<p class="muted">這一章之前沒有商人。</p>'
-    }<h3 style="margin-top:12px">輸送隊</h3>${
+    }<h3 style="margin-top:12px">道具</h3><table><tbody>${itemStock(pack)
+      .map((id) => {
+        const it = itemsOf(pack)[id];
+        const have = s.items?.[id] ?? 0;
+        return `<tr><td>${esc(it.name)}${have ? ` <span class="muted">持有 ${have}</span>` : ''}</td><td class="muted">${esc(it.text)}</td><td class="num">${it.price} 金</td><td><button data-buyitem="${id}" ${s.gold < (it.price ?? 0) ? 'disabled' : ''}>買</button> <button data-sellitem="${id}" ${have ? '' : 'disabled'}>賣</button></td></tr>`;
+      })
+      .join('')}</tbody></table><p class="muted" style="font-size:13px">戰場上選部隊 →「道具」→ 點自己或相鄰友軍使用，會用掉這支部隊的行動。打贏時用掉的才算數，敗北重打不會扣。</p><h3 style="margin-top:12px">輸送隊</h3>${
       inv.length
         ? `<table><tbody>${inv.map((id) => `<tr><td>${esc(trName(id))} ×${s.inventory.filter((x) => x === id).length}</td><td class="muted">${esc(pack.treasures[id]?.description ?? '')}</td><td class="num">${Math.floor((pack.treasures[id]?.price ?? 0) * pack.rules.sellRate)} 金</td><td><button data-sell="${id}">賣</button></td></tr>`).join('')}</tbody></table>`
         : '<p class="muted">空的。</p>'
@@ -392,13 +404,15 @@ function renderPrep() {
 
 $('#prep-screen').addEventListener('click', (e) => {
   const t = e.target as HTMLElement;
-  const el = t.closest<HTMLElement>('[data-tab],[data-prep],[data-equipfor],[data-buy],[data-sell]');
+  const el = t.closest<HTMLElement>('[data-tab],[data-prep],[data-equipfor],[data-buy],[data-sell],[data-buyitem],[data-sellitem]');
   if (!el) return;
   try {
     if (el.dataset.tab) prepTab = el.dataset.tab as typeof prepTab;
     else if (el.dataset.equipfor) equipFor = el.dataset.equipfor;
     else if (el.dataset.buy) (save = buy(pack, save!, el.dataset.buy)), storeSave();
     else if (el.dataset.sell) (save = sell(pack, save!, el.dataset.sell)), storeSave();
+    else if (el.dataset.buyitem) (save = buyItem(pack, save!, el.dataset.buyitem)), storeSave();
+    else if (el.dataset.sellitem) (save = sellItem(pack, save!, el.dataset.sellitem)), storeSave();
     else if (el.dataset.prep === 'title') return renderTitle();
     else if (el.dataset.prep === 'start') return startBattle();
   } catch (err) {
@@ -521,6 +535,14 @@ function targets(u: FieldUnit): Set<string> {
   if (mode.kind === 'attack' || mode.kind === 'special') return u.morale < C().cfg.moraleFloor ? new Set() : new Set(attackTargets(C(), s, u).map((t) => t.pos));
   if (mode.kind === 'duel') return new Set(s.units.filter((t) => canDuel(s, u, t)).map((t) => t.pos));
   if (mode.kind === 'gate') return new Set(gateTargets(C(), s, u));
+  if (mode.kind === 'item') {
+    const item = mode.item;
+    return new Set(
+      itemTargets(s, u)
+        .filter((id) => B().rules.canAct!(s, u, 'item', id, { item }))
+        .map((id) => s.units.find((o) => o.id === id)!.pos),
+    );
+  }
   const id = mode.tactic;
   return new Set(tacticOptions(C(), s, u).find((o) => o.tactic.id === id)?.targets ?? []);
 }
@@ -583,7 +605,7 @@ function draw() {
   const u = sel();
   if (canControl(u)) {
     if (s.pendingMove?.unitId !== u.id) for (const h of moveOptions(C(), s, u).destinations) fillHex(h, 'rgba(40,90,220,0.30)');
-    const color = mode.kind === 'special' ? 'rgba(255,120,0,0.55)' : mode.kind === 'tactic' ? 'rgba(150,60,200,0.45)' : mode.kind === 'duel' ? 'rgba(255,200,40,0.55)' : mode.kind === 'gate' ? 'rgba(160,100,40,0.6)' : 'rgba(220,40,40,0.45)';
+    const color = mode.kind === 'item' ? 'rgba(60,180,90,0.5)' : mode.kind === 'special' ? 'rgba(255,120,0,0.55)' : mode.kind === 'tactic' ? 'rgba(150,60,200,0.45)' : mode.kind === 'duel' ? 'rgba(255,200,40,0.55)' : mode.kind === 'gate' ? 'rgba(160,100,40,0.6)' : 'rgba(220,40,40,0.45)';
     for (const k of targets(u)) fillHex(parseHexKey(k), color);
   }
   if (hover && grid.inBounds(hover)) {
@@ -712,6 +734,12 @@ function panels() {
         : []),
       btn('gate', '攻城門', gateTargets(C(), s, u).length > 0, mode.kind === 'gate'),
       btn('visit', '拜訪村莊', canVisit(B(), u.id)),
+      ...Object.entries(srpgOf(s).items ?? {})
+        .filter(([id, n]) => n > 0 && itemsOf(pack)[id])
+        .map(([id, n]) => {
+          const on = itemTargets(s, u).some((t) => B().rules.canAct!(s, u, 'item', t, { item: id }));
+          return btn(`item:${id}`, `${esc(itemsOf(pack)[id].name)} ×${n}`, on, mode.kind === 'item' && mode.item === id);
+        }),
       ...(curMods().spirit.on
         ? spiritsOf(pack, srpgOf(s).officerOf[u.id] ?? u.id, srpgOf(s).classes[u.id]).map((id) =>
             btn(`spirit:${id}`, `精神・${SPIRITS[id].name}（剩 ${srpgOf(s).spiritLeft[u.id] ?? 0}）`, B().rules.canAct!(s, u, 'spirit', undefined, { spirit: id })),
@@ -781,7 +809,29 @@ canvas.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   undoOrCancel();
 });
+// Touch: a long press shows a hex's info (like hovering) instead of clicking it.
+let pressTimer: ReturnType<typeof setTimeout> | null = null;
+let longPressed = false;
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch') return;
+  longPressed = false;
+  const h = pointer(e);
+  pressTimer = setTimeout(() => {
+    longPressed = true;
+    hover = h;
+    draw();
+  }, 450);
+});
+for (const ev of ['pointerup', 'pointercancel'] as const)
+  canvas.addEventListener(ev, () => {
+    if (pressTimer) clearTimeout(pressTimer);
+    pressTimer = null;
+  });
 canvas.addEventListener('click', (e) => {
+  if (longPressed) {
+    longPressed = false;
+    return;
+  }
   if (!battle || busy || !$('#talk').hidden) return;
   const h = pointer(e);
   const s = S();
@@ -795,6 +845,7 @@ canvas.addEventListener('click', (e) => {
       if (mode.kind === 'tactic') return void act({ kind: 'act', unitId: u.id, action: 'tactic', target: k, data: { tactic: mode.tactic } });
       if (mode.kind === 'duel' && clicked) return openDuel(u, clicked);
       if (mode.kind === 'gate') return void act({ kind: 'act', unitId: u.id, action: 'gate', target: k });
+      if (mode.kind === 'item' && clicked) return void act({ kind: 'act', unitId: u.id, action: 'item', target: clicked.id, data: { item: mode.item } });
     }
     if (s.pendingMove?.unitId !== u.id && !clicked && B().engine.dispatch({ kind: 'move', unitId: u.id, to: k }).ok) {
       mode = { kind: 'attack' };
@@ -831,13 +882,26 @@ $('#actions').addEventListener('click', (e) => {
     return draw();
   }
   if (a.startsWith('tactic:')) mode = { kind: 'tactic', tactic: a.slice(7) };
+  else if (a.startsWith('item:')) mode = { kind: 'item', item: a.slice(5) };
   else mode = { kind: a as 'attack' | 'duel' | 'gate' | 'special' };
   draw();
 });
 
+let speed = readSpeed();
+let rushing = false;
 function enemyTurn() {
   if (!battle || S().outcome || B().engine.activeSide === 'player') return;
   busy = true;
+  if (speed.ms === 0) {
+    let guard = 0;
+    while (!S().outcome && B().engine.activeSide !== 'player' && guard++ < 400) runAiPhase(C(), B().engine);
+    busy = false;
+    draw();
+    if (S().outcome) return void setTimeout(finishBattle, 300);
+    if (B().engine.ctMode) selected = S().ct?.active ?? null;
+    flushScript();
+    return draw();
+  }
   setTimeout(() => {
     runAiPhase(C(), B().engine);
     busy = false;
@@ -847,7 +911,29 @@ function enemyTurn() {
     if (B().engine.ctMode) selected = S().ct?.active ?? null;
     flushScript();
     draw();
-  }, B().engine.ctMode ? 220 : 350);
+  }, rushing ? 40 : B().engine.ctMode ? Math.round(speed.ms * 0.7) : speed.ms);
+}
+
+/** Tab: select the next player unit that has not acted (side turns only; CT picks the unit itself). */
+function selectNext() {
+  if (!battle || busy || S().outcome || B().engine.activeSide !== 'player' || B().engine.ctMode || S().pendingMove) return;
+  const n = nextReady(S().units, 'player', selected, isActive);
+  if (!n) return;
+  selected = n.id;
+  mode = { kind: 'attack' };
+  draw();
+}
+window.addEventListener('keyup', (e) => {
+  if (e.key === ' ') rushing = false;
+});
+{
+  const sel = $<HTMLSelectElement>('#speed');
+  sel.innerHTML = SPEEDS.map((o) => `<option value="${o.id}">${o.name}</option>`).join('');
+  sel.value = speed.id;
+  sel.addEventListener('change', () => {
+    writeSpeed(sel.value);
+    speed = readSpeed();
+  });
 }
 
 function endTurn() {
@@ -954,6 +1040,16 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (!battle || !$('#duel').hidden) return;
+  if ((e.target as HTMLElement | null)?.closest?.('select, input')) return;
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    return selectNext();
+  }
+  if (e.key === ' ') {
+    e.preventDefault();
+    rushing = true;
+    return;
+  }
   if (e.key === 'Escape') undoOrCancel();
   else if (e.key === 'w' || e.key === 'W') {
     const u = sel();

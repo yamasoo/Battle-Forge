@@ -1,5 +1,5 @@
 import { DEFAULT_TACTICS, DEFAULT_TERRAINS, type TacticSpec } from '@battle-forge/rtk-rules';
-import type { Difficulty, DifficultySpec, SpiritSpec, SrpgClassSpec, SrpgLineSpec, SrpgRules, TreasureSpec } from './types.ts';
+import type { Difficulty, DifficultySpec, ItemSpec, SpiritSpec, SrpgClassSpec, SrpgLineSpec, SrpgRules, TreasureSpec } from './types.ts';
 
 export const DIFFICULTIES: Record<Difficulty, DifficultySpec> = {
   easy: { name: '簡單', enemyLevel: -2, enemyStats: -4, enemyTroops: 0.85 },
@@ -122,3 +122,13 @@ export const DEFAULT_TREASURES: Record<string, TreasureSpec> = Object.fromEntrie
     ] satisfies TreasureSpec[]
   ).map((t) => [t.id, t]),
 );
+
+/** 道具: shared by default by every pack that does not list its own. */
+export const DEFAULT_ITEMS: Record<string, ItemSpec> = {
+  salve: { id: 'salve', name: '傷藥', price: 60, effect: 'heal', amount: 0.3, text: '兵力回復最大值的 30%' },
+  great_salve: { id: 'great_salve', name: '大傷藥', price: 150, effect: 'heal', amount: 0.6, text: '兵力回復最大值的 60%' },
+  beans: { id: 'beans', name: '豆', price: 80, effect: 'sp', amount: 8, text: '策略點 +8' },
+  wine: { id: 'wine', name: '酒', price: 70, effect: 'morale', amount: 20, text: '士氣 +20' },
+  calm: { id: 'calm', name: '清心丸', price: 50, effect: 'cure', amount: 0, text: '解除混亂' },
+};
+export const DEFAULT_START_ITEMS: Record<string, number> = { salve: 3 };

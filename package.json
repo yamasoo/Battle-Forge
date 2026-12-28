@@ -8,10 +8,13 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "coverage": "vitest run --coverage",
     "sim:rtk194": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/rtk194-balance.sim.ts",
-    "sim:srpg": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/srpg-demo.sim.ts"
+    "sim:srpg": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/srpg-demo.sim.ts",
+    "sim:matchup": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/matchup.sim.ts"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.2",
     "fake-indexeddb": "^6.2.9",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
