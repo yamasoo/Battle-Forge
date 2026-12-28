@@ -23,7 +23,7 @@ import {
   type TreasureSlot,
 } from '@battle-forge/srpg-rules';
 import { DEMO_PACK } from '../demo.ts';
-import { type LlmCall, aiDialogue, aiEnemies, aiOutline, srpgLlm } from './ai.ts';
+import { type LlmCall, SOURCE_LIMIT, aiDialogue, aiEnemies, aiFromSource, aiOutline, srpgLlm } from './ai.ts';
 import {
   type ChapterSim,
   EXPORT_FORMAT,
@@ -173,6 +173,16 @@ function aiBox(examples: string[], label = '請 AI 擴充') {
     ${pending ? `<div class="proposal"><b>AI 提案：</b>${esc(pending.summary)}<div class="row" style="margin-top:6px"><button class="primary" data-action="accept">套用</button><button data-action="discard">放棄</button></div></div>` : ''}</div>`;
 }
 
+let sourceText = '';
+/** 從原文產生: paste 演義 or a novel; the AI writes chapters, new characters and dialogue (maps stay manual). */
+function sourceBox() {
+  if (!llm) return '';
+  return `<div class="box"><h3>📜 從原文產生章節</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:6px">貼上演義原文或小說章節，AI 依內容切成幾章戰役，寫標題、大綱、勝敗說明、開戰與結束對話，並補上原文出現的新人物。地圖與敵軍仍由你在「地圖與配置」放置。最多讀 ${SOURCE_LIMIT} 字。</div>
+    <form data-form="source"><textarea name="src" rows="6" style="width:100%" placeholder="例如：第一回　宴桃園豪傑三結義　斬黃巾英雄首立功……" ${busy ? 'disabled' : ''}>${esc(sourceText)}</textarea>
+    <div class="row" style="margin-top:6px"><input name="req" style="flex:1" placeholder="補充要求（選填），例如：分成三章，最後一章打張角" ${busy ? 'disabled' : ''}/><button class="primary" ${busy ? 'disabled' : ''}>${busy ? '處理中…' : '產生'}</button></div></form></div>`;
+}
+
 function renderInterview() {
   const a = project.answers;
   const LABEL: Array<[keyof typeof a, string, (v: unknown) => string]> = [
@@ -280,7 +290,7 @@ function renderChapters() {
     .filter((t) => t.price !== undefined)
     .map((t) => `<label><input type="checkbox" data-shop="${t.id}" ${cur.shop?.includes(t.id) ? 'checked' : ''}/>${esc(t.name)} ${t.price}</label>`)
     .join('');
-  return `${stepHeader()}${aiBox(['依劇情範圍補完所有章節的標題與大綱', '在最後加一章', '把第一章的大綱寫得更具體'], '請 AI 寫章節大綱')}
+  return `${stepHeader()}${aiBox(['依劇情範圍補完所有章節的標題與大綱', '在最後加一章', '把第一章的大綱寫得更具體'], '請 AI 寫章節大綱')}${sourceBox()}
     <div class="box"><h3>章節（${c.chapters.length}）<span class="grow"></span><button data-action="add-chapter">＋ 新章節</button><button data-action="dup-chapter">複製本章</button><button class="danger" data-action="del-chapter" ${c.chapters.length > 1 ? '' : 'disabled'}>刪除本章</button></h3>
       <div class="list"><table><thead><tr><th>章</th><th>大綱</th><th class="num">敵</th><th class="num">時限</th><th>順序</th></tr></thead><tbody>${rows}</tbody></table></div></div>
     <div class="box"><h3>${esc(cur.title)}</h3><div class="form">
@@ -818,15 +828,18 @@ function answerCurrent(raw: string) {
   commit(next);
 }
 
-async function runAi(request: string) {
-  if (!llm || !request.trim()) return;
+async function runAi(request: string, source?: string) {
+  if (!llm || (!request.trim() && !source?.trim())) return;
   busy = 'AI';
   aiError = '';
   pending = null;
   render();
   try {
-    const r = step === 'chapters' ? await aiOutline(project, request, llm) : step === 'dialogue' ? await aiDialogue(project, chapterIdx, request, llm) : await aiEnemies(project, chapterIdx, request, llm);
-    if (r.ok) pending = { ...r.value!, request };
+    const r = source?.trim()
+      ? await aiFromSource(project, source, request, llm)
+      : step === 'chapters'
+        ? await aiOutline(project, request, llm) : step === 'dialogue' ? await aiDialogue(project, chapterIdx, request, llm) : await aiEnemies(project, chapterIdx, request, llm);
+    if (r.ok) pending = { ...r.value!, request: request || (source?.trim() ? '從原文產生章節' : request) };
     else aiError = `AI 的提案沒通過檢查（試了 ${r.rounds} 次）：${r.errors.slice(0, 3).join('；')}`;
   } catch (err) {
     aiError = err instanceof Error ? err.message : String(err);
@@ -1307,7 +1320,10 @@ function onSubmit(ev: SubmitEvent) {
   ev.preventDefault();
   const form = ev.target as HTMLFormElement;
   if (form.dataset.form === 'answer') answerCurrent((form.elements.namedItem('v') as HTMLInputElement).value.trim());
-  else void runAi((form.elements.namedItem('req') as HTMLInputElement).value);
+  else if (form.dataset.form === 'source') {
+    sourceText = (form.elements.namedItem('src') as HTMLTextAreaElement).value;
+    void runAi((form.elements.namedItem('req') as HTMLInputElement).value, sourceText);
+  } else void runAi((form.elements.namedItem('req') as HTMLInputElement).value);
 }
 
 function openProject(p: SrpgProject) {

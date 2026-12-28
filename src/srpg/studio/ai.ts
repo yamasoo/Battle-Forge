@@ -4,7 +4,9 @@
  */
 import type { ChapterSpec, EnemySpec, Line } from '@battle-forge/srpg-rules';
 import { DEFAULT_CLASSES } from '@battle-forge/srpg-rules';
-import { type LlmCall, MAX_REPAIR_ROUNDS, extractJson, serverLlm } from '../../rtk/studio/ai.ts';
+import { type LlmCall, MAX_REPAIR_ROUNDS, SOURCE_LIMIT, extractJson, serverLlm, sourceExcerpt } from '../../rtk/studio/ai.ts';
+
+export { SOURCE_LIMIT };
 import { type SrpgProject, at, blankChapter, ensureGenerics, now, offsetOf, uniqueId, validateProject } from './model.ts';
 
 export type { LlmCall };
@@ -217,5 +219,78 @@ export async function aiEnemies(p: SrpgProject, index: number, request: string, 
       return { project: next, summary: `敵軍 ${enemies.length} 隊${bosses.length ? `，目標：${bosses.map((b) => c.officers[enemies.find((e) => e.id === b)!.officerId].name).join('、')}` : '（全滅）'}` };
     },
     (np) => blocking(np, index),
+  );
+}
+
+// ---------------- from source text (演義原文) ----------------
+
+export function sourcePrompt(p: SrpgProject, source: string, request: string): string {
+  const src = sourceExcerpt(source);
+  const c = p.content!;
+  return [
+    `作品：「${p.name}」；劇情範圍：${p.answers.story || '依原文'}`,
+    `目前章節：${JSON.stringify(c.chapters.map((ch) => ({ id: ch.id, title: ch.title })))}`,
+    `已有人物（id=名字）：${cast(p)}`,
+    `使用者要求：${request || '依原文把劇情分成幾章戰役，寫每章的標題、大綱、勝敗說明與開戰、結束對話'}`,
+    `原文${src.cut ? '（節錄開頭）' : ''}：\n<<<原文\n${src.text}\n原文>>>`,
+    '輸出 {"officers":[{"id":"新人物 id","name":"名字","lead":70,"war":70,"int":60,"pol":50,"cha":50}],',
+    ' "chapters":[{"id":"沿用既有 id 表示改寫；新 id 表示新增","title":"第N章　標題","summary":"一兩句大綱","objectiveText":"勝利：…　敗北：…","before":[{"speaker":"人物 id 或名字，旁白用空字串","text":"…"}],"after":[…]}]}',
+    'officers 只列原文出現、名單裡還沒有的人物（能力 1～100，依原文表現估計）。每章對話 before 4～6 句、after 2～4 句。地圖與敵軍之後由使用者配置，不要輸出。',
+  ].join('\n');
+}
+
+/**
+ * Turn pasted 演義 or novel text into chapters (titles, outlines, objectives, opening and
+ * closing dialogue) and the characters they need. Maps and enemies stay for the user to place.
+ */
+export async function aiFromSource(p: SrpgProject, source: string, request: string, call: LlmCall): Promise<AiResult<{ project: SrpgProject; summary: string }>> {
+  return loop(
+    call,
+    sourcePrompt(p, source, request),
+    (raw) => {
+      const r = raw as { officers?: Array<Record<string, unknown>>; chapters?: Array<Record<string, unknown>> };
+      if (!Array.isArray(r.chapters) || !r.chapters.length) throw new Error('需要 chapters 陣列');
+      const next = structuredClone(p);
+      const c = next.content!;
+      const newPeople: string[] = [];
+      for (const o of r.officers ?? []) {
+        const name = str(o.name);
+        if (!name || Object.values(c.officers).some((x) => x.name === name)) continue;
+        const want = str(o.id, 'officer').toLowerCase().replace(/[^a-z0-9_]/g, '_') || 'officer';
+        const id = c.officers[want] ? uniqueId(want, Object.keys(c.officers)) : want;
+        c.officers[id] = { id, name, stats: { lead: int(o.lead, 1, 100, 60), war: int(o.war, 1, 100, 60), int: int(o.int, 1, 100, 60), pol: int(o.pol, 1, 100, 50), cha: int(o.cha, 1, 100, 50) } };
+        newPeople.push(name);
+      }
+      const added: string[] = [];
+      const changed: string[] = [];
+      for (const x of r.chapters) {
+        const id = str(x.id).toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const cur = c.chapters.find((ch) => ch.id === id);
+        const target = cur ?? blankChapter(c.chapters.length, p.answers.deployCap ?? 4, c.lords, id && !c.chapters.some((ch) => ch.id === id) ? id : uniqueId('ch', c.chapters.map((ch) => ch.id)));
+        if (x.title) target.title = str(x.title, target.title);
+        if (x.summary) target.summary = str(x.summary, target.summary);
+        if (x.objectiveText) target.objectiveText = str(x.objectiveText, target.objectiveText);
+        const before = normalizeLines(x.before, c.officers);
+        const after = normalizeLines(x.after, c.officers);
+        if (before.length) target.before = before;
+        if (after.length) target.after = after;
+        if (cur) changed.push(target.title);
+        else {
+          ensureGenerics(c);
+          c.chapters.push(target);
+          added.push(target.title);
+        }
+      }
+      next.updatedAt = now();
+      const summary = [
+        added.length ? `新增 ${added.length} 章（${added.join('、')}）` : '',
+        changed.length ? `改寫 ${changed.join('、')}` : '',
+        newPeople.length ? `新人物 ${newPeople.join('、')}` : '',
+      ]
+        .filter(Boolean)
+        .join('；');
+      return { project: next, summary: summary || '沒有變更' };
+    },
+    (np) => blocking(np),
   );
 }

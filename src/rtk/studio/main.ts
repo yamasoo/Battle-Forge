@@ -8,7 +8,7 @@ import { exportGameHtml } from '../../shared/exportGame.ts';
 import { DEFAULT_TACTICS, DEFAULT_TERRAINS, DEFAULT_UNIT_TYPES, simulateDuels, simulateMatchup } from '@battle-forge/rtk-rules';
 import type { CampaignRules, CampaignScenarioSpec, DuelOdds, MatchupResult } from '@battle-forge/rtk-rules';
 import { RTK194 } from '../scenarios/rtk194.ts';
-import { type LlmCall, aiExpand, aiSkeleton, describeSummary, serverLlm, type PatchSummary } from './ai.ts';
+import { type LlmCall, SOURCE_LIMIT, aiExpand, aiSkeleton, describeSummary, serverLlm, type PatchSummary } from './ai.ts';
 import {
   type Issue,
   PLAYTEST_KEY,
@@ -205,6 +205,8 @@ function renderInterview(): string {
       </div>
       <label class="muted" style="display:block;margin-top:10px">給 AI 的補充說明（選填）
         <textarea id="notes" rows="2" placeholder="例如：以荊州為舞台，加入幾位原創女將">${esc(project.answers.notes ?? '')}</textarea></label>
+      <label class="muted" style="display:block;margin-top:10px">貼上演義原文或小說章節（選填，給 AI 依原文建立勢力、武將與歷史事件；最多讀 ${SOURCE_LIMIT} 字）
+        <textarea id="source" rows="6" placeholder="例如：第十一回　劉皇叔北海救孔融　呂溫侯濮陽破曹操……">${esc(project.answers.source ?? '')}</textarea></label>
       ${aiError ? `<div class="err" style="margin-top:6px">${esc(aiError)}</div>` : ''}</div>`;
   } else {
     const s = sc()!;
@@ -520,8 +522,10 @@ function answerCurrent(raw: string) {
 
 async function build(mode: 'offline' | 'ai') {
   const notes = $<HTMLTextAreaElement>('#notes')?.value.trim();
+  const source = $<HTMLTextAreaElement>('#source')?.value.trim();
   let base = structuredClone(project);
   if (notes) base.answers.notes = notes;
+  if (source) base.answers.source = source;
   aiError = '';
   if (mode === 'offline') {
     const next = buildSkeleton(base);

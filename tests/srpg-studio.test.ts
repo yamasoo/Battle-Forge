@@ -20,7 +20,8 @@ import {
   validateProject,
   type SrpgProject,
 } from '../src/srpg/studio/model.ts';
-import { aiDialogue, aiEnemies, aiOutline } from '../src/srpg/studio/ai.ts';
+import { aiDialogue, aiEnemies, aiFromSource, aiOutline, sourcePrompt } from '../src/srpg/studio/ai.ts';
+import { SOURCE_LIMIT, skeletonPrompt, sourceExcerpt } from '../src/rtk/studio/ai.ts';
 import { SrpgProjectStore } from '../src/srpg/studio/store.ts';
 
 function interview(values: Record<string, unknown>): SrpgProject {
@@ -175,5 +176,56 @@ describe('AI 編劇', () => {
     expect(ch.objective).toEqual({ kind: 'defeat', units: ['boss'] });
     expect(r.value!.project.content!.officers.new_guy.name).toBe('新敵將');
     expect(at(8, 1)).toEqual(ch.enemies[0].pos);
+  });
+});
+
+describe('AI 從原文', () => {
+  it('keeps source text within the prompt budget, cutting at a sentence end', () => {
+    expect(sourceExcerpt('短文。')).toEqual({ text: '短文。', cut: false });
+    const long = '劉備起兵。'.repeat(3000);
+    const r = sourceExcerpt(long);
+    expect(r.cut).toBe(true);
+    expect(r.text.length).toBeLessThanOrEqual(SOURCE_LIMIT);
+    expect(r.text.endsWith('。')).toBe(true);
+    expect(skeletonPrompt({ title: 'x', source: '第一回　宴桃園豪傑三結義' })).toContain('宴桃園');
+    expect(skeletonPrompt({ title: 'x' })).not.toContain('原文');
+  });
+
+  it('turns source text into chapters, new people and dialogue', async () => {
+    const p = interview({ base: 'blank', chapterCount: 1, deployCap: 3 });
+    expect(sourcePrompt(p, '張角起事', '')).toContain('張角起事');
+    const reply = JSON.stringify({
+      officers: [{ id: 'zhang_jiao', name: '張角', lead: 80, war: 40, int: 90, pol: 70, cha: 95 }],
+      chapters: [
+        {
+          id: 'ch_new',
+          title: '第二章　黃巾之亂',
+          summary: '張角起事',
+          objectiveText: '勝利：擊破張角',
+          before: [{ speaker: '張角', text: '蒼天已死，黃天當立！' }, { speaker: '', text: '黃巾四起。' }],
+          after: [{ speaker: '', text: '黃巾退去。' }],
+        },
+      ],
+    });
+    const r = await aiFromSource(p, '張角起事……', '', async () => reply);
+    expect(r.ok).toBe(true);
+    const c = r.value!.project.content!;
+    expect(c.chapters.at(-1)!.title).toBe('第二章　黃巾之亂');
+    expect(c.chapters.at(-1)!.before[0].speaker).toBe('zhang_jiao');
+    expect(Object.values(c.officers).some((o) => o.name === '張角')).toBe(true);
+    expect(r.value!.summary).toContain('張角');
+    // The original project is untouched until the user presses 套用.
+    expect(p.content!.chapters).toHaveLength(1);
+  });
+
+  it('a reply without chapters is sent back for repair', async () => {
+    const p = interview({ base: 'blank', chapterCount: 1, deployCap: 3 });
+    let calls = 0;
+    const r = await aiFromSource(p, '原文', '', async (_prompt, errors) => {
+      calls++;
+      return calls === 1 ? '{"officers":[]}' : JSON.stringify({ chapters: [{ id: p.content!.chapters[0].id, title: '改', summary: 's' }], errs: errors });
+    });
+    expect(calls).toBe(2);
+    expect(r.ok).toBe(true);
   });
 });

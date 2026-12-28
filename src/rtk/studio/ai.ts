@@ -51,18 +51,34 @@ const idOf = (v: unknown, d: string) => {
 
 // ---------------- skeleton ----------------
 
+/** How much pasted source text goes into one prompt (characters). */
+export const SOURCE_LIMIT = 8000;
+
+/** Trim pasted source text to the prompt budget, cutting at a paragraph or sentence end. */
+export function sourceExcerpt(text: string | undefined, limit = SOURCE_LIMIT): { text: string; cut: boolean } {
+  const t = (text ?? '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  if (t.length <= limit) return { text: t, cut: false };
+  const head = t.slice(0, limit);
+  const end = Math.max(head.lastIndexOf('\n'), head.lastIndexOf('。'));
+  return { text: head.slice(0, end > limit * 0.6 ? end + 1 : limit), cut: true };
+}
+
 export function skeletonPrompt(a: InterviewAnswers): string {
+  const src = sourceExcerpt(a.source);
   return [
     `請設計一個三國戰略遊戲劇本：「${a.title ?? '群雄割據'}」。`,
     `題材：${a.theme === 'original' ? '原創世界（虛構地名與人名，但風格像三國）' : '《三國演義》'}；地區：${a.region ?? '全國'}。`,
     `城市 ${a.cityCount ?? 10} 座、勢力 ${a.factionCount ?? 4} 個；每個勢力 3～6 名武將，另外 2～4 名在野武將。`,
     a.notes ? `使用者補充：${a.notes}` : '',
+    src.text
+      ? `以下是使用者提供的原文${src.cut ? '（節錄開頭）' : ''}。請依原文決定開始年份、勢力與君主、各城歸屬、登場武將（能力依原文表現估計），並把原文裡的重要情節寫成 events（trigger 用 monthStart 指定年月，actions 用 log／joinFaction／independence／setRelation／transferCity／startDuel 等）：\n<<<原文\n${src.text}\n原文>>>`
+      : '',
     '輸出格式：',
     '{"startYear":194,',
     ' "factions":[{"id":"cao","name":"曹操軍","color":"#2f5fb3","ruler":"cao_cao"}],',
     ' "cities":[{"id":"chenliu","name":"陳留","owner":"cao","x":52,"y":43,"size":3,"troops":13000,"defense":1300,"adjacent":["xuchang"]}],',
     ' "officers":[{"id":"cao_cao","name":"曹操","lead":96,"war":72,"int":92,"pol":94,"cha":96,"born":155,"death":220,"faction":"cao","city":"chenliu"}],',
-    ' "events":[]}',
+    ' "events":[{"id":"taoyuan","trigger":{"kind":"monthStart","year":194,"month":3},"actions":[{"kind":"log","text":"劉備三讓徐州"},{"kind":"transferCity","city":"xiapi","faction":"liu"}]}]}',
     'size 是 1～3（小中大），沒有主人的城 owner 用 null。在野武將 faction 用 null。每個勢力的君主要在自己的城裡。',
   ]
     .filter(Boolean)

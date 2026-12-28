@@ -50,6 +50,8 @@ export interface InterviewAnswers {
   keepEvents?: boolean;
   /** Free text the user typed for the AI writer. */
   notes?: string;
+  /** 演義 or novel text pasted for the AI writer to base the scenario on. */
+  source?: string;
 }
 
 export interface ChatTurn {
