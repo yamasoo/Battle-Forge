@@ -7,3 +7,4 @@ export * from './ai.ts';
 export * from './campaign/types.ts';
 export * from './campaign/battle.ts';
 export * from './campaign/engine.ts';
+export * from './campaign/ai.ts';

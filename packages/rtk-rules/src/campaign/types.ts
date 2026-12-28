@@ -1,3 +1,4 @@
+import type { EventSpec } from '@battle-forge/eventkit';
 import type { OfficerStats } from '../types.ts';
 
 export type OfficerStatus = 'serving' | 'free' | 'prisoner' | 'unborn' | 'dead';
@@ -84,6 +85,7 @@ export interface CampaignBattleReport {
 export interface CampaignState {
   year: number;
   month: number;
+  /** '' for a spectator game where every faction is computer-controlled. */
   playerFaction: string;
   factions: Record<string, CampaignFaction>;
   cities: Record<string, CampaignCity>;
@@ -91,6 +93,9 @@ export interface CampaignState {
   rngState: number;
   log: string[];
   battles: CampaignBattleReport[];
+  /** Scenario events and their progress (fired ids and flags). */
+  eventSpecs: EventSpec[];
+  events: { flags: string[]; fired: string[] };
   /** Set when the game is decided. */
   outcome: { winner: string | null; reason: 'unified' | 'player_destroyed' } | null;
 }
@@ -113,7 +118,7 @@ export interface CampaignRules {
 export const DEFAULT_CAMPAIGN_RULES: CampaignRules = {
   lifespan: true,
   goldDivisor: 1000,
-  foodDivisor: 800,
+  foodDivisor: 400,
   troopsPerFood: 50,
   salary: 10,
   maxCommandsPerCity: 3,
@@ -211,5 +216,42 @@ export interface CampaignScenarioSpec {
     hidden?: boolean;
     kin?: string[];
   }>;
+  /** Scripted history: see CAMPAIGN_TRIGGERS and CAMPAIGN_ACTIONS. */
+  events?: EventSpec[];
   seed?: number;
+}
+
+/**
+ * Event triggers the campaign emits. Every trigger may carry `requires`
+ * (see EventRequirements) so an event only fires when history still fits.
+ *   monthStart     { year?, month? }
+ *   cityCaptured   { city?, by? }
+ *   rulerDied      { faction? }
+ *   officerDebut   { officer? }
+ *   flagSet        { flag }
+ */
+export const CAMPAIGN_TRIGGERS = ['monthStart', 'cityCaptured', 'rulerDied', 'officerDebut', 'flagSet'] as const;
+
+/**
+ * Event actions:
+ *   log             { text }
+ *   joinFaction     { officer, faction, city? }            a free or not-yet-debuted officer joins
+ *   independence    { officer, city, faction: { id, name, color }, followers? }
+ *   setRelation     { a, b, alliance?, truce? }            months
+ *   breakAlliances  { faction }                            every alliance and truce with it ends
+ *   loyaltyShift    { faction, delta }                     all officers except the ruler
+ *   addResources    { city, gold?, food?, troops? }
+ *   setFlag / clearFlag { flag }
+ */
+export const CAMPAIGN_ACTIONS = ['log', 'joinFaction', 'independence', 'setRelation', 'breakAlliances', 'loyaltyShift', 'addResources'] as const;
+
+export interface EventRequirements {
+  factionAlive?: string[];
+  factionDead?: string[];
+  /** officer id -> allowed statuses */
+  officerStatus?: Record<string, OfficerStatus[]>;
+  /** officer id -> faction they must serve */
+  officerFaction?: Record<string, string>;
+  /** city id -> owner it must have (null = empty) */
+  cityOwner?: Record<string, string | null>;
 }

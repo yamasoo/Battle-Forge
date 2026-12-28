@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CampaignEngine, createCampaignState } from '@battle-forge/rtk-rules';
+import { CampaignEngine, DEFAULT_TACTICS, DEFAULT_TERRAINS, DEFAULT_UNIT_TYPES, createCampaignState, runAiMonth } from '@battle-forge/rtk-rules';
+import { RTK194, RTK194_CITY_POS, RTK194_OFFICERS } from '../src/rtk/scenarios/rtk194.ts';
 import { CAMPAIGN_194, CAMPAIGN_DATA, CITY_POS } from '../src/rtk/campaignlab/scenario.ts';
 
 describe('194 campaign demo', () => {
@@ -29,6 +30,40 @@ describe('194 campaign demo', () => {
     expect(e.city('guangling').owner).toBe('liu');
     expect(e.state.battles.length).toBeGreaterThanOrEqual(2);
     const again = CampaignEngine.replay(init, CAMPAIGN_DATA, e.log);
+    expect(JSON.stringify(again.snapshot())).toBe(JSON.stringify(e.snapshot()));
+  });
+});
+
+describe('194 群雄割據 scenario', () => {
+  const DATA = { terrains: DEFAULT_TERRAINS, unitTypes: DEFAULT_UNIT_TYPES, tactics: DEFAULT_TACTICS, officers: RTK194_OFFICERS };
+
+  it('loads: every city placed and linked both ways, every ruler serving, events valid', () => {
+    const s = createCampaignState(RTK194, DATA);
+    expect(Object.keys(s.cities)).toHaveLength(28);
+    expect(Object.keys(s.factions)).toHaveLength(14);
+    for (const c of Object.values(s.cities)) {
+      expect(RTK194_CITY_POS[c.id]).toBeDefined();
+      expect(c.adjacent.length).toBeGreaterThan(0);
+      for (const a of c.adjacent) expect(s.cities[a].adjacent).toContain(c.id);
+    }
+    for (const f of Object.values(s.factions)) expect(s.officers[f.ruler]).toMatchObject({ status: 'serving', faction: f.id });
+    expect(s.officers.zhuge_liang.status).toBe('unborn');
+  });
+
+  it('history happens: 孫策 breaks away in 195 and 袁術 declares himself emperor in 197', () => {
+    const e = new CampaignEngine(createCampaignState({ ...RTK194, playerFaction: '' }, DATA), DATA);
+    for (let m = 0; m < 37; m++) runAiMonth(e, undefined, true);
+    expect(e.state.events.fired).toContain('sun_ce_independence');
+    expect(e.state.events.fired).toContain('yuan_shu_emperor');
+    expect(e.state.log.some((l) => l.includes('孫策在廬江自立'))).toBe(true);
+  });
+
+  it('five years with a passive player and AI rivals replay exactly', () => {
+    const init = createCampaignState(RTK194, DATA);
+    const e = new CampaignEngine(init, DATA);
+    for (let m = 0; m < 60 && !e.state.outcome; m++) runAiMonth(e);
+    expect(e.state.battles.length).toBeGreaterThan(10);
+    const again = CampaignEngine.replay(init, DATA, e.log);
     expect(JSON.stringify(again.snapshot())).toBe(JSON.stringify(e.snapshot()));
   });
 });

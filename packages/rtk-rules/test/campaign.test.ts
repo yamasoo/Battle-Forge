@@ -9,6 +9,9 @@ import {
   type RtkData,
   autoResolveBattle,
   createCampaignState,
+  isHostile,
+  runAiMonth,
+  runFactionAi,
   splitTroops,
   unitTypeFor,
 } from '../src/index.ts';
@@ -358,5 +361,94 @@ describe('battle bridge', () => {
     expect(r1).toEqual(r2);
     expect(r1.days).toBeGreaterThan(1);
     expect(Object.keys(r1.fates).sort()).toEqual(['gen_a', 'gen_b', 'lord_a', 'lord_b']);
+  });
+});
+
+describe('scenario events', () => {
+  it('fire on their month only when requirements hold, once', () => {
+    const { e } = engine({
+      startMonth: 1,
+      events: [
+        {
+          id: 'hermit_joins',
+          trigger: { kind: 'monthStart', year: 194, month: 3, requires: { factionAlive: ['a'], officerStatus: { hermit: ['free'] } } },
+          actions: [{ kind: 'joinFaction', officer: 'hermit', faction: 'a' }, { kind: 'log', text: '隱士出山' }],
+        },
+        { id: 'never', trigger: { kind: 'monthStart', year: 194, month: 3, requires: { factionDead: ['b'] } }, actions: [{ kind: 'log', text: 'x' }] },
+        { id: 'gift', trigger: { kind: 'cityCaptured', city: 'empty', by: 'a' }, actions: [{ kind: 'addResources', city: 'empty', gold: 777 }] },
+      ],
+    });
+    endMonths(e, 1);
+    expect(e.officer('hermit').status).toBe('free');
+    endMonths(e, 1); // -> March
+    expect(e.officer('hermit')).toMatchObject({ status: 'serving', faction: 'a', city: 'home' });
+    expect(e.state.events.fired).toEqual(['hermit_joins']);
+    expect(e.state.log.some((l) => l.includes('隱士出山'))).toBe(true);
+    e.dispatch({ kind: 'march', city: 'home', officers: ['gen_a'], target: 'empty', troops: 1000, food: 0 });
+    expect(e.city('empty').gold).toBe(2000 + 777);
+  });
+
+  it('independence creates a new faction in a city of the old lord', () => {
+    const { e } = engine({
+      events: [
+        {
+          id: 'rebel',
+          trigger: { kind: 'monthStart', year: 194, month: 2, requires: { officerFaction: { gen_a: 'a' } } },
+          actions: [{ kind: 'independence', officer: 'gen_a', city: 'home', faction: { id: 'd', name: '丁', color: '#999' }, followers: ['adv_a'] }],
+        },
+      ],
+    });
+    endMonths(e, 1);
+    expect(e.state.factions.d).toMatchObject({ ruler: 'gen_a', alive: true });
+    expect(e.city('home').owner).toBe('d');
+    expect(e.officer('adv_a').faction).toBe('d');
+    // The old lord's remaining officers had nowhere to go and roam free; with no city left faction a ends next month.
+    expect(e.officer('lord_a').status).toBe('free');
+  });
+
+  it('bad events are rejected when the scenario loads', () => {
+    expect(() => createCampaignState(scenario({ events: [{ id: 'x', trigger: { kind: 'monthStart' }, actions: [{ kind: 'teleport' }] }] }), DATA)).toThrow(/unknown action/);
+  });
+
+  it('event progress survives replay', () => {
+    const spec = { events: [{ id: 'g', trigger: { kind: 'monthStart', month: 2 }, actions: [{ kind: 'addResources', city: 'home', gold: 5 }] }] };
+    const { init, e } = engine(spec);
+    endMonths(e, 3);
+    const again = CampaignEngine.replay(init, DATA, e.log);
+    expect(again.state.events).toEqual(e.state.events);
+    expect(JSON.stringify(again.snapshot())).toBe(JSON.stringify(e.snapshot()));
+  });
+});
+
+describe('faction AI', () => {
+  it('computer factions develop, recruit and go to war, and it all replays', () => {
+    const { init, e } = engine({ seed: 21 });
+    for (let m = 0; m < 48 && !e.state.outcome; m++) runAiMonth(e, undefined, true);
+    const kinds = new Set(e.log.map((c) => c.kind));
+    for (const k of ['develop', 'commerce', 'march', 'endMonth']) expect(kinds.has(k as never)).toBe(true);
+    expect(e.state.battles.length).toBeGreaterThan(0);
+    const again = CampaignEngine.replay(init, DATA, e.log);
+    expect(JSON.stringify(again.snapshot())).toBe(JSON.stringify(e.snapshot()));
+  });
+
+  it('the player faction is skipped unless asked', () => {
+    const { e } = engine();
+    runAiMonth(e);
+    expect(e.log.some((c) => 'city' in c && c.city === 'home')).toBe(false);
+  });
+
+  it('takes an empty neighbouring city when it has troops to spare', () => {
+    const { e } = engine();
+    runFactionAi(e, 'a');
+    expect(e.city('empty').owner).toBe('a');
+  });
+
+  it('keeps truces: no attack on a faction it has a truce with', () => {
+    const { e } = engine();
+    e.state.factions.a.relations.b.truce = 6;
+    e.state.factions.b.relations.a.truce = 6;
+    for (let m = 0; m < 5; m++) runAiMonth(e, undefined, true);
+    expect(e.state.battles.filter((b) => (b.attacker === 'a' && b.defender === 'b') || (b.attacker === 'b' && b.defender === 'a'))).toEqual([]);
+    expect(isHostile(e, 'a', 'b')).toBe(false);
   });
 });

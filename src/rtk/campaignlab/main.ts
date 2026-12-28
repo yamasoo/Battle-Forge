@@ -5,14 +5,41 @@ import {
   type CampaignCommand,
   type CampaignCommandKind,
   type CampaignOfficer,
+  type CampaignScenarioSpec,
+  DEFAULT_TACTICS,
+  DEFAULT_TERRAINS,
+  DEFAULT_UNIT_TYPES,
+  type RtkData,
   createCampaignState,
+  runAiMonth,
 } from '@battle-forge/rtk-rules';
+import { RTK194, RTK194_CITY_POS, RTK194_OFFICERS } from '../scenarios/rtk194.ts';
 import { CAMPAIGN_194, CAMPAIGN_DATA, CITY_POS } from './scenario.ts';
+
+interface LabScenario {
+  spec: CampaignScenarioSpec;
+  data: RtkData;
+  pos: Record<string, { x: number; y: number }>;
+}
+const SCENARIOS: LabScenario[] = [
+  { spec: RTK194, data: { terrains: DEFAULT_TERRAINS, unitTypes: DEFAULT_UNIT_TYPES, tactics: DEFAULT_TACTICS, officers: RTK194_OFFICERS }, pos: RTK194_CITY_POS },
+  { spec: CAMPAIGN_194, data: CAMPAIGN_DATA, pos: CITY_POS },
+];
+let scenarioIndex = 0;
+let playAs = SCENARIOS[0].spec.playerFaction;
+const pos = () => SCENARIOS[scenarioIndex].pos;
+function newEngine() {
+  const sc = SCENARIOS[scenarioIndex];
+  return new CampaignEngine(createCampaignState({ ...sc.spec, playerFaction: playAs }, sc.data), sc.data);
+}
+/** Headlines worth showing from computer turns; routine domestic work stays out of the log. */
+const NEWS = /攻下|進攻|佔領|被俘|病逝|繼承|滅亡|自立|稱帝|離開|加入|出山|投奔|投效|同盟|停戰|反目|勸降|水災|疫病|逃亡|斷交|借兵/;
+const news: string[] = [];
 
 const GROUP_NAMES = { domestic: '內政', military: '軍事', personnel: '人事', diplomacy: '外交', scheme: '計略' } as const;
 type Group = keyof typeof GROUP_NAMES;
 
-let engine = new CampaignEngine(createCampaignState(CAMPAIGN_194, CAMPAIGN_DATA), CAMPAIGN_DATA);
+let engine = newEngine();
 const me = () => engine.state.playerFaction;
 let selectedCity = engine.citiesOf(me())[0]?.id ?? Object.keys(engine.state.cities)[0];
 let group: Group = 'domestic';
@@ -45,18 +72,18 @@ function renderMap() {
       const k = [c.id, a].sort().join('-');
       if (seen.has(k)) continue;
       seen.add(k);
-      const p = CITY_POS[c.id];
-      const q = CITY_POS[a];
+      const p = pos()[c.id];
+      const q = pos()[a];
       lines.push(`<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" />`);
     }
   }
   const nodes = Object.values(s.cities).map((c) => {
-    const p = CITY_POS[c.id];
+    const p = pos()[c.id];
     const sel = c.id === selectedCity;
     return `<g class="node" data-city="${c.id}">
-      <circle cx="${p.x}" cy="${p.y}" r="${sel ? 4.6 : 3.8}" fill="${factionColor(c.owner)}" stroke="${sel ? '#ffd24a' : '#1b1b1b'}" stroke-width="${sel ? 0.9 : 0.5}" />
-      <text x="${p.x}" y="${p.y + 8}" text-anchor="middle">${esc(c.name)}</text>
-      ${c.owner === me() ? `<text class="left" x="${p.x}" y="${p.y + 1.2}" text-anchor="middle">${engine.commandsLeft(c.id)}</text>` : ''}
+      <circle cx="${p.x}" cy="${p.y}" r="${sel ? 3.4 : 2.8}" fill="${factionColor(c.owner)}" stroke="${sel ? '#ffd24a' : '#1b1b1b'}" stroke-width="${sel ? 0.9 : 0.5}" />
+      <text x="${p.x}" y="${p.y + 6.2}" text-anchor="middle">${esc(c.name)}</text>
+      ${me() && c.owner === me() ? `<text class="left" x="${p.x}" y="${p.y + 1}" text-anchor="middle">${engine.commandsLeft(c.id)}</text>` : ''}
     </g>`;
   });
   mapEl.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"><g class="links">${lines.join('')}</g>${nodes.join('')}</svg>
@@ -209,12 +236,16 @@ function renderCommand() {
   const c = engine.city(selectedCity);
   if (engine.state.outcome) {
     const o = engine.state.outcome;
-    cmdEl.innerHTML = `<p class="big">${o.reason === 'unified' ? `${esc(factionName(o.winner))}統一天下` : '劉備軍滅亡'}</p><button id="restart">重新開始</button>`;
+    cmdEl.innerHTML = `<p class="big">${o.reason === 'unified' ? `${esc(factionName(o.winner))}統一天下` : `${esc(factionName(me()))}滅亡`}</p><button id="restart">重新開始</button>`;
     $('#restart').addEventListener('click', restart);
     return;
   }
+  if (!me()) {
+    cmdEl.innerHTML = '<p class="muted">觀戰模式：所有勢力都由電腦操作。按「結束本月」或「快轉一年」推進。</p>';
+    return;
+  }
   if (c.owner !== me()) {
-    cmdEl.innerHTML = `<p class="muted">這不是你的城。選擇綠色的城下達指令。</p>${message ? `<p class="msg">${esc(message)}</p>` : ''}`;
+    cmdEl.innerHTML = `<p class="muted">這不是你的城。選擇${esc(factionName(me()))}的城下達指令。</p>${message ? `<p class="msg">${esc(message)}</p>` : ''}`;
     return;
   }
   const tabs = (Object.keys(GROUP_NAMES) as Group[])
@@ -290,12 +321,17 @@ function submit(f: FormData) {
   const before = engine.state.log.length;
   const r = engine.dispatch(cmd);
   message = r.ok ? (engine.state.log.slice(before).join('　') || '完成') : `無法執行：${r.reason}`;
+  if (r.ok) news.push(...engine.state.log.slice(before));
   if (r.ok && cmd.kind === 'march' && engine.city(cmd.target).owner === me()) selectedCity = cmd.target;
   render();
 }
 
 function renderHead() {
   const s = engine.state;
+  if (!me()) {
+    headEl.textContent = `${s.year} 年 ${s.month} 月　觀戰中　存活勢力 ${Object.values(s.factions).filter((f) => f.alive).length}`;
+    return;
+  }
   const mine = engine.citiesOf(me());
   const gold = mine.reduce((a, c) => a + c.gold, 0);
   const food = mine.reduce((a, c) => a + c.food, 0);
@@ -304,8 +340,8 @@ function renderHead() {
 }
 
 function renderLog() {
-  logEl.innerHTML = engine.state.log
-    .slice(-60)
+  logEl.innerHTML = news
+    .slice(-80)
     .map((m) => `<li>${esc(m)}</li>`)
     .join('');
   logEl.scrollTop = logEl.scrollHeight;
@@ -321,19 +357,48 @@ function render() {
 }
 
 function restart() {
-  engine = new CampaignEngine(createCampaignState(CAMPAIGN_194, CAMPAIGN_DATA), CAMPAIGN_DATA);
-  selectedCity = engine.citiesOf(me())[0].id;
+  engine = newEngine();
+  selectedCity = engine.citiesOf(me())[0]?.id ?? Object.keys(engine.state.cities)[0];
+  message = '';
+  news.length = 0;
+  render();
+}
+
+/** Computer factions take their turns, then the month ends. */
+function advance(months: number) {
+  for (let i = 0; i < months && !engine.state.outcome; i++) {
+    const before = engine.state.log.length;
+    runAiMonth(engine);
+    const lines = engine.state.log.slice(before);
+    news.push(...lines.filter((l) => NEWS.test(l)));
+  }
   message = '';
   render();
 }
 
-$('#end-month').addEventListener('click', () => {
-  const before = engine.state.log.length;
-  engine.dispatch({ kind: 'endMonth' });
-  message = engine.state.log.slice(before).join('　');
-  render();
-});
+$('#end-month').addEventListener('click', () => advance(1));
+$('#year').addEventListener('click', () => advance(12));
 $('#restart-btn').addEventListener('click', restart);
+
+const scenarioSel = $<HTMLSelectElement>('#scenario');
+const factionSel = $<HTMLSelectElement>('#faction');
+function fillFactions() {
+  const sc = SCENARIOS[scenarioIndex].spec;
+  factionSel.innerHTML = options([...sc.factions.map((f) => [f.id, f.name] as [string, string]), ['', '觀戰（電腦對電腦）']]);
+  factionSel.value = playAs;
+}
+scenarioSel.innerHTML = options(SCENARIOS.map((sc, i) => [String(i), sc.spec.name]));
+scenarioSel.addEventListener('change', () => {
+  scenarioIndex = Number(scenarioSel.value);
+  playAs = SCENARIOS[scenarioIndex].spec.playerFaction;
+  fillFactions();
+  restart();
+});
+factionSel.addEventListener('change', () => {
+  playAs = factionSel.value;
+  restart();
+});
+fillFactions();
 
 if (import.meta.env.DEV) (window as unknown as { __campaign: unknown }).__campaign = { get engine() { return engine; }, render };
 

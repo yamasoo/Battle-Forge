@@ -10,6 +10,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@battle-forge/eventkit": "0.1.0",
     "@battle-forge/hexgrid": "0.1.0",
     "@battle-forge/turnkit": "0.1.0"
   }

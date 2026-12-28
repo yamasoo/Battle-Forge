@@ -1,3 +1,4 @@
+import { type EventAction, EventRunner, type EventSignal, type EventTrigger, matchParams, validateEvents } from '@battle-forge/eventkit';
 import { TurnRng } from '@battle-forge/turnkit';
 import type { RtkData } from '../types.ts';
 import { type BattleResolver, autoResolveBattle } from './battle.ts';
@@ -10,7 +11,11 @@ import {
   type CampaignRules,
   type CampaignScenarioSpec,
   type CampaignState,
+  CAMPAIGN_ACTIONS,
+  CAMPAIGN_TRIGGERS,
   DEFAULT_CAMPAIGN_RULES,
+  type EventRequirements,
+  type OfficerStatus,
 } from './types.ts';
 
 export type CommandResult = { ok: true; message: string } | { ok: false; reason: string };
@@ -20,6 +25,8 @@ const clone = <T>(v: T): T => structuredClone(v);
 
 /** Build the starting state from a scenario and the officer roster. */
 export function createCampaignState(spec: CampaignScenarioSpec, data: RtkData): CampaignState {
+  const issues = validateEvents(spec.events ?? [], { triggers: CAMPAIGN_TRIGGERS, actions: CAMPAIGN_ACTIONS });
+  if (issues.length) throw new Error(`scenario ${spec.id} events: ${issues.map((i) => `${i.eventId}: ${i.message}`).join('; ')}`);
   const factions: Record<string, CampaignFaction> = {};
   for (const f of spec.factions) {
     factions[f.id] = { id: f.id, name: f.name, color: f.color, ruler: f.ruler, alive: true, relations: {} };
@@ -85,8 +92,30 @@ export function createCampaignState(spec: CampaignScenarioSpec, data: RtkData): 
     rngState: (spec.seed ?? 194) >>> 0,
     log: [],
     battles: [],
+    eventSpecs: structuredClone(spec.events ?? []),
+    events: { flags: [], fired: [] },
     outcome: null,
   };
+}
+
+/** True when the game state still matches an event's preconditions. */
+export function requirementsHold(state: CampaignState, req: EventRequirements | undefined): boolean {
+  if (!req) return true;
+  if (req.factionAlive?.some((f) => !state.factions[f]?.alive)) return false;
+  if (req.factionDead?.some((f) => state.factions[f]?.alive)) return false;
+  for (const [id, statuses] of Object.entries(req.officerStatus ?? {})) if (!statuses.includes(state.officers[id]?.status as OfficerStatus)) return false;
+  for (const [id, f] of Object.entries(req.officerFaction ?? {})) {
+    const o = state.officers[id];
+    if (!o || o.status !== 'serving' || o.faction !== f) return false;
+  }
+  for (const [id, owner] of Object.entries(req.cityOwner ?? {})) if ((state.cities[id]?.owner ?? null) !== owner) return false;
+  return true;
+}
+
+/** Trigger params must match the signal; `requires` is checked against the live state the signal carries. */
+function campaignMatcher(t: EventTrigger, sig: EventSignal): boolean {
+  const { requires, ...params } = t as EventTrigger & { requires?: EventRequirements };
+  return matchParams(params as EventTrigger, sig) && requirementsHold(sig.state as CampaignState, requires);
 }
 
 function pickGovernor(f: CampaignFaction, here: CampaignOfficer[]): CampaignOfficer | undefined {
@@ -121,6 +150,109 @@ export class CampaignEngine {
     this.rules = { ...DEFAULT_CAMPAIGN_RULES, ...opts.rules };
     this.rng = new TurnRng(initial.rngState);
     this.resolve = opts.battleResolver ?? autoResolveBattle;
+    const actions: Record<string, (a: EventAction) => void> = {};
+    for (const k of ['log', 'joinFaction', 'independence', 'setRelation', 'breakAlliances', 'loyaltyShift', 'addResources']) actions[k] = (a) => this.eventAction(a);
+    const matchers = Object.fromEntries(['monthStart', 'cityCaptured', 'rulerDied', 'officerDebut'].map((k) => [k, campaignMatcher]));
+    this.events = new EventRunner<unknown>(this.state.eventSpecs, { actions, matchers });
+    this.events.setState(this.state.events);
+  }
+
+  private readonly events: EventRunner<unknown>;
+
+  /** Fire scenario events for something that just happened. */
+  private emit(signal: EventSignal) {
+    // The state rides along (not compared) so `requires` can look at it.
+    this.events.emit({ ...signal, state: this.state }, null);
+    this.state.events = this.events.getState();
+  }
+
+  private eventAction(a: EventAction) {
+    const s = this.state;
+    switch (a.kind) {
+      case 'log':
+        this.say(String(a.text));
+        return;
+      case 'joinFaction': {
+        const o = s.officers[a.officer as string];
+        const f = s.factions[a.faction as string];
+        if (!o || !f?.alive || (o.status !== 'free' && o.status !== 'unborn')) return;
+        const want = a.city as string | undefined;
+        const city = want && s.cities[want]?.owner === f.id ? want : s.officers[f.ruler].city;
+        Object.assign(o, { status: 'serving', faction: f.id, city, hidden: false, loyalty: 90 });
+        this.say(`${o.name}加入${f.name}`);
+        return;
+      }
+      case 'independence': {
+        const o = s.officers[a.officer as string];
+        const c = s.cities[a.city as string];
+        const nf = a.faction as { id: string; name: string; color: string };
+        if (!o || o.status !== 'serving' || !c || c.owner !== o.faction || s.factions[nf.id]) return;
+        const old = o.faction!;
+        if (s.factions[old].ruler === o.id) return;
+        s.factions[nf.id] = { id: nf.id, name: nf.name, color: nf.color, ruler: o.id, alive: true, relations: {} };
+        for (const other of Object.values(s.factions)) {
+          if (other.id === nf.id) continue;
+          s.factions[nf.id].relations[other.id] = { alliance: 0, truce: 0 };
+          other.relations[nf.id] = { alliance: 0, truce: 0 };
+        }
+        this.vacateGovernorships(o.id);
+        o.faction = nf.id;
+        o.city = c.id;
+        o.loyalty = 100;
+        for (const id of (a.followers as string[] | undefined) ?? []) {
+          const fo = s.officers[id];
+          if (!fo) continue;
+          if (fo.status === 'serving' && fo.faction === old && fo.id !== s.factions[old].ruler) {
+            this.vacateGovernorships(fo.id);
+            Object.assign(fo, { faction: nf.id, city: c.id, loyalty: 90 });
+          } else if (fo.status === 'free' || fo.status === 'unborn') Object.assign(fo, { status: 'serving', faction: nf.id, city: c.id, hidden: false, loyalty: 90 });
+        }
+        // Officers of the old lord in that city who did not follow move out, or roam free.
+        const fallback = c.adjacent.map((id) => s.cities[id]).find((n) => n.owner === old);
+        for (const x of this.officersIn(c.id, old)) {
+          if (fallback) x.city = fallback.id;
+          else this.makeFree(x);
+        }
+        c.owner = nf.id;
+        c.governor = o.id;
+        this.say(`${o.name}在${c.name}自立，建立${nf.name}`);
+        return;
+      }
+      case 'setRelation': {
+        const fa = s.factions[a.a as string];
+        const fb = s.factions[a.b as string];
+        if (!fa || !fb) return;
+        const rel = { alliance: Number(a.alliance ?? 0), truce: Number(a.truce ?? 0) };
+        fa.relations[fb.id] = { ...rel };
+        fb.relations[fa.id] = { ...rel };
+        return;
+      }
+      case 'breakAlliances': {
+        const f = s.factions[a.faction as string];
+        if (!f) return;
+        for (const other of Object.values(s.factions)) {
+          if (other.id === f.id) continue;
+          other.relations[f.id] = { alliance: 0, truce: 0 };
+          f.relations[other.id] = { alliance: 0, truce: 0 };
+        }
+        return;
+      }
+      case 'loyaltyShift': {
+        const f = s.factions[a.faction as string];
+        if (!f?.alive) return;
+        const d = Number(a.delta ?? 0);
+        for (const o of this.servingOf(f.id)) if (o.id !== f.ruler) o.loyalty = clamp(o.loyalty + d, 0, 100);
+        return;
+      }
+      case 'addResources': {
+        const c = s.cities[a.city as string];
+        if (!c?.owner) return;
+        c.gold += Number(a.gold ?? 0);
+        c.food += Number(a.food ?? 0);
+        c.troops += Number(a.troops ?? 0);
+        return;
+      }
+    }
   }
 
   static replay(initial: CampaignState, data: RtkData, log: readonly CampaignCommand[], opts: CampaignEngineOptions = {}): CampaignEngine {
@@ -501,6 +633,11 @@ export class CampaignEngine {
       .sort((a, b) => a.id.localeCompare(b.id));
   }
 
+  /** Rough military weight used by diplomacy and the AI. */
+  factionStrength(faction: string): number {
+    return this.strength(faction);
+  }
+
   private strength(faction: string): number {
     return this.citiesOf(faction).reduce((s, c) => s + c.troops + c.defense, 0) + this.servingOf(faction).length * 500;
   }
@@ -626,6 +763,7 @@ export class CampaignEngine {
   }
 
   private takeCity(target: CampaignCity, faction: string, officers: CampaignOfficer[], troops: number, food: number) {
+    const from = target.owner;
     target.owner = faction;
     target.troops = troops;
     target.food += food;
@@ -634,6 +772,7 @@ export class CampaignEngine {
     target.governor = pickGovernor(this.state.factions[faction], this.officersIn(target.id, faction))?.id ?? null;
     // Prisoners held in the city by the old owner walk free.
     for (const p of this.prisonersIn(target.id)) if (p.faction !== faction) this.makeFree(p);
+    this.emit({ kind: 'cityCaptured', city: target.id, by: faction, from });
   }
 
   private imprison(o: CampaignOfficer, captor: string, city: string) {
@@ -690,7 +829,7 @@ export class CampaignEngine {
         const desert = Math.round(c.troops * 0.1);
         c.food = 0;
         c.troops -= desert;
-        this.say(`${c.name}糧食不足，${desert} 名士兵逃亡`);
+        if (desert > 0) this.say(`${c.name}糧食不足，${desert} 名士兵逃亡`);
       }
       const pay = this.officersIn(c.id, c.owner).length * r.salary;
       c.gold = Math.max(0, c.gold - pay);
@@ -718,7 +857,10 @@ export class CampaignEngine {
     o.status = 'dead';
     this.say(`${o.name}病逝，享年 ${s.year + 1 - o.born}`);
     o.faction = null;
-    if (wasRulerOf) this.succession(wasRulerOf);
+    if (wasRulerOf) {
+      this.succession(wasRulerOf);
+      this.emit({ kind: 'rulerDied', faction: wasRulerOf.id, officer: o.id });
+    }
   }
 
   /** Called after a battle: a captured ruler hands power to an heir. */
@@ -766,6 +908,7 @@ export class CampaignEngine {
       if (o.status === 'unborn' && s.year >= o.debutYear && s.month === 1) {
         o.status = 'free';
         o.hidden = true;
+        this.emit({ kind: 'officerDebut', officer: o.id });
       }
     }
     for (const c of Object.values(s.cities)) {
@@ -776,7 +919,7 @@ export class CampaignEngine {
         c.gold += g;
       }
       if (s.month === 7) {
-        const f = Math.round((c.agriculture * c.population) / r.foodDivisor / 100) + c.agriculture * 3;
+        const f = Math.round((c.agriculture * c.population) / r.foodDivisor / 100) + c.agriculture * 6;
         c.food += f;
       }
       // Population grows with loyalty.
@@ -798,11 +941,13 @@ export class CampaignEngine {
     }
     // A faction with no cities left is gone.
     for (const f of Object.values(s.factions)) if (f.alive && !this.citiesOf(f.id).length) this.destroyFaction(f);
+    this.emit({ kind: 'monthStart', year: s.year, month: s.month });
   }
 
   private checkOutcome() {
     const s = this.state;
-    if (!s.factions[s.playerFaction]?.alive) {
+    // An empty playerFaction is a spectator game (AI vs AI): only unification ends it.
+    if (s.playerFaction && !s.factions[s.playerFaction]?.alive) {
       s.outcome = { winner: null, reason: 'player_destroyed' };
       return;
     }
