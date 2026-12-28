@@ -76,7 +76,15 @@ export interface SrpgModules {
   spirit?: { on: boolean; uses: number };
   /** 氣力: 100 at the start, rises in combat; damage × (1 + (will − 100) / 250); at `specialAt` the 必殺 attack opens. */
   will?: { on: boolean; start: number; max: number; specialAt: number; specialMul: number; specialCost: number };
+  /** CT 行動順序 (Final Fantasy Tactics): units take turns one at a time by speed instead of side phases. */
+  ct?: { on: boolean; ticksPerTurn: number };
+  /** 詠唱計策: attack tactics go off at the start of the caster's next turn, on that hex, with power × powerMul. */
+  chant?: { on: boolean; powerMul: number };
+  /** 指揮範圍 (Langrisser): units within `range` of their commander (lords / enemy target units) gain lead and war. */
+  command?: { on: boolean; range: number; lead: number; war: number };
 }
+
+export type ModuleId = keyof SrpgModules;
 
 export type SpiritKind = 'sureHit' | 'dodge' | 'valor' | 'guard' | 'focus';
 
@@ -200,6 +208,8 @@ export interface ChapterSpec {
   /** Villages: visiting (ending a move on) the hex gives the treasure once. */
   villages?: Array<{ hex: HexTuple; treasure?: string; gold?: number; text: string }>;
   rewards: { gold: number; treasures?: string[]; joins?: RosterJoin[] };
+  /** Switch rule modules on or off for this chapter only (true/false overrides the pack's setting). */
+  modules?: Partial<Record<ModuleId, boolean>>;
   /** City gates with durability; closed gates block movement until broken. */
   gates?: Array<{ pos: HexTuple; hp: number }>;
   /** Treasures on sale in the shop before this chapter. */

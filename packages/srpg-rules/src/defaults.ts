@@ -25,6 +25,9 @@ export const DEFAULT_MODULES: Required<import('./types.ts').SrpgModules> = {
   favoredTerrain: { on: false, damageMul: 1.25 },
   spirit: { on: false, uses: 2 },
   will: { on: false, start: 100, max: 150, specialAt: 130, specialMul: 1.5, specialCost: 30 },
+  ct: { on: false, ticksPerTurn: 10 },
+  chant: { on: false, powerMul: 1.5 },
+  command: { on: false, range: 2, lead: 5, war: 5 },
 };
 
 export const SPIRITS: Record<string, SpiritSpec> = {
@@ -52,6 +55,9 @@ export const MODULE_INFO: Record<keyof typeof DEFAULT_MODULES, { name: string; f
   favoredTerrain: { name: '得意地形', from: '吞食天地改版', text: '武將站在得意地形上攻擊時傷害提高。' },
   spirit: { name: '精神指令', from: '超級機器人大戰', text: '每名武將有自己的精神指令（必中、必閃、熱血、鐵壁、氣合），每章可用幾次，使用時不算行動。' },
   will: { name: '氣力', from: '超級機器人大戰', text: '氣力從 100 起，攻擊、被攻擊、擊倒敵人都會上升，越高傷害越高；達到門檻可以放必殺（消耗氣力）。' },
+  ct: { name: 'CT 行動順序', from: '最終幻想戰略版', text: '不分敵我回合，依速度一隊一隊行動；只移動或只行動、什麼都不做，下次會更早輪到。' },
+  chant: { name: '詠唱計策', from: '最終幻想戰略版', text: '攻擊類計策要詠唱，下一回合開始才在那一格發動，威力提高；目標走開就打空，也可能打到自己人。' },
+  command: { name: '指揮範圍', from: '夢幻模擬戰', text: '主角（敵方是目標敵將）周圍幾格內的友軍統率、武力上升。' },
 };
 
 export const SRPG_TERRAINS = DEFAULT_TERRAINS;

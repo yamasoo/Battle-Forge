@@ -206,10 +206,12 @@ const CH3: ChapterSpec = {
   ],
   objective: { kind: 'defeat', units: ['zhang_bao'] },
   objectiveText: '勝利：擊破張寶　敗北：劉備撤退',
+  // 張寶的妖術：這一章用 CT 行動順序與詠唱計策。
+  modules: { ct: true, chant: true },
   maxDays: 30,
   before: [
     say('zhang_bao', '天公將軍之弟在此！風來、火起，官軍皆化為灰燼！'),
-    say('jian_yong', '妖術不過是火計與幻術。分散佈陣，莫讓火勢連成一片。'),
+    say('jian_yong', '妖術不過是火計與幻術。他們要先唸咒，看準了就躲開那一格，莫讓火勢連成一片。'),
     say('liu_bei', '雲長從右，翼德從左，直取張寶本陣！'),
   ],
   talks: [{ turn: 3, lines: [say('', '谷中起風了。火計會順著風勢延燒到草地。')] }],
@@ -306,6 +308,8 @@ const CH5: ChapterSpec = {
   gates: [{ pos: at(7, 2), hp: 2400 }],
   objective: { kind: 'survive', orDefeat: ['lu_bu'] },
   objectiveText: '勝利：撐過 12 回合或擊破呂布　敗北：劉備撤退',
+  // 呂布坐鎮：這一章用指揮範圍，呂布身邊的部隊更強，劉備身邊的也是。
+  modules: { command: true },
   maxDays: 12,
   before: [
     say('', '虎牢關前，呂布頭戴紫金冠、手持方天畫戟、坐下赤兔馬，連敗聯軍諸將。'),

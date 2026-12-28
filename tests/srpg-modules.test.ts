@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hexKey, hexNeighbors, parseHexKey } from '@battle-forge/hexgrid';
 import { forecast, tacticOptions } from '@battle-forge/rtk-rules';
-import { type SrpgPack, createSrpgBattle, newSave, srpgOf, validatePack } from '@battle-forge/srpg-rules';
+import { type SrpgPack, autoPlayBattle, createSrpgBattle, modulesOf, newSave, srpgOf, validatePack } from '@battle-forge/srpg-rules';
 import { DEMO_PACK } from '../src/srpg/demo.ts';
 import { answer, buildSkeleton, newProject, toPack } from '../src/srpg/studio/model.ts';
 
@@ -197,5 +197,77 @@ describe('擴充模組', () => {
     srpgOf(b2.b.engine.state).will.liu_bei = 140;
     for (const cmd of e.log) b2.b.engine.dispatch(cmd);
     expect(b2.b.engine.state).toEqual(e.state);
+  });
+
+  it('chapters can switch modules on or off for themselves', () => {
+    const pack = withModules({ bonds: true });
+    const ch = { ...pack.chapters[0], modules: { bonds: false, ct: true } };
+    const m = modulesOf(pack, ch);
+    expect(m.bonds.on).toBe(false);
+    expect(m.ct.on).toBe(true);
+    expect(modulesOf(pack, pack.chapters[0]).bonds.on).toBe(true);
+  });
+
+  it('CT chapter: one unit at a time, AI plays it to the end, and it replays', () => {
+    const pack = withModules({});
+    const ch = { ...pack.chapters[0], modules: { ct: true } };
+    const b = createSrpgBattle(pack, newSave(pack), ch, ['liu_bei', 'guan_yu', 'zhang_fei'], 9);
+    expect(b.engine.ctMode).toBe(true);
+    expect(b.engine.readyUnits()).toHaveLength(1);
+    // 關羽 (cavalry) is faster than 劉備.
+    const order = b.engine.ctForecast(12);
+    expect(order.indexOf('guan_yu')).toBeLessThan(order.lastIndexOf('liu_bei'));
+    autoPlayBattle(b, false); // the careful stand-in edits behaviours outside the log, so replay with the plain AI
+    expect(b.engine.state.outcome).not.toBeNull();
+    const r = createSrpgBattle(pack, newSave(pack), ch, ['liu_bei', 'guan_yu', 'zhang_fei'], 9);
+    for (const c of b.engine.log) r.engine.dispatch(c);
+    expect(r.engine.state).toEqual(b.engine.state);
+  });
+
+  it('詠唱: an attack tactic goes off next turn on the hex, stronger, and may miss a unit that moved', () => {
+    const pack = withModules({});
+    const ch = { ...pack.chapters[0], modules: { chant: true } };
+    const save = { ...newSave(pack), roster: [...newSave(pack).roster, { officerId: 'jian_yong', classId: 'advisor', level: 6, exp: 0, treasures: {}, status: 'ok' as const }] };
+    const chx = { ...ch, deployCap: 4, starts: [...ch.starts, [5, 6] as [number, number]] };
+    const b = createSrpgBattle(pack, save, chx, ['liu_bei', 'guan_yu', 'zhang_fei', 'jian_yong'], 4);
+    const e = b.engine;
+    const jy = e.unit('jian_yong')!;
+    const foe = e.unit('hj_soldier_3')!;
+    // Put the target two hexes away on grass (burnable for 火計) — use confuse to avoid terrain rules.
+    jy.pos = '7,6';
+    foe.pos = hexKey(hexNeighbors(hexNeighbors(parseHexKey(jy.pos))[0])[0]);
+    const sp = jy.sp;
+    expect(e.dispatch({ kind: 'act', unitId: 'jian_yong', action: 'tactic', target: foe.pos, data: { tactic: 'confuse' } }).ok).toBe(true);
+    expect(jy.sp).toBe(sp - pack.tactics.confuse.cost);
+    expect(srpgOf(e.state).chants).toHaveLength(1);
+    expect(foe.confused).toBe(0);
+    // The target walks away during the enemy phase; the chant goes off on an empty hex next player turn.
+    e.dispatch({ kind: 'endPhase' });
+    e.unit('hj_soldier_3')!.pos = '0,0';
+    e.dispatch({ kind: 'endPhase' });
+    expect(srpgOf(e.state).chants).toHaveLength(0);
+    expect(e.unit('hj_soldier_3')!.confused).toBe(0);
+    expect(e.state.extra.messages.join('|')).toMatch(/簡雍詠唱完成/);
+    expect(b.ctx.data.tactics['confuse~chant']).toBeDefined();
+  });
+
+  it('指揮範圍: units near their commander gain lead and war; the commander himself does not', () => {
+    const pack = withModules({});
+    const ch = { ...pack.chapters[0], modules: { command: true } };
+    const b = createSrpgBattle(pack, newSave(pack), ch, ['liu_bei', 'guan_yu', 'zhang_fei'], 2);
+    const s = b.engine.state;
+    const liu = b.engine.unit('liu_bei')!;
+    const guan = b.engine.unit('guan_yu')!;
+    liu.pos = '7,6';
+    guan.pos = hexKey(hexNeighbors(parseHexKey(liu.pos))[0]);
+    expect(b.ctx.hooks!.modify!(s, guan, guan.pos)).toMatchObject({ lead: 5, war: 5 });
+    expect(b.ctx.hooks!.modify!(s, liu, liu.pos)).toBeNull();
+    guan.pos = '0,0';
+    expect(b.ctx.hooks!.modify!(s, guan, guan.pos)).toBeNull();
+    // Enemy side: units near 程遠志 (the target) get the bonus.
+    const boss = b.engine.unit('cheng_yuanzhi')!;
+    const soldier = s.units.find((u) => u.side === 'enemy' && u.id !== 'cheng_yuanzhi')!;
+    soldier.pos = hexKey(hexNeighbors(parseHexKey(boss.pos))[3]);
+    expect(b.ctx.hooks!.modify!(s, soldier, soldier.pos)).toMatchObject({ lead: 5, war: 5 });
   });
 });

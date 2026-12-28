@@ -91,6 +91,11 @@ let scriptShown = 0;
 let lastReport: { report: ChapterReport; lines: Line[] } | null = null;
 let pickedDifficulty: Difficulty = 'normal';
 
+/** Rule modules for the chapter being prepared or played (chapters can switch modules on or off). */
+function curMods() {
+  return modulesOf(pack, battle?.chapter ?? (save ? currentChapter(pack, save) : null));
+}
+
 function loadSave(): SrpgSave | null {
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as SrpgSave | null;
@@ -190,7 +195,7 @@ function openPrep() {
   if (!ch) return renderTitle();
   deploy = suggestDeployment(save, ch);
   // Default 軍師: the cleverest deployed officer.
-  if (modulesOf(pack).strategist.on && (!save.strategist || !deploy.includes(save.strategist))) {
+  if (curMods().strategist.on && (!save.strategist || !deploy.includes(save.strategist))) {
     const best = [...deploy].sort((a, b) => effectiveStats(pack, save!.roster.find((r) => r.officerId === b)!).int - effectiveStats(pack, save!.roster.find((r) => r.officerId === a)!).int)[0];
     if (best) save = { ...save, strategist: best };
   }
@@ -218,7 +223,7 @@ function renderPrep() {
       <div class="buttons"><button class="primary" data-prep="start" ${errs.length ? 'disabled' : ''}>出陣 ▶</button><button data-prep="title">章節選單</button></div></div>`;
   let body = '';
   if (prepTab === 'deploy') {
-    const mods = modulesOf(pack);
+    const mods = curMods();
     const advisorRow = mods.strategist.on
       ? `<p>軍師：<select data-strategist>${['', ...deploy].map((id) => `<option value="${id}" ${id === (s.strategist ?? '') ? 'selected' : ''}>${id ? esc(offName(id)) : '（不指定）'}</option>`).join('')}</select>
          <span class="muted">軍師在場時，全軍都能用軍師會的計策。</span></p>`
@@ -233,8 +238,8 @@ function renderPrep() {
           const forced = ch.forced.includes(r.officerId);
           return `<tr class="${dead ? 'dead' : ''}"><td><input type="checkbox" data-deploy="${r.officerId}" ${deploy.includes(r.officerId) ? 'checked' : ''} ${dead || forced ? 'disabled' : ''}></td>
             <td>${esc(offName(r.officerId))}${forced ? ' <span class="warn">必</span>' : ''}${dead ? '（陣亡）' : ''}${
-              modulesOf(pack).bonds.on && bondedWith(pack, r.officerId).length ? ` <span class="muted" title="羈絆">♥${bondedWith(pack, r.officerId).map(offName).join('・')}</span>` : ''
-            }${modulesOf(pack).favoredTerrain.on && pack.favored?.[r.officerId]?.length ? ` <span class="muted" title="得意地形">⛰${pack.favored[r.officerId].map((t) => pack.terrains[t]?.name ?? t).join('・')}</span>` : ''}</td><td>${esc(className(pack, r.classId))}</td>
+              curMods().bonds.on && bondedWith(pack, r.officerId).length ? ` <span class="muted" title="羈絆">♥${bondedWith(pack, r.officerId).map(offName).join('・')}</span>` : ''
+            }${curMods().favoredTerrain.on && pack.favored?.[r.officerId]?.length ? ` <span class="muted" title="得意地形">⛰${pack.favored[r.officerId].map((t) => pack.terrains[t]?.name ?? t).join('・')}</span>` : ''}</td><td>${esc(className(pack, r.classId))}</td>
             <td class="num">${r.level}</td><td><span class="bar"><span style="width:${r.exp}%"></span></span></td>
             <td class="num">${x.troops}</td><td class="num">${x.st.lead}</td><td class="num">${x.st.war}</td><td class="num">${x.st.int}</td><td class="num">${x.sp}</td><td class="num">${x.move}</td></tr>`;
         })
@@ -333,7 +338,7 @@ function startBattle() {
   layout();
   show('battle');
   draw();
-  talk(ch.before, () => flushScript());
+  talk(ch.before, () => flushScript(() => (B().engine.ctMode ? afterCtStep() : undefined)));
 }
 
 function layout() {
@@ -462,15 +467,27 @@ function draw() {
     text('火', p.x, p.y - SIZE * 0.5, '#fff3c4', 'bold 12px sans-serif');
   }
   const x = srpgOf(s);
+  for (const c of x.chants ?? []) {
+    const h = parseHexKey(c.target);
+    hexPath(h, 2);
+    g.setLineDash([3, 3]);
+    g.strokeStyle = B().engine.unit(c.caster)?.side === 'player' ? '#7fb0ff' : '#ff5a3c';
+    g.lineWidth = 3;
+    g.stroke();
+    g.setLineDash([]);
+    const p = toScreen(h);
+    text('詠', p.x + SIZE * 0.55, p.y + SIZE * 0.45, '#fff', 'bold 11px sans-serif');
+  }
   for (const unit of s.units) {
     if (!isActive(unit)) continue;
     const p = toScreen(parseHexKey(unit.pos));
     g.beginPath();
     g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
-    g.fillStyle = unit.acted && unit.side === B().engine.activeSide ? '#7a7a7a' : unit.side === 'player' ? '#2f5fb3' : '#b33a2f';
+    const ctActive = B().engine.ctMode && s.ct?.active === unit.id;
+    g.fillStyle = unit.acted && unit.side === B().engine.activeSide && !B().engine.ctMode ? '#7a7a7a' : unit.side === 'player' ? '#2f5fb3' : '#b33a2f';
     g.fill();
-    g.lineWidth = unit.id === selected ? 3 : unit.commander ? 2.5 : 1.5;
-    g.strokeStyle = unit.id === selected ? '#ffd24a' : unit.commander ? '#f3e2a0' : '#1b1b1b';
+    g.lineWidth = unit.id === selected || ctActive ? 3.5 : unit.commander ? 2.5 : 1.5;
+    g.strokeStyle = unit.id === selected ? '#ffd24a' : ctActive ? '#ffffff' : unit.commander ? '#f3e2a0' : '#1b1b1b';
     g.stroke();
     text(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
     text(String(x.levels[unit.id] ?? ''), p.x - SIZE * 0.58, p.y - SIZE * 0.55, '#fff', 'bold 10px sans-serif');
@@ -506,7 +523,7 @@ function unitCard(u: FieldUnit) {
   const exp = x.exp[u.id];
   return `<div><b>${esc(u.name)}</b>　Lv ${x.levels[u.id]}　${esc(t.name)}${u.commander ? '・<span class="warn">目標</span>' : ''}</div>
     ${exp !== undefined ? `<div>EXP <span class="bar"><span style="width:${exp}%"></span></span> ${exp}/100</div>` : ''}
-    <div>兵力 ${u.troops} / ${u.maxTroops}　士氣 ${u.morale}　策略 ${u.sp}${x.will?.[u.id] !== undefined ? `　<span class="${x.will[u.id] >= modulesOf(pack).will.specialAt ? 'warn' : ''}">氣力 ${x.will[u.id]}</span>` : ''}</div>
+    <div>兵力 ${u.troops} / ${u.maxTroops}　士氣 ${u.morale}　策略 ${u.sp}${x.will?.[u.id] !== undefined ? `　<span class="${x.will[u.id] >= curMods().will.specialAt ? 'warn' : ''}">氣力 ${x.will[u.id]}</span>` : ''}</div>
     <div>統 ${u.stats.lead}　武 ${u.stats.war}　智 ${u.stats.int}　移動 ${t.move}　射程 ${t.minRange === t.maxRange ? t.maxRange : `${t.minRange}～${t.maxRange}`}</div>
     ${(t.tactics ?? []).length ? `<div class="muted">計策：${(t.tactics ?? []).map((id) => pack.tactics[id]?.name ?? id).join('、')}</div>` : ''}
     ${bonusLine(u)}
@@ -517,10 +534,23 @@ function panels() {
   const s = S();
   const x = s.extra;
   const ch = B().chapter;
+  $('#btn-end').innerHTML = B().engine.ctMode ? '結束這隊行動 <kbd>E</kbd>' : '結束回合 <kbd>E</kbd>';
   $('#status').textContent = s.outcome ? `${s.outcome.winner === 'player' ? '勝利' : '敗北'}：${REASON[s.outcome.reason] ?? s.outcome.reason}` : `${B().engine.activeSide === 'player' ? '我軍' : '敵軍'}行動中`;
-  $('#hud').textContent = `第 ${s.turn} / ${ch.maxDays} 回合　${WEATHER[x.weather]}　風向 ${WIND[x.wind]}`;
+  $('#hud').textContent = `第 ${s.turn} / ${ch.maxDays} 回合　${WEATHER[x.weather]}　風向 ${WIND[x.wind]}${B().engine.ctMode ? '　CT 制' : ''}`;
   const foes = s.units.filter((u) => u.side === 'enemy' && isActive(u)).length;
-  $('#objective').innerHTML = `<b>${esc(ch.title)}</b><div class="warn">${esc(ch.objectiveText)}</div><div class="muted">敵軍剩 ${foes}・村莊 ${villagesLeft().length}</div>`;
+  const order = B().engine.ctMode
+    ? `<div style="margin-top:4px;font-size:13px">行動順序：${B()
+        .engine.ctForecast(8)
+        .map((id, i) => {
+          const u = B().engine.unit(id);
+          return u ? `<span style="color:${u.side === 'player' ? '#7fb0ff' : '#ff9c8a'}${i === 0 ? ';font-weight:700;text-decoration:underline' : ''}">${esc(u.name)}</span>` : '';
+        })
+        .join(' → ')}</div>`
+    : '';
+  const chants = (srpgOf(s).chants ?? []).map((c) => `${esc(B().engine.unit(c.caster)?.name ?? c.caster)}・${esc(pack.tactics[c.tactic]?.name ?? c.tactic)}`);
+  const active = (Object.keys(MODULE_INFO) as Array<keyof typeof MODULE_INFO>).filter((k) => curMods()[k].on).map((k) => MODULE_INFO[k].name);
+  $('#objective').innerHTML = `<b>${esc(ch.title)}</b><div class="warn">${esc(ch.objectiveText)}</div><div class="muted">敵軍剩 ${foes}・村莊 ${villagesLeft().length}</div>
+    ${active.length ? `<div class="muted" style="font-size:12px">規則：${active.join('、')}</div>` : ''}${order}${chants.length ? `<div class="bad" style="font-size:13px">詠唱中：${chants.join('、')}</div>` : ''}`;
   const u = sel();
   const grid = C().grid;
   const terr = hover && grid.inBounds(hover) ? grid.terrainAt(hover) : undefined;
@@ -529,7 +559,7 @@ function panels() {
   let fc = '';
   if (canControl(u) && hoverUnit && hoverUnit.side !== u.side && (mode.kind === 'attack' || mode.kind === 'special') && targets(u).has(hoverUnit.pos)) {
     const f = forecast(C(), s, u, hoverUnit);
-    if (mode.kind === 'special') f.damage = Math.round(f.damage * modulesOf(pack).will.specialMul);
+    if (mode.kind === 'special') f.damage = Math.round(f.damage * curMods().will.specialMul);
     fc = `<div class="forecast">${mode.kind === 'special' ? '必殺' : '攻擊'}：命中 ${f.hit}%・損兵約 ${f.damage}・會心 ${f.crit}%<br>${f.counter ? `反擊：命中 ${f.counter.hit}%・損兵約 ${f.counter.damage}` : '對方無法反擊'}</div>`;
   }
   const showU = hoverUnit ?? u;
@@ -543,12 +573,12 @@ function panels() {
       btn('attack', '攻擊', !low, mode.kind === 'attack'),
       ...opts.map((o) => btn(`tactic:${o.tactic.id}`, `${o.tactic.name}（${o.tactic.cost}）`, !low, mode.kind === 'tactic' && mode.tactic === o.tactic.id)),
       btn('duel', '一騎討', !low && s.units.some((o) => canDuel(s, u, o)), mode.kind === 'duel'),
-      ...(modulesOf(pack).will.on && (srpgOf(s).will[u.id] ?? 0) >= modulesOf(pack).will.specialAt
-        ? [btn('special', `必殺（氣力 −${modulesOf(pack).will.specialCost}）`, !low && attackTargets(C(), s, u).length > 0, mode.kind === 'special')]
+      ...(curMods().will.on && (srpgOf(s).will[u.id] ?? 0) >= curMods().will.specialAt
+        ? [btn('special', `必殺（氣力 −${curMods().will.specialCost}）`, !low && attackTargets(C(), s, u).length > 0, mode.kind === 'special')]
         : []),
       btn('gate', '攻城門', gateTargets(C(), s, u).length > 0, mode.kind === 'gate'),
       btn('visit', '拜訪村莊', canVisit(B(), u.id)),
-      ...(modulesOf(pack).spirit.on
+      ...(curMods().spirit.on
         ? spiritsOf(pack, srpgOf(s).officerOf[u.id] ?? u.id, srpgOf(s).classes[u.id]).map((id) =>
             btn(`spirit:${id}`, `精神・${SPIRITS[id].name}（剩 ${srpgOf(s).spiritLeft[u.id] ?? 0}）`, B().rules.canAct!(s, u, 'spirit', undefined, { spirit: id })),
           )
@@ -576,13 +606,26 @@ function flushScript(then?: () => void) {
 
 function act(cmd: Command) {
   const r = B().engine.dispatch(cmd);
-  if (r.ok && cmd.kind !== 'move' && cmd.kind !== 'undoMove') {
+  const done = r.ok && cmd.kind !== 'move' && cmd.kind !== 'undoMove' && !(cmd.kind === 'act' && cmd.action === 'spirit');
+  if (done) {
     selected = null;
     mode = { kind: 'attack' };
   }
+  // CT: a unit's turn ends as soon as it has acted or waited.
+  if (done && B().engine.ctMode && !S().outcome && B().engine.activeSide === 'player') B().engine.dispatch({ kind: 'endPhase' });
   draw();
   if (S().outcome) setTimeout(finishBattle, 600);
+  else if (done && B().engine.ctMode) afterCtStep();
   return r.ok;
+}
+
+/** CT: hand over to the AI when an enemy is next, otherwise select the player's unit whose turn it is. */
+function afterCtStep() {
+  if (!battle || S().outcome) return;
+  if (B().engine.activeSide !== 'player') return enemyTurn();
+  selected = S().ct?.active ?? null;
+  flushScript();
+  draw();
 }
 
 function pointer(e: MouseEvent) {
@@ -635,7 +678,7 @@ function undoOrCancel() {
   const u = sel();
   if (mode.kind !== 'attack') mode = { kind: 'attack' };
   else if (u && S().pendingMove?.unitId === u.id) B().engine.dispatch({ kind: 'undoMove', unitId: u.id });
-  else if (!S().pendingMove) selected = null;
+  else if (!S().pendingMove) selected = B().engine.ctMode && B().engine.activeSide === 'player' ? (S().ct?.active ?? null) : null;
   draw();
 }
 
@@ -667,8 +710,10 @@ function enemyTurn() {
     draw();
     if (S().outcome) return void setTimeout(finishBattle, 600);
     if (B().engine.activeSide !== 'player') return enemyTurn();
+    if (B().engine.ctMode) selected = S().ct?.active ?? null;
     flushScript();
-  }, 350);
+    draw();
+  }, B().engine.ctMode ? 220 : 350);
 }
 
 function endTurn() {
@@ -677,7 +722,8 @@ function endTurn() {
   mode = { kind: 'attack' };
   B().engine.dispatch({ kind: 'endPhase' });
   draw();
-  enemyTurn();
+  if (B().engine.ctMode) afterCtStep();
+  else enemyTurn();
 }
 
 let finishing = false;

@@ -24,19 +24,18 @@ import {
 import { type TurnRules, TurnEngine } from '@battle-forge/turnkit';
 import { DEFAULT_LINE_SPIRITS, DEFAULT_MODULES, DIFFICULTIES, SPIRITS } from './defaults.ts';
 import { type Growable, classOf, effectiveStats, gainExp, knownTactics, maxSp, maxTroops, moveOf } from './growth.ts';
-import type { ChapterSpec, EnemySpec, Line, RosterOfficer, SrpgModules, SrpgPack, SrpgSave } from './types.ts';
+import type { ChapterSpec, EnemySpec, Line, ModuleId, RosterOfficer, SrpgModules, SrpgPack, SrpgSave } from './types.ts';
 
-/** Module settings with defaults filled in. */
-export function modulesOf(pack: SrpgPack): Required<SrpgModules> {
+/** Module settings with defaults filled in; a chapter may switch modules on or off for itself. */
+export function modulesOf(pack: SrpgPack, chapter?: ChapterSpec | null): Required<SrpgModules> {
   const m = pack.rules.modules ?? {};
-  return {
-    bonds: { ...DEFAULT_MODULES.bonds, ...m.bonds },
-    assist: { ...DEFAULT_MODULES.assist, ...m.assist },
-    strategist: { ...DEFAULT_MODULES.strategist, ...m.strategist },
-    favoredTerrain: { ...DEFAULT_MODULES.favoredTerrain, ...m.favoredTerrain },
-    spirit: { ...DEFAULT_MODULES.spirit, ...m.spirit },
-    will: { ...DEFAULT_MODULES.will, ...m.will },
-  };
+  const out = Object.fromEntries(
+    (Object.keys(DEFAULT_MODULES) as ModuleId[]).map((k) => [k, { ...DEFAULT_MODULES[k], ...(m[k] ?? {}) }]),
+  ) as Required<SrpgModules>;
+  for (const [k, on] of Object.entries(chapter?.modules ?? {}) as Array<[ModuleId, boolean | undefined]>) {
+    if (on !== undefined && out[k]) (out[k] as { on: boolean }).on = on;
+  }
+  return out;
 }
 
 /** The 精神指令 an officer knows: the pack's list, else the class line's default. */
@@ -90,6 +89,8 @@ export interface SrpgExtra {
   spiritLeft: Record<string, number>;
   /** Active 精神 effects. */
   effects: Record<string, SpiritEffects>;
+  /** 詠唱 in progress: goes off at the start of the caster's side's turn `due` or later. */
+  chants: Array<{ caster: string; tactic: string; target: string; due: number }>;
 }
 
 export type SrpgFieldExtra = FieldExtra & { srpg: SrpgExtra };
@@ -316,7 +317,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
   };
   const base = createFieldBattle(scenario, data, cfg, seed);
   const ctx = base.ctx;
-  const mods = modulesOf(pack);
+  const mods = modulesOf(pack, chapter);
   const strategistId = mods.strategist.on && save.strategist && deploy.includes(save.strategist) ? save.strategist : null;
   ctx.hooks = {
     modify: (s, u, posKey) => {
@@ -338,6 +339,16 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
       if (mods.favoredTerrain.on) {
         const t = ctx.grid.terrainIdAt(parseHexKey(posKey));
         if (t && pack.favored?.[officer]?.includes(t)) damageMul *= mods.favoredTerrain.damageMul;
+      }
+      if (mods.command.on) {
+        const isCommander = (o: FieldUnit) => (o.side === PLAYER ? pack.rules.lords.includes(x.officerOf[o.id] ?? o.id) : o.commander);
+        if (!isCommander(u)) {
+          const here = parseHexKey(posKey);
+          if (s.units.some((o) => o.id !== u.id && o.side === u.side && isActive(o) && isCommander(o) && hexDistance(here, parseHexKey(o.pos)) <= mods.command.range)) {
+            lead += mods.command.lead;
+            war += mods.command.war;
+          }
+        }
       }
       let hit = 0;
       let avoid = 0;
@@ -382,9 +393,10 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
     will: {},
     spiritLeft: {},
     effects: {},
+    chants: [],
   };
   (initial.extra as SrpgFieldExtra).srpg = srpg;
-  const modsEarly = modulesOf(pack);
+  const modsEarly = modulesOf(pack, chapter);
   for (const p of plans) {
     if (modsEarly.will.on) srpg.will[p.id] = modsEarly.will.start;
     if (modsEarly.spirit.on && p.side === PLAYER) srpg.spiritLeft[p.id] = modsEarly.spirit.uses;
@@ -398,6 +410,16 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
   const rules: TurnRules<FieldUnit, FieldExtra> = {
     ...base.rules,
     isFreeAction: (action) => action === 'spirit',
+    ...(mods.ct.on
+      ? {
+          ctSpeed: (_s: FieldState, u: FieldUnit) => (ctx.data.unitTypes[u.unitType]?.move ?? 4) * 2 + Math.floor(u.stats.war / 25),
+          ctTicksPerTurn: mods.ct.ticksPerTurn,
+          ctSkip: (_s: FieldState, u: FieldUnit) => {
+            if (u.confused <= 0) return false;
+            return true;
+          },
+        }
+      : {}),
     canAct: (s, u, action, target, d) => {
       if (action === 'visit') return u.side === PLAYER && !!villageAt(u.pos) && !srpgOf(s).visited.includes(u.pos);
       if (action === 'spirit') {
@@ -443,6 +465,15 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
         x.will[u.id] = (x.will[u.id] ?? 0) - mods.will.specialCost;
         s.extra.messages.push(`${u.name}發動必殺！`);
         action = 'attack';
+      }
+      if (action === 'tactic' && mods.chant.on) {
+        const t = pack.tactics[(d as { tactic: string }).tactic];
+        if (t && !t.friendly) {
+          u.sp -= t.cost;
+          x.chants.push({ caster: u.id, tactic: t.id, target: target!, due: s.turn + 1 });
+          s.extra.messages.push(`${u.name}開始詠唱${t.name}，下回合在那一格發動。`);
+          return;
+        }
       }
       const before = new Map(s.units.map((o) => [o.id, { troops: o.troops, active: isActive(o), morale: o.morale, confused: o.confused }]));
       base.rules.applyAction(s, u, action, target, d, rng);
@@ -528,6 +559,35 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
     },
     onPhaseStart: (s, side, rng) => {
       base.rules.onPhaseStart?.(s, side, rng);
+      // 詠唱 that is due goes off now, on whatever stands on the target hex.
+      const xs = srpgOf(s);
+      for (const c of [...(xs.chants ?? [])]) {
+        const caster = s.units.find((o) => o.id === c.caster);
+        if (!caster || caster.side !== side || s.turn < c.due) continue;
+        xs.chants.splice(xs.chants.indexOf(c), 1);
+        if (!isActive(caster) || caster.confused > 0) {
+          s.extra.messages.push(`${caster.name}的詠唱中斷了。`);
+          continue;
+        }
+        const t = pack.tactics[c.tactic];
+        const id = `${c.tactic}~chant`;
+        if (!ctx.data.tactics[id]) ctx.data.tactics[id] = { ...t, id, power: Math.round(t.power * mods.chant.powerMul) };
+        const pre = new Map(s.units.map((o) => [o.id, { troops: o.troops, active: isActive(o) }]));
+        caster.sp += t.cost;
+        s.extra.messages.push(`${caster.name}詠唱完成：`);
+        base.rules.applyAction(s, caster, 'tactic', c.target, { tactic: id }, rng);
+        if (caster.side === PLAYER) {
+          let loss = 0;
+          let kills = 0;
+          for (const o of s.units) {
+            const b = pre.get(o.id);
+            if (!b || o.side === caster.side) continue;
+            loss += Math.max(0, b.troops - o.troops);
+            if (b.active && !isActive(o)) kills++;
+          }
+          award(s, caster, (loss ? pack.rules.exp.tactic : 1) + kills * pack.rules.exp.kill);
+        }
+      }
       for (const u of s.units) {
         const fx = srpgOf(s).effects?.[u.id];
         if (u.side === side && fx) {
@@ -555,7 +615,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
           const fu = makeFieldUnit(pack, ctx, lineOf, p, at, cfg.startMorale);
           fu.stats = statsFor(p);
           fu.troops = fu.maxTroops = troopsFor(p);
-          fu.acted = side !== fu.side;
+          fu.acted = side !== fu.side || !!s.ct;
           s.units.push(fu);
           x.levels[p.id] = p.growable.level;
           x.classes[p.id] = p.growable.classId;

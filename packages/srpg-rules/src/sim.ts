@@ -19,7 +19,7 @@ export function carefulPlayerTurn(b: SrpgBattle): void {
 }
 
 /** Play to the end with the AI on both sides (the player side careful unless told otherwise). */
-export function autoPlayBattle(b: SrpgBattle, careful = true, maxPhases = 300) {
+export function autoPlayBattle(b: SrpgBattle, careful = true, maxPhases = 3000) {
   for (let i = 0; i < maxPhases && !b.engine.state.outcome; i++) {
     if (careful && b.engine.activeSide === PLAYER) carefulPlayerTurn(b);
     runAiPhase(b.ctx, b.engine);

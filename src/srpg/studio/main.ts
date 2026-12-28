@@ -296,6 +296,14 @@ function renderChapters() {
         ${joinsNow.map((j, i) => `<div class="row"><b>${esc(offName(j.officerId))}</b><select data-join="${i}:classId">${Object.values(DEFAULT_CLASSES).filter((k) => k.tier === 1).map((k) => opt(k.id, k.name, j.classId)).join('')}</select>Lv<input type="number" min="1" max="50" data-join="${i}:level" value="${j.level}" style="width:60px"/><button data-unjoin="${i}">移除</button></div>`).join('')}
         <div class="row"><select id="join-pick" ${candidates.length ? '' : 'disabled'}>${candidates.map((o) => opt(o.id, o.name, '')).join('')}</select><button data-action="add-join" ${candidates.length ? '' : 'disabled'}>＋ 加入</button></div></div>
       <div class="wide"><h4>開戰前的商店</h4><div class="links">${shopRows}</div></div>
+      <div class="wide"><h4>這一章的規則</h4><div class="muted" style="font-size:12px;margin-bottom:4px">「沿用」＝照「規則」步驟的設定；也可以只在這一章打開或關閉，例如 CT 行動順序只用在魔王戰。</div>
+        <div class="form">${(Object.keys(MODULE_INFO) as Array<keyof typeof MODULE_INFO>)
+          .map((k) => {
+            const base = !!(C().rules?.modules?.[k] as { on?: boolean } | undefined)?.on;
+            const v = cur.modules?.[k];
+            return `<label title="${esc(MODULE_INFO[k].text)}">${MODULE_INFO[k].name}<select data-chmod="${k}">${opt('', `沿用（${base ? '開' : '關'}）`, v === undefined ? '' : String(v))}${opt('true', '這章開', v === undefined ? '' : String(v))}${opt('false', '這章關', v === undefined ? '' : String(v))}</select></label>`;
+          })
+          .join('')}</div></div>
     </div></div>`;
 }
 
@@ -503,7 +511,13 @@ function renderRules() {
             ? `<label>傷害倍率${num('data-mod="favoredTerrain:damageMul"', m.damageMul as number, 0.05, 1)}</label>`
             : k === 'spirit'
               ? `<label>每章可用次數${num('data-mod="spirit:uses"', m.uses as number, 1, 1)}</label>`
-              : k === 'will'
+              : k === 'ct'
+                ? `<label>每回合刻數${num('data-mod="ct:ticksPerTurn"', m.ticksPerTurn as number, 1, 4)}</label>`
+                : k === 'chant'
+                  ? `<label>詠唱威力倍率${num('data-mod="chant:powerMul"', m.powerMul as number, 0.1, 1)}</label>`
+                  : k === 'command'
+                    ? `<label>指揮範圍（格）${num('data-mod="command:range"', m.range as number, 1, 1)}</label><label>統率 +${num('data-mod="command:lead"', m.lead as number)}</label><label>武力 +${num('data-mod="command:war"', m.war as number)}</label>`
+                    : k === 'will'
                 ? `<label>開場氣力${num('data-mod="will:start"', m.start as number, 5, 50)}</label><label>上限${num('data-mod="will:max"', m.max as number, 5, 100)}</label><label>必殺門檻${num('data-mod="will:specialAt"', m.specialAt as number, 5, 100)}</label><label>必殺傷害倍率${num('data-mod="will:specialMul"', m.specialMul as number, 0.1, 1)}</label><label>必殺消耗氣力${num('data-mod="will:specialCost"', m.specialCost as number, 5, 0)}</label>`
                 : '';
     return `<div class="box"><h3><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" data-mod="${k}:on" ${m.on ? 'checked' : ''}/>${info.name}</label><span class="muted" style="font-weight:400">參考：${info.from}</span></h3>
@@ -535,7 +549,7 @@ function renderRules() {
       }</div>`;
   };
   return `${stepHeader()}
-    <div class="box"><div class="muted">這裡的數字只套用在這部作品。改完到「檢查與試玩」跑平衡檢查，確認每章在三種難易度都打得過。</div></div>
+    <div class="box"><div class="muted">這裡的數字只套用在這部作品；模組在這裡設定的是全作品的預設，個別章節可以在「章節」步驟另外開或關。改完到「檢查與試玩」跑平衡檢查，確認每章在三種難易度都打得過。</div></div>
     <div class="box"><h3>成長與經驗</h3><div class="form">
       <label>等級上限${num('data-rule="levelCap"', r.levelCap ?? DEFAULT_SRPG_RULES.levelCap, 1, 1)}</label>
       <label>每級所需經驗${num('data-rule="expPerLevel"', r.expPerLevel ?? DEFAULT_SRPG_RULES.expPerLevel, 10, 10)}</label>
@@ -998,6 +1012,14 @@ function onChange(ev: Event) {
           break;
         }
       }
+    });
+  if (d.chmod)
+    return editCh((c) => {
+      const k = d.chmod as keyof typeof MODULE_INFO;
+      if (el.value === '') {
+        if (c.modules) delete c.modules[k];
+        if (c.modules && !Object.keys(c.modules).length) delete c.modules;
+      } else (c.modules ??= {})[k] = el.value === 'true';
     });
   if (d.objUnit)
     return editCh((c) => {
