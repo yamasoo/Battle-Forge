@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yamasoo/Battle-Forge/packages/hexgrid/schema/hex-map.schema.json",
+  "title": "HexMapSpec",
+  "description": "Rectangular pointy-top hex map. tiles is row-major in odd-r offset layout (odd rows shifted right by half a hex). Unit positions elsewhere use axial [q, r].",
+  "type": "object",
+  "required": ["id", "cols", "rows", "tiles"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string" },
+    "cols": { "type": "integer", "minimum": 1 },
+    "rows": { "type": "integer", "minimum": 1 },
+    "tiles": { "type": "array", "items": { "type": "string" }, "description": "Terrain id per cell; length must equal cols * rows." },
+    "tilesetAssetId": { "type": "string" }
+  },
+  "$defs": {
+    "hex": { "type": "array", "prefixItems": [{ "type": "integer" }, { "type": "integer" }], "minItems": 2, "maxItems": 2, "description": "Axial [q, r]." }
+  }
+}

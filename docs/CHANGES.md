@@ -1,3 +1,35 @@
+# 開發中：三國線 R0 共用底層（feature/r0-shared-core 分支）
+
+依《三國模式規劃書》的 R0 里程碑，建立三國線與戰棋線共用、也能給 SLG Studio 使用的底層。現有的即時會戰、銀英回合制與工坊都沒有改動。
+
+## 新增的共用套件 `packages/`
+
+用 npm workspaces 管理，每個套件只依賴自己、不碰畫面與工坊，可單獨拿去其他專案使用。
+
+| 套件 | 內容 |
+|---|---|
+| `@battle-forge/hexgrid` | 尖頂六角格：軸座標 `[q, r]`、距離、鄰格、環、直線、odd-r 與軸座標互換；地形與移動消耗；Dijkstra 移動範圍（穿友不穿敵、ZOC）；攻擊範圍、危險範圍、視線；像素換算與六方向面向（左三向用鏡像）。 |
+| `@battle-forge/turnkit` | 固定種子亂數（與引擎 `SeededRng` 同演算法）、1RN／2RN 判定；陣營回合引擎：每個單位移動一次（可撤回）後行動或待機、結束階段、回合上限與勝負判定；所有指令寫進紀錄，同種子 + 同初始狀態 + 同紀錄可逐位元重播。 |
+| `@battle-forge/eventkit` | 宣告式事件：觸發條件 + 旗標條件 + 動作清單；內建區域、相鄰、兵力比例等比對；旗標串接與防無限迴圈；存檔狀態；匯出前的檢查（重複 id、未知觸發或動作、從未設定的旗標）。 |
+
+## 給 SLG Studio 的 JSON Schema
+
+依決定「先共用 JSON 格式」，輸出四份 JSON Schema（2020-12）：
+
+- `packages/hexgrid/schema/hex-terrain.schema.json`、`hex-map.schema.json`
+- `packages/eventkit/schema/event.schema.json`
+- `packages/turnkit/schema/command.schema.json`
+
+每份都有測試比對 TypeScript 型別的欄位，型別改了沒改 Schema 會直接失敗。
+
+## 六角格試玩頁 `hexlab.html`
+
+開發伺服器下開 `/hexlab.html`。16×11 的示範地圖，我方劉關張簡對黃巾軍四部隊：選取、藍色移動範圍、紅色可攻擊目標、右鍵或 Esc 撤回移動、W 待機、D 危險範圍、E 結束回合，敵方用簡單 AI 行動。傷害公式是暫時的，R1 會換成規劃書的正式三國規則。
+
+## 測試
+
+新增 54 個測試（套件 49 個、試玩頁模型 5 個），包含整場示範戰鬥自動打完並重播比對。全部 420 個前端測試與 31 個 Python 測試通過。
+
 # Battle-Forge 0.4.0 修改說明（advanced 分支）
 
 這個分支的改動比較大，所以和 `fix/review-2026-12` 分開。內容包含後者的全部修正，再加上以下四項。

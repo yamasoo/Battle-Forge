@@ -1,0 +1,39 @@
+# Battle-Forge 共用套件
+
+三國線（`rtk_field`）與戰棋線（`grid_srpg`）共用的底層。每個套件不依賴 Battle-Forge 的畫面、工坊或其他套件，只吃 JSON，可以單獨拿去其他專案。
+
+| 套件 | 用途 |
+|---|---|
+| [`hexgrid`](hexgrid) | 六角格座標、地形、移動範圍、攻擊與危險範圍、視線、像素換算 |
+| [`turnkit`](turnkit) | 固定種子亂數與 2RN、陣營回合引擎、可重播的指令紀錄 |
+| [`eventkit`](eventkit) | 觸發條件 + 動作的事件系統與匯出前檢查 |
+
+## 座標慣例
+
+- 尖頂六角格，軸座標 `[q, r]`；字串鍵為 `"q,r"`。
+- 矩形地圖的 `tiles` 依列存放，採 odd-r 位移排列（奇數列向右半格）。
+- 六個方向依序為 東、東北、西北、西、西南、東南；地圖小人只需畫右側三向，左側三向鏡像。
+
+## 在 Battle-Forge 內使用
+
+```ts
+import { HexGrid, movementRange } from '@battle-forge/hexgrid';
+import { TurnEngine } from '@battle-forge/turnkit';
+import { EventRunner } from '@battle-forge/eventkit';
+```
+
+## 給其他語言的專案（SLG Studio）
+
+資料格式以 JSON Schema 描述，放在各套件的 `schema/` 資料夾：
+
+- `hexgrid/schema/hex-terrain.schema.json`、`hex-map.schema.json`
+- `eventkit/schema/event.schema.json`
+- `turnkit/schema/command.schema.json`（戰鬥指令紀錄，配合種子可重播）
+
+亂數採 mulberry32：同一個 32 位元種子在任何語言實作都會得到相同序列，重播結果才會一致。
+
+## 測試
+
+```
+npx vitest run packages
+```
