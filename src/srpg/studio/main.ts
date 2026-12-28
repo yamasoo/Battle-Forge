@@ -1556,9 +1556,12 @@ async function detectLlm() {
 
 async function start() {
   store = (await SrpgProjectStore.open()).store;
-  const last = localStorage.getItem('bf.srpg.lastProject');
+  // Opened from Battle Forge 工坊: ?project=<id> opens that work, ?new=1&name=… starts a new one.
+  const q = new URLSearchParams(location.search);
+  const last = q.get('project') ?? localStorage.getItem('bf.srpg.lastProject');
   const list = store.list();
-  const p = (last && store.load(last)) || (list[0] && store.load(list[0].id)) || store.create();
+  const p = q.has('new') ? store.create(q.get('name')?.trim() || undefined) : (last && store.load(last)) || (list[0] && store.load(list[0].id)) || store.create();
+  if (q.has('project') || q.has('new')) window.history.replaceState(null, '', location.pathname);
   for (const id of ['#steps', '#work', '#preview']) $(id).addEventListener('click', onClick);
   $('#work').addEventListener('change', onChange);
   $('#work').addEventListener('submit', onSubmit);
