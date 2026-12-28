@@ -43,6 +43,12 @@ export interface FieldModifier {
   int?: number;
   /** Multiplies damage this unit deals with attacks. */
   damageMul?: number;
+  /** Added to this unit's hit rate when it attacks (999 = sure hit). */
+  hit?: number;
+  /** Subtracted from the attacker's hit rate when this unit is attacked (999 = sure dodge). */
+  avoid?: number;
+  /** Multiplies damage this unit takes from attacks. */
+  damageTakenMul?: number;
 }
 
 /** Optional extension points; the 三國線 battle uses none of them. */
@@ -60,14 +66,27 @@ export interface FieldContext {
 }
 
 /** The unit as combat sees it at `posKey`: stats after hooks, plus its damage multiplier. */
-export function combatView(ctx: FieldContext, state: FieldState, u: FieldUnit, posKey = u.pos): { unit: FieldUnit; damageMul: number } {
+export interface CombatView {
+  unit: FieldUnit;
+  damageMul: number;
+  hit: number;
+  avoid: number;
+  damageTakenMul: number;
+}
+
+export function combatView(ctx: FieldContext, state: FieldState, u: FieldUnit, posKey = u.pos): CombatView {
   const m = ctx.hooks?.modify?.(state, u, posKey);
-  if (!m) return { unit: u, damageMul: 1 };
+  if (!m) return { unit: u, damageMul: 1, hit: 0, avoid: 0, damageTakenMul: 1 };
   return {
     unit: { ...u, stats: { ...u.stats, lead: u.stats.lead + (m.lead ?? 0), war: u.stats.war + (m.war ?? 0), int: u.stats.int + (m.int ?? 0) } },
     damageMul: m.damageMul ?? 1,
+    hit: m.hit ?? 0,
+    avoid: m.avoid ?? 0,
+    damageTakenMul: m.damageTakenMul ?? 1,
   };
 }
+
+const clampHit = (v: number) => Math.max(0, Math.min(100, v));
 
 export function unitTypeOf(ctx: FieldContext, u: FieldUnit): UnitTypeSpec {
   const t = ctx.data.unitTypes[u.unitType];
@@ -184,18 +203,25 @@ export function canCounter(ctx: FieldContext, _state: FieldState, def: FieldUnit
 export function forecast(ctx: FieldContext, state: FieldState, attacker: FieldUnit, defender: FieldUnit, attPos = attacker.pos): Forecast {
   const at = unitTypeOf(ctx, attacker);
   const dt = unitTypeOf(ctx, defender);
-  const { unit: att, damageMul: attMul } = combatView(ctx, state, attacker, attPos);
-  const { unit: def, damageMul: defMul } = combatView(ctx, state, defender);
+  const A = combatView(ctx, state, attacker, attPos);
+  const D = combatView(ctx, state, defender);
+  const att = A.unit;
+  const def = D.unit;
   const defTerrain = ctx.grid.terrainAt(parseHexKey(def.pos));
   const attTerrain = ctx.grid.terrainAt(parseHexKey(attPos));
   const counter = canCounter(ctx, state, defender, attacker, attPos)
     ? {
-        hit: hitRate(def, att, attTerrain),
-        damage: Math.max(1, Math.round(baseDamage(def, dt, att, at, attTerrain, ctx.cfg) * ctx.cfg.counterRatio * defMul)),
+        hit: clampHit(hitRate(def, att, attTerrain) + D.hit - A.avoid),
+        damage: Math.max(1, Math.round(baseDamage(def, dt, att, at, attTerrain, ctx.cfg) * ctx.cfg.counterRatio * D.damageMul * A.damageTakenMul)),
         crit: critRate(def),
       }
     : null;
-  return { hit: hitRate(att, def, defTerrain), damage: Math.max(1, Math.round(baseDamage(att, at, def, dt, defTerrain, ctx.cfg) * attMul)), crit: critRate(att), counter };
+  return {
+    hit: clampHit(hitRate(att, def, defTerrain) + A.hit - D.avoid),
+    damage: Math.max(1, Math.round(baseDamage(att, at, def, dt, defTerrain, ctx.cfg) * A.damageMul * D.damageTakenMul)),
+    crit: critRate(att),
+    counter,
+  };
 }
 
 export function canDuel(_state: FieldState, u: FieldUnit, target: FieldUnit | undefined): boolean {

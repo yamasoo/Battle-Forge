@@ -12,7 +12,9 @@ import {
   DEFAULT_SRPG_RULES,
   DIFFICULTIES,
   type Difficulty,
+  DEFAULT_LINE_SPIRITS,
   MODULE_INFO,
+  SPIRITS,
   SRPG_TERRAINS,
   type EnemySpec,
   type Line,
@@ -499,7 +501,11 @@ function renderRules() {
           ? `<label>援護傷害比例${num('data-mod="assist:ratio"', m.ratio as number, 0.05, 0.05)}</label><label>援護者得到經驗${num('data-mod="assist:exp"', m.exp as number)}</label>`
           : k === 'favoredTerrain'
             ? `<label>傷害倍率${num('data-mod="favoredTerrain:damageMul"', m.damageMul as number, 0.05, 1)}</label>`
-            : '';
+            : k === 'spirit'
+              ? `<label>每章可用次數${num('data-mod="spirit:uses"', m.uses as number, 1, 1)}</label>`
+              : k === 'will'
+                ? `<label>開場氣力${num('data-mod="will:start"', m.start as number, 5, 50)}</label><label>上限${num('data-mod="will:max"', m.max as number, 5, 100)}</label><label>必殺門檻${num('data-mod="will:specialAt"', m.specialAt as number, 5, 100)}</label><label>必殺傷害倍率${num('data-mod="will:specialMul"', m.specialMul as number, 0.1, 1)}</label><label>必殺消耗氣力${num('data-mod="will:specialCost"', m.specialCost as number, 5, 0)}</label>`
+                : '';
     return `<div class="box"><h3><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" data-mod="${k}:on" ${m.on ? 'checked' : ''}/>${info.name}</label><span class="muted" style="font-weight:400">參考：${info.from}</span></h3>
       <div class="muted" style="font-size:13px;margin-bottom:6px">${info.text}</div>${params ? `<div class="form">${params}</div>` : ''}
       ${
@@ -513,6 +519,18 @@ function renderRules() {
           ? `<h4 style="margin-top:8px">我方武將的得意地形</h4><table><thead><tr><th>武將</th>${terrains.map((t) => `<th>${esc(SRPG_TERRAINS[t].name)}</th>`).join('')}</tr></thead><tbody>${army
               .map((id) => `<tr><td>${esc(offName(id))}</td>${terrains.map((t) => `<td><input type="checkbox" data-fav="${id}:${t}" ${c.favored?.[id]?.includes(t) ? 'checked' : ''}/></td>`).join('')}</tr>`)
               .join('')}</tbody></table><div class="muted" style="font-size:12px">敵將的得意地形可以在 JSON 裡加，之後再做成表格。</div>`
+          : ''
+      }
+      ${
+        k === 'spirit' && m.on
+          ? `<h4 style="margin-top:8px">我方武將的精神指令</h4><table><thead><tr><th>武將</th>${Object.values(SPIRITS).map((sp) => `<th title="${esc(sp.text)}">${esc(sp.name)}</th>`).join('')}<th></th></tr></thead><tbody>${army
+              .map((id) => {
+                const own = c.spirits?.[id];
+                const line = DEFAULT_CLASSES[c.startRoster.find((r) => r.officerId === id)?.classId ?? c.chapters.flatMap((x) => x.rewards.joins ?? []).find((j) => j.officerId === id)?.classId ?? '']?.line ?? '';
+                const list = own ?? DEFAULT_LINE_SPIRITS[line] ?? [];
+                return `<tr><td>${esc(offName(id))}</td>${Object.keys(SPIRITS).map((sp) => `<td><input type="checkbox" data-spirit="${id}:${sp}" ${list.includes(sp) ? 'checked' : ''}/></td>`).join('')}<td class="muted">${own ? '' : '（兵種預設）'}</td></tr>`;
+              })
+              .join('')}</tbody></table>`
           : ''
       }</div>`;
   };
@@ -1065,6 +1083,14 @@ function onChange(ev: Event) {
       (linesRef(c, k)[Number(i)] as unknown as Record<string, string>)[field] = el.value;
     });
   }
+  if (d.spirit)
+    return edit((p) => {
+      const [id, sp] = d.spirit!.split(':');
+      const c = p.content!;
+      const line = DEFAULT_CLASSES[c.startRoster.find((r) => r.officerId === id)?.classId ?? c.chapters.flatMap((x) => x.rewards.joins ?? []).find((j) => j.officerId === id)?.classId ?? '']?.line ?? '';
+      const cur = c.spirits?.[id] ?? DEFAULT_LINE_SPIRITS[line] ?? [];
+      (c.spirits ??= {})[id] = (el as HTMLInputElement).checked ? [...new Set([...cur, sp])] : cur.filter((x) => x !== sp);
+    });
   if (d.rule || d.exp || d.field || d.mod || d.startgold !== undefined || d.fav || d.bondName !== undefined)
     return edit((p) => {
       const c = p.content!;

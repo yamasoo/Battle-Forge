@@ -22,7 +22,7 @@ import {
   isActive,
 } from '@battle-forge/rtk-rules';
 import { type TurnRules, TurnEngine } from '@battle-forge/turnkit';
-import { DEFAULT_MODULES, DIFFICULTIES } from './defaults.ts';
+import { DEFAULT_LINE_SPIRITS, DEFAULT_MODULES, DIFFICULTIES, SPIRITS } from './defaults.ts';
 import { type Growable, classOf, effectiveStats, gainExp, knownTactics, maxSp, maxTroops, moveOf } from './growth.ts';
 import type { ChapterSpec, EnemySpec, Line, RosterOfficer, SrpgModules, SrpgPack, SrpgSave } from './types.ts';
 
@@ -34,7 +34,24 @@ export function modulesOf(pack: SrpgPack): Required<SrpgModules> {
     assist: { ...DEFAULT_MODULES.assist, ...m.assist },
     strategist: { ...DEFAULT_MODULES.strategist, ...m.strategist },
     favoredTerrain: { ...DEFAULT_MODULES.favoredTerrain, ...m.favoredTerrain },
+    spirit: { ...DEFAULT_MODULES.spirit, ...m.spirit },
+    will: { ...DEFAULT_MODULES.will, ...m.will },
   };
+}
+
+/** The 精神指令 an officer knows: the pack's list, else the class line's default. */
+export function spiritsOf(pack: SrpgPack, officerId: string, classId: string): string[] {
+  const own = pack.spirits?.[officerId];
+  const list = own ?? DEFAULT_LINE_SPIRITS[pack.classes[classId]?.line ?? ''] ?? [];
+  return list.filter((id) => SPIRITS[id]);
+}
+
+export interface SpiritEffects {
+  sureHit?: boolean;
+  valor?: boolean;
+  dodge?: boolean;
+  guard?: boolean;
+  special?: boolean;
 }
 
 /** Officers bonded with `officerId`. */
@@ -67,6 +84,12 @@ export interface SrpgExtra {
   talked: number[];
   /** Story lines waiting for the UI to show (speaker, text). */
   script: Line[];
+  /** 氣力 per unit (modules.will). */
+  will: Record<string, number>;
+  /** 精神指令 uses left this chapter (modules.spirit). */
+  spiritLeft: Record<string, number>;
+  /** Active 精神 effects. */
+  effects: Record<string, SpiritEffects>;
 }
 
 export type SrpgFieldExtra = FieldExtra & { srpg: SrpgExtra };
@@ -316,7 +339,20 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
         const t = ctx.grid.terrainIdAt(parseHexKey(posKey));
         if (t && pack.favored?.[officer]?.includes(t)) damageMul *= mods.favoredTerrain.damageMul;
       }
-      return lead || war || damageMul !== 1 ? { lead, war, damageMul } : null;
+      let hit = 0;
+      let avoid = 0;
+      let damageTakenMul = 1;
+      if (mods.will.on) damageMul *= 1 + ((x.will?.[u.id] ?? mods.will.start) - 100) / 250;
+      const fx = x.effects?.[u.id];
+      if (fx) {
+        if (fx.sureHit) hit = 999;
+        if (fx.valor) damageMul *= 2;
+        if (fx.special) damageMul *= mods.will.specialMul;
+        if (fx.dodge) avoid = 999;
+        if (fx.guard) damageTakenMul = 0.25;
+      }
+      damageMul = Math.round(damageMul * 1000) / 1000;
+      return lead || war || hit || avoid || damageMul !== 1 || damageTakenMul !== 1 ? { lead, war, damageMul, hit, avoid, damageTakenMul } : null;
     },
     extraTactics: (s, u) => {
       if (!strategistId || u.side !== PLAYER || u.id === strategistId) return [];
@@ -343,8 +379,16 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
     reinforced: [],
     talked: [],
     script: [],
+    will: {},
+    spiritLeft: {},
+    effects: {},
   };
   (initial.extra as SrpgFieldExtra).srpg = srpg;
+  const modsEarly = modulesOf(pack);
+  for (const p of plans) {
+    if (modsEarly.will.on) srpg.will[p.id] = modsEarly.will.start;
+    if (modsEarly.spirit.on && p.side === PLAYER) srpg.spiritLeft[p.id] = modsEarly.spirit.uses;
+  }
   initial.extra.messages = [];
 
   const treasuresOfUnit = (id: string) => (save.roster.find((r) => r.officerId === id)?.treasures ?? {});
@@ -353,8 +397,22 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
 
   const rules: TurnRules<FieldUnit, FieldExtra> = {
     ...base.rules,
+    isFreeAction: (action) => action === 'spirit',
     canAct: (s, u, action, target, d) => {
       if (action === 'visit') return u.side === PLAYER && !!villageAt(u.pos) && !srpgOf(s).visited.includes(u.pos);
+      if (action === 'spirit') {
+        const x = srpgOf(s);
+        const id = (d as { spirit?: string } | undefined)?.spirit ?? '';
+        const sp = SPIRITS[id];
+        if (!mods.spirit.on || u.side !== PLAYER || !sp || (x.spiritLeft[u.id] ?? 0) <= 0) return false;
+        if (!spiritsOf(pack, x.officerOf[u.id] ?? u.id, x.classes[u.id]).includes(id)) return false;
+        const fx = x.effects[u.id] ?? {};
+        return sp.kind === 'focus' ? true : !fx[sp.kind];
+      }
+      if (action === 'special') {
+        const x = srpgOf(s);
+        return mods.will.on && (x.will[u.id] ?? 0) >= mods.will.specialAt && base.rules.canAct!(s, u, 'attack', target, d);
+      }
       if (action === 'retreat') return false;
       return base.rules.canAct!(s, u, action, target, d);
     },
@@ -369,8 +427,47 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
         award(s, u, pack.rules.exp.support);
         return;
       }
+      if (action === 'spirit') {
+        const sp = SPIRITS[(d as { spirit: string }).spirit];
+        x.spiritLeft[u.id] -= 1;
+        const fx = (x.effects[u.id] ??= {});
+        if (sp.kind === 'focus') {
+          if (mods.will.on) x.will[u.id] = Math.min(mods.will.max, (x.will[u.id] ?? mods.will.start) + 15);
+          else u.morale = Math.min(100, u.morale + 15);
+        } else fx[sp.kind] = true;
+        s.extra.messages.push(`${u.name}使用精神「${sp.name}」：${sp.text}。`);
+        return;
+      }
+      if (action === 'special') {
+        (x.effects[u.id] ??= {}).special = true;
+        x.will[u.id] = (x.will[u.id] ?? 0) - mods.will.specialCost;
+        s.extra.messages.push(`${u.name}發動必殺！`);
+        action = 'attack';
+      }
       const before = new Map(s.units.map((o) => [o.id, { troops: o.troops, active: isActive(o), morale: o.morale, confused: o.confused }]));
       base.rules.applyAction(s, u, action, target, d, rng);
+      if (action === 'attack') {
+        // One-shot effects are used up by this exchange (both sides).
+        for (const id of [u.id, target ?? '']) {
+          const fx = x.effects[id];
+          if (fx) {
+            delete fx.sureHit;
+            delete fx.valor;
+            delete fx.special;
+          }
+        }
+        if (mods.will.on) {
+          const cap = (id: string, add: number) => (x.will[id] = Math.max(0, Math.min(mods.will.max, (x.will[id] ?? mods.will.start) + add)));
+          let kills = 0;
+          for (const o of s.units) {
+            const b = before.get(o.id);
+            if (!b) continue;
+            if (o.side !== u.side && b.active && !isActive(o)) kills++;
+            if (o.troops < b.troops) cap(o.id, o.id === u.id ? 1 : 2);
+          }
+          cap(u.id, 2 + kills * 5);
+        }
+      }
       let enemyLoss = 0;
       let kills = 0;
       let bossKills = 0;
@@ -431,6 +528,13 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
     },
     onPhaseStart: (s, side, rng) => {
       base.rules.onPhaseStart?.(s, side, rng);
+      for (const u of s.units) {
+        const fx = srpgOf(s).effects?.[u.id];
+        if (u.side === side && fx) {
+          delete fx.dodge;
+          delete fx.guard;
+        }
+      }
       if (side !== PLAYER) return;
       const x = srpgOf(s);
       for (const t of chapter.talks ?? []) {
@@ -456,6 +560,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
           x.levels[p.id] = p.growable.level;
           x.classes[p.id] = p.growable.classId;
           x.officerOf[p.id] = p.growable.officerId;
+          if (mods.will.on) x.will[p.id] = mods.will.start;
           if (e.drop) x.drops[p.id] = e.drop;
           s.extra.messages.push(`${p.name}的援軍出現了！`);
         }

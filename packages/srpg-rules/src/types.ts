@@ -72,6 +72,19 @@ export interface SrpgModules {
   strategist?: { on: boolean };
   /** Attacking from a favoured terrain multiplies damage. */
   favoredTerrain?: { on: boolean; damageMul: number };
+  /** 精神指令 (Super Robot Wars): each officer's own commands, `uses` times per chapter, without using up the turn. */
+  spirit?: { on: boolean; uses: number };
+  /** 氣力: 100 at the start, rises in combat; damage × (1 + (will − 100) / 250); at `specialAt` the 必殺 attack opens. */
+  will?: { on: boolean; start: number; max: number; specialAt: number; specialMul: number; specialCost: number };
+}
+
+export type SpiritKind = 'sureHit' | 'dodge' | 'valor' | 'guard' | 'focus';
+
+export interface SpiritSpec {
+  id: string;
+  name: string;
+  kind: SpiritKind;
+  text: string;
 }
 
 export interface BondSpec {
@@ -94,6 +107,8 @@ export interface SrpgPack {
   chapters: ChapterSpec[];
   /** 羈絆 pairs (used when modules.bonds is on). */
   bonds?: BondSpec[];
+  /** 精神指令 per officer (used when modules.spirit is on); officers not listed get their class line's default. */
+  spirits?: Record<string, string[]>;
   /** 得意地形 per officer: terrain ids (used when modules.favoredTerrain is on). */
   favored?: Record<string, string[]>;
   /** Roster at the start of chapter 1. */

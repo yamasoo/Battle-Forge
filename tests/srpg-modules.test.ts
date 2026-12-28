@@ -5,7 +5,7 @@ import { type SrpgPack, createSrpgBattle, newSave, srpgOf, validatePack } from '
 import { DEMO_PACK } from '../src/srpg/demo.ts';
 import { answer, buildSkeleton, newProject, toPack } from '../src/srpg/studio/model.ts';
 
-const withModules = (on: Partial<Record<'bonds' | 'assist' | 'strategist' | 'favoredTerrain', boolean>>): SrpgPack => ({
+const withModules = (on: Partial<Record<'bonds' | 'assist' | 'strategist' | 'favoredTerrain' | 'spirit' | 'will', boolean>>): SrpgPack => ({
   ...DEMO_PACK,
   rules: {
     ...DEMO_PACK.rules,
@@ -14,6 +14,8 @@ const withModules = (on: Partial<Record<'bonds' | 'assist' | 'strategist' | 'fav
       assist: { on: !!on.assist, ratio: 0.3, exp: 6 },
       strategist: { on: !!on.strategist },
       favoredTerrain: { on: !!on.favoredTerrain, damageMul: 1.25 },
+      spirit: { on: !!on.spirit, uses: 2 },
+      will: { on: !!on.will, start: 100, max: 150, specialAt: 130, specialMul: 1.5, specialCost: 30 },
     },
   },
 });
@@ -124,5 +126,76 @@ describe('擴充模組', () => {
     expect(pack.rules.exp.attack).toBe(14);
     expect(pack.rules.field.k).toBe(2.5);
     expect(pack.rules.field.counterRatio).toBe(0.6);
+  });
+
+  it('精神指令 do not use up the turn, are limited per chapter and change the forecast', () => {
+    const pack = withModules({ spirit: true });
+    const a = lineUp(pack, ['liu_bei', 'guan_yu']);
+    const e = a.b.engine;
+    const before = forecast(a.b.ctx, e.state, a.second, a.foe);
+    // 關羽 knows 熱血 and 必中 in the demo.
+    expect(e.dispatch({ kind: 'act', unitId: 'guan_yu', action: 'spirit', data: { spirit: 'sure_hit' } }).ok).toBe(true);
+    expect(e.unit('guan_yu')!.acted).toBe(false);
+    expect(e.dispatch({ kind: 'act', unitId: 'guan_yu', action: 'spirit', data: { spirit: 'sure_hit' } }).ok).toBe(false); // already on
+    expect(e.dispatch({ kind: 'act', unitId: 'guan_yu', action: 'spirit', data: { spirit: 'dodge' } }).ok).toBe(false); // not his
+    expect(e.dispatch({ kind: 'act', unitId: 'guan_yu', action: 'spirit', data: { spirit: 'valor' } }).ok).toBe(true);
+    expect(srpgOf(e.state).spiritLeft.guan_yu).toBe(0);
+    const after = forecast(a.b.ctx, e.state, e.unit('guan_yu')!, e.unit(a.foe.id)!);
+    expect(after.hit).toBe(100);
+    expect(after.damage).toBeGreaterThanOrEqual(before.damage * 2 - 1);
+    // Attack uses both one-shot effects up.
+    const foePos = e.unit(a.foe.id)!.pos;
+    e.unit('guan_yu')!.pos = hexKey(hexNeighbors(parseHexKey(foePos))[1]);
+    expect(e.dispatch({ kind: 'act', unitId: 'guan_yu', action: 'attack', target: a.foe.id }).ok).toBe(true);
+    expect(srpgOf(e.state).effects.guan_yu).toEqual({});
+  });
+
+  it('鐵壁 and 必閃 last through the enemy phase, then clear', () => {
+    const pack = withModules({ spirit: true });
+    const a = lineUp(pack, ['liu_bei', 'guan_yu']);
+    const e = a.b.engine;
+    const plain = forecast(a.b.ctx, e.state, a.foe, a.first);
+    expect(e.dispatch({ kind: 'act', unitId: 'liu_bei', action: 'spirit', data: { spirit: 'guard' } }).ok).toBe(true);
+    const guarded = forecast(a.b.ctx, e.state, a.foe, e.unit('liu_bei')!);
+    expect(guarded.damage).toBeLessThanOrEqual(Math.ceil(plain.damage / 4) + 1);
+    e.dispatch({ kind: 'endPhase' }); // enemy phase starts: still guarded
+    expect(srpgOf(e.state).effects.liu_bei.guard).toBe(true);
+    e.dispatch({ kind: 'endPhase' }); // player phase again: cleared
+    expect(srpgOf(e.state).effects.liu_bei.guard).toBeUndefined();
+  });
+
+  it('氣力 rises in combat, scales damage and opens 必殺 at 130', () => {
+    const pack = withModules({ will: true });
+    const a = lineUp(pack, ['liu_bei', 'guan_yu']);
+    const e = a.b.engine;
+    const x = srpgOf(e.state);
+    expect(x.will.liu_bei).toBe(100);
+    expect(e.dispatch({ kind: 'act', unitId: 'liu_bei', action: 'special', target: a.foe.id }).ok).toBe(false);
+    const base = forecast(a.b.ctx, e.state, a.first, a.foe).damage;
+    x.will.liu_bei = 150;
+    expect(forecast(a.b.ctx, e.state, a.first, a.foe).damage).toBeGreaterThan(base);
+    x.will.liu_bei = 130;
+    expect(e.dispatch({ kind: 'act', unitId: 'liu_bei', action: 'special', target: a.foe.id }).ok).toBe(true);
+    expect(x.will.liu_bei).toBeLessThanOrEqual(130 - 30 + 2 + 5);
+    expect(e.state.extra.messages.join('|')).toMatch(/劉備發動必殺/);
+    // Being hit raised the target's 氣力 too (when the hit landed).
+    const foe = e.unit(a.foe.id)!;
+    if (foe.troops < foe.maxTroops && foe.alive) expect(x.will[a.foe.id]).toBeGreaterThan(100);
+  });
+
+  it('spirits and 必殺 replay exactly', () => {
+    const pack = withModules({ spirit: true, will: true, bonds: true, assist: true });
+    const a = lineUp(pack, ['liu_bei', 'guan_yu']);
+    const e = a.b.engine;
+    srpgOf(e.state).will.liu_bei = 140;
+    e.dispatch({ kind: 'act', unitId: 'liu_bei', action: 'spirit', data: { spirit: 'focus' } });
+    e.dispatch({ kind: 'act', unitId: 'liu_bei', action: 'special', target: a.foe.id });
+    e.dispatch({ kind: 'endPhase' });
+    // Same setup + same command log gives the same state.
+    expect(e.log.length).toBe(3);
+    const b2 = lineUp(pack, ['liu_bei', 'guan_yu']);
+    srpgOf(b2.b.engine.state).will.liu_bei = 140;
+    for (const cmd of e.log) b2.b.engine.dispatch(cmd);
+    expect(b2.b.engine.state).toEqual(e.state);
   });
 });

@@ -24,8 +24,10 @@ import {
   type ChapterReport,
   DIFFICULTIES,
   MODULE_INFO,
+  SPIRITS,
   bondedWith,
   modulesOf,
+  spiritsOf,
   type Difficulty,
   type Line,
   SLOTS,
@@ -80,7 +82,7 @@ let prepTab: 'deploy' | 'equip' | 'shop' = 'deploy';
 let equipFor = '';
 let battle: SrpgBattle | null = null;
 let selected: string | null = null;
-type Mode = { kind: 'attack' } | { kind: 'tactic'; tactic: string } | { kind: 'duel' } | { kind: 'gate' };
+type Mode = { kind: 'attack' } | { kind: 'tactic'; tactic: string } | { kind: 'duel' } | { kind: 'gate' } | { kind: 'special' };
 let mode: Mode = { kind: 'attack' };
 let hover: Hex | null = null;
 let showDanger = false;
@@ -377,7 +379,7 @@ function canControl(u: FieldUnit | undefined): u is FieldUnit {
 }
 function targets(u: FieldUnit): Set<string> {
   const s = S();
-  if (mode.kind === 'attack') return u.morale < C().cfg.moraleFloor ? new Set() : new Set(attackTargets(C(), s, u).map((t) => t.pos));
+  if (mode.kind === 'attack' || mode.kind === 'special') return u.morale < C().cfg.moraleFloor ? new Set() : new Set(attackTargets(C(), s, u).map((t) => t.pos));
   if (mode.kind === 'duel') return new Set(s.units.filter((t) => canDuel(s, u, t)).map((t) => t.pos));
   if (mode.kind === 'gate') return new Set(gateTargets(C(), s, u));
   const id = mode.tactic;
@@ -442,7 +444,7 @@ function draw() {
   const u = sel();
   if (canControl(u)) {
     if (s.pendingMove?.unitId !== u.id) for (const h of moveOptions(C(), s, u).destinations) fillHex(h, 'rgba(40,90,220,0.30)');
-    const color = mode.kind === 'tactic' ? 'rgba(150,60,200,0.45)' : mode.kind === 'duel' ? 'rgba(255,200,40,0.55)' : mode.kind === 'gate' ? 'rgba(160,100,40,0.6)' : 'rgba(220,40,40,0.45)';
+    const color = mode.kind === 'special' ? 'rgba(255,120,0,0.55)' : mode.kind === 'tactic' ? 'rgba(150,60,200,0.45)' : mode.kind === 'duel' ? 'rgba(255,200,40,0.55)' : mode.kind === 'gate' ? 'rgba(160,100,40,0.6)' : 'rgba(220,40,40,0.45)';
     for (const k of targets(u)) fillHex(parseHexKey(k), color);
   }
   if (hover && grid.inBounds(hover)) {
@@ -488,7 +490,11 @@ function bonusLine(u: FieldUnit) {
   const m = C().hooks?.modify?.(S(), u, u.pos);
   const parts: string[] = [];
   if (m?.war || m?.lead) parts.push(`羈絆 統+${m.lead ?? 0} 武+${m.war ?? 0}`);
-  if (m?.damageMul && m.damageMul !== 1) parts.push(`得意地形 傷害×${m.damageMul}`);
+  if (m?.damageMul && m.damageMul !== 1) parts.push(`傷害×${m.damageMul}`);
+  const x = srpgOf(S());
+  const fx = x.effects?.[u.id] ?? {};
+  const fxNames = [fx.sureHit && '必中', fx.dodge && '必閃', fx.valor && '熱血', fx.guard && '鐵壁'].filter(Boolean);
+  if (fxNames.length) parts.push(`精神：${fxNames.join('、')}`);
   const shared = C().hooks?.extraTactics?.(S(), u) ?? [];
   if (shared.length) parts.push(`軍師計策：${shared.map((id) => pack.tactics[id]?.name ?? id).join('、')}`);
   return parts.length ? `<div class="good" style="font-size:13px">${parts.join('　')}</div>` : '';
@@ -500,7 +506,7 @@ function unitCard(u: FieldUnit) {
   const exp = x.exp[u.id];
   return `<div><b>${esc(u.name)}</b>　Lv ${x.levels[u.id]}　${esc(t.name)}${u.commander ? '・<span class="warn">目標</span>' : ''}</div>
     ${exp !== undefined ? `<div>EXP <span class="bar"><span style="width:${exp}%"></span></span> ${exp}/100</div>` : ''}
-    <div>兵力 ${u.troops} / ${u.maxTroops}　士氣 ${u.morale}　策略 ${u.sp}</div>
+    <div>兵力 ${u.troops} / ${u.maxTroops}　士氣 ${u.morale}　策略 ${u.sp}${x.will?.[u.id] !== undefined ? `　<span class="${x.will[u.id] >= modulesOf(pack).will.specialAt ? 'warn' : ''}">氣力 ${x.will[u.id]}</span>` : ''}</div>
     <div>統 ${u.stats.lead}　武 ${u.stats.war}　智 ${u.stats.int}　移動 ${t.move}　射程 ${t.minRange === t.maxRange ? t.maxRange : `${t.minRange}～${t.maxRange}`}</div>
     ${(t.tactics ?? []).length ? `<div class="muted">計策：${(t.tactics ?? []).map((id) => pack.tactics[id]?.name ?? id).join('、')}</div>` : ''}
     ${bonusLine(u)}
@@ -521,9 +527,10 @@ function panels() {
   const hk = hover ? hexKey(hover) : '';
   const hoverUnit = hover ? s.units.find((o) => isActive(o) && o.pos === hk) : undefined;
   let fc = '';
-  if (canControl(u) && hoverUnit && hoverUnit.side !== u.side && mode.kind === 'attack' && targets(u).has(hoverUnit.pos)) {
+  if (canControl(u) && hoverUnit && hoverUnit.side !== u.side && (mode.kind === 'attack' || mode.kind === 'special') && targets(u).has(hoverUnit.pos)) {
     const f = forecast(C(), s, u, hoverUnit);
-    fc = `<div class="forecast">攻擊：命中 ${f.hit}%・損兵約 ${f.damage}・會心 ${f.crit}%<br>${f.counter ? `反擊：命中 ${f.counter.hit}%・損兵約 ${f.counter.damage}` : '對方無法反擊'}</div>`;
+    if (mode.kind === 'special') f.damage = Math.round(f.damage * modulesOf(pack).will.specialMul);
+    fc = `<div class="forecast">${mode.kind === 'special' ? '必殺' : '攻擊'}：命中 ${f.hit}%・損兵約 ${f.damage}・會心 ${f.crit}%<br>${f.counter ? `反擊：命中 ${f.counter.hit}%・損兵約 ${f.counter.damage}` : '對方無法反擊'}</div>`;
   }
   const showU = hoverUnit ?? u;
   $('#info').innerHTML = `<div class="muted">${terr ? `${terr.name}　防禦 +${Math.round((terr.defenseBonus ?? 0) * 100)}%` : '&nbsp;'}</div>${showU ? unitCard(showU) : '<div class="muted">點選我軍部隊</div>'}${fc}`;
@@ -536,8 +543,16 @@ function panels() {
       btn('attack', '攻擊', !low, mode.kind === 'attack'),
       ...opts.map((o) => btn(`tactic:${o.tactic.id}`, `${o.tactic.name}（${o.tactic.cost}）`, !low, mode.kind === 'tactic' && mode.tactic === o.tactic.id)),
       btn('duel', '一騎討', !low && s.units.some((o) => canDuel(s, u, o)), mode.kind === 'duel'),
+      ...(modulesOf(pack).will.on && (srpgOf(s).will[u.id] ?? 0) >= modulesOf(pack).will.specialAt
+        ? [btn('special', `必殺（氣力 −${modulesOf(pack).will.specialCost}）`, !low && attackTargets(C(), s, u).length > 0, mode.kind === 'special')]
+        : []),
       btn('gate', '攻城門', gateTargets(C(), s, u).length > 0, mode.kind === 'gate'),
       btn('visit', '拜訪村莊', canVisit(B(), u.id)),
+      ...(modulesOf(pack).spirit.on
+        ? spiritsOf(pack, srpgOf(s).officerOf[u.id] ?? u.id, srpgOf(s).classes[u.id]).map((id) =>
+            btn(`spirit:${id}`, `精神・${SPIRITS[id].name}（剩 ${srpgOf(s).spiritLeft[u.id] ?? 0}）`, B().rules.canAct!(s, u, 'spirit', undefined, { spirit: id })),
+          )
+        : []),
       btn('wait', '待機 W', true),
       btn('undo', '撤回 Esc', s.pendingMove?.unitId === u.id),
     ].join('');
@@ -545,7 +560,7 @@ function panels() {
     actions.innerHTML = `<button class="primary" data-act="finish">${s.outcome.winner === 'player' ? '查看戰果 ▶' : '查看結果 ▶'}</button>`;
   } else actions.innerHTML = '<span class="muted">選取部隊後在這裡選行動</span>';
   const log = $('#log');
-  log.innerHTML = x.messages.slice(-50).map((m) => `<li class="${/升到|升階|得到|援護/.test(m) ? 'lv' : ''}">${esc(m)}</li>`).join('');
+  log.innerHTML = x.messages.slice(-50).map((m) => `<li class="${/升到|升階|得到|援護|精神|必殺/.test(m) ? 'lv' : ''}">${esc(m)}</li>`).join('');
   log.scrollTop = log.scrollHeight;
 }
 
@@ -599,6 +614,7 @@ canvas.addEventListener('click', (e) => {
   if (canControl(u)) {
     if (targets(u).has(k)) {
       if (mode.kind === 'attack' && clicked) return void act({ kind: 'act', unitId: u.id, action: 'attack', target: clicked.id });
+      if (mode.kind === 'special' && clicked) return void act({ kind: 'act', unitId: u.id, action: 'special', target: clicked.id });
       if (mode.kind === 'tactic') return void act({ kind: 'act', unitId: u.id, action: 'tactic', target: k, data: { tactic: mode.tactic } });
       if (mode.kind === 'duel' && clicked) return openDuel(u, clicked);
       if (mode.kind === 'gate') return void act({ kind: 'act', unitId: u.id, action: 'gate', target: k });
@@ -633,8 +649,12 @@ $('#actions').addEventListener('click', (e) => {
   if (a === 'wait') return void act({ kind: 'wait', unitId: u.id });
   if (a === 'undo') return undoOrCancel();
   if (a === 'visit') return void act({ kind: 'act', unitId: u.id, action: 'visit' });
+  if (a.startsWith('spirit:')) {
+    B().engine.dispatch({ kind: 'act', unitId: u.id, action: 'spirit', data: { spirit: a.slice(7) } });
+    return draw();
+  }
   if (a.startsWith('tactic:')) mode = { kind: 'tactic', tactic: a.slice(7) };
-  else mode = { kind: a as 'attack' | 'duel' | 'gate' };
+  else mode = { kind: a as 'attack' | 'duel' | 'gate' | 'special' };
   draw();
 });
 

@@ -69,6 +69,7 @@ export interface SrpgContent {
   rules?: SrpgRuleOverrides;
   bonds?: BondSpec[];
   favored?: Record<string, string[]>;
+  spirits?: Record<string, string[]>;
   startRoster: RosterJoin[];
   startGold: number;
   chapters: ChapterSpec[];
@@ -110,6 +111,7 @@ export function toPack(p: SrpgProject): SrpgPack {
     },
     bonds: c.bonds,
     favored: c.favored,
+    spirits: c.spirits,
     terrains: SRPG_TERRAINS,
     lines: DEFAULT_LINES,
     classes: DEFAULT_CLASSES,
@@ -255,6 +257,7 @@ export function buildSkeleton(p: SrpgProject): SrpgProject {
       rules: { modules: structuredClone(DEMO_PACK.rules.modules) },
       bonds: structuredClone(DEMO_PACK.bonds),
       favored: structuredClone(DEMO_PACK.favored),
+      spirits: structuredClone(DEMO_PACK.spirits),
     };
   } else {
     const officers: Record<string, OfficerSpec> = { ...structuredClone(GENERIC) };
@@ -386,7 +389,7 @@ export function validateProject(p: SrpgProject): Issue[] {
   if (!pack.startRoster.length) out.push({ step: 'roster', level: 'error', text: '起始名單是空的。' });
   for (const id of pack.rules.lords) if (!pack.startRoster.some((r) => r.officerId === id)) out.push({ step: 'roster', level: 'error', text: `主角 ${pack.officers[id]?.name ?? id} 不在起始名單。` });
   for (const e of validatePack(pack)) {
-    const step: StepId = /羈絆|得意地形/.test(e) ? 'rules' : /敵|兵種|掉落|地圖|地形|出擊位置|城門|目標/.test(e) ? 'map' : /寶物|加入|必出擊/.test(e) ? 'chapters' : 'roster';
+    const step: StepId = /羈絆|得意地形|精神/.test(e) ? 'rules' : /敵|兵種|掉落|地圖|地形|出擊位置|城門|目標/.test(e) ? 'map' : /寶物|加入|必出擊/.test(e) ? 'chapters' : 'roster';
     out.push({ step, level: 'error', text: e });
   }
   if (out.some((i) => i.level === 'error')) return out;

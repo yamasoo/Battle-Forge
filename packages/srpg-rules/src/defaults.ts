@@ -1,5 +1,5 @@
 import { DEFAULT_TACTICS, DEFAULT_TERRAINS, type TacticSpec } from '@battle-forge/rtk-rules';
-import type { Difficulty, DifficultySpec, SrpgClassSpec, SrpgLineSpec, SrpgRules, TreasureSpec } from './types.ts';
+import type { Difficulty, DifficultySpec, SpiritSpec, SrpgClassSpec, SrpgLineSpec, SrpgRules, TreasureSpec } from './types.ts';
 
 export const DIFFICULTIES: Record<Difficulty, DifficultySpec> = {
   easy: { name: '簡單', enemyLevel: -2, enemyStats: -4, enemyTroops: 0.85 },
@@ -23,6 +23,26 @@ export const DEFAULT_MODULES: Required<import('./types.ts').SrpgModules> = {
   assist: { on: false, ratio: 0.3, exp: 6 },
   strategist: { on: false },
   favoredTerrain: { on: false, damageMul: 1.25 },
+  spirit: { on: false, uses: 2 },
+  will: { on: false, start: 100, max: 150, specialAt: 130, specialMul: 1.5, specialCost: 30 },
+};
+
+export const SPIRITS: Record<string, SpiritSpec> = {
+  sure_hit: { id: 'sure_hit', name: '必中', kind: 'sureHit', text: '下一次攻擊必定命中' },
+  dodge: { id: 'dodge', name: '必閃', kind: 'dodge', text: '到下回合前，敵人的攻擊必定落空' },
+  valor: { id: 'valor', name: '熱血', kind: 'valor', text: '下一次攻擊傷害 ×2' },
+  guard: { id: 'guard', name: '鐵壁', kind: 'guard', text: '到下回合前，受到的傷害 ×1/4' },
+  focus: { id: 'focus', name: '氣合', kind: 'focus', text: '氣力 +15（沒有氣力時士氣 +15）' },
+};
+
+/** 精神指令 by class line, for officers the pack does not list. */
+export const DEFAULT_LINE_SPIRITS: Record<string, string[]> = {
+  cavalry: ['valor', 'sure_hit'],
+  foot: ['guard', 'focus'],
+  archer: ['sure_hit', 'focus'],
+  strategist: ['dodge', 'focus'],
+  lord: ['guard', 'focus'],
+  bandit: ['valor'],
 };
 
 export const MODULE_INFO: Record<keyof typeof DEFAULT_MODULES, { name: string; from: string; text: string }> = {
@@ -30,6 +50,8 @@ export const MODULE_INFO: Record<keyof typeof DEFAULT_MODULES, { name: string; f
   assist: { name: '援護攻擊', from: '超級機器人大戰／聖火降魔錄', text: '攻擊後，與目標相鄰、打得到的一名友軍追加一擊（不會被反擊）。' },
   strategist: { name: '軍師制度', from: '吞食天地', text: '出擊前指定一名軍師；軍師在場時，全軍都能用軍師會的計策（施放者用自己的智力與策略點）。' },
   favoredTerrain: { name: '得意地形', from: '吞食天地改版', text: '武將站在得意地形上攻擊時傷害提高。' },
+  spirit: { name: '精神指令', from: '超級機器人大戰', text: '每名武將有自己的精神指令（必中、必閃、熱血、鐵壁、氣合），每章可用幾次，使用時不算行動。' },
+  will: { name: '氣力', from: '超級機器人大戰', text: '氣力從 100 起，攻擊、被攻擊、擊倒敵人都會上升，越高傷害越高；達到門檻可以放必殺（消耗氣力）。' },
 };
 
 export const SRPG_TERRAINS = DEFAULT_TERRAINS;

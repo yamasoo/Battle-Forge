@@ -42,6 +42,8 @@ export interface TurnRules<U extends TurnUnit = TurnUnit, X = unknown> {
   canAct?(state: TurnState<U, X>, unit: U, action: string, target: string | undefined, data: unknown): boolean;
   /** Resolve an action (attack, tactic, item...). Mutate `state` in place; use only `rng` for chance. */
   applyAction(state: TurnState<U, X>, unit: U, action: string, target: string | undefined, data: unknown, rng: TurnRng): void;
+  /** Actions that do not use up the unit's turn (e.g. 戰棋線 精神指令); the unit may still move and act. */
+  isFreeAction?(action: string): boolean;
   /** Start-of-phase effects (healing, fire spread, reinforcements). */
   onPhaseStart?(state: TurnState<U, X>, side: string, rng: TurnRng): void;
   /** Return an outcome when the battle is decided. */
@@ -157,8 +159,10 @@ export class TurnEngine<U extends TurnUnit = TurnUnit, X = unknown> {
           return { ok: false, reason: `illegal action ${cmd.action}` };
         }
         this.rules.applyAction(s, u, cmd.action, cmd.target, cmd.data, this.rng);
-        u.acted = true;
-        s.pendingMove = null;
+        if (!this.rules.isFreeAction?.(cmd.action)) {
+          u.acted = true;
+          s.pendingMove = null;
+        }
         this.checkOver();
         return { ok: true };
       }

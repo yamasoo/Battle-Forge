@@ -1,6 +1,7 @@
 /** Between chapters: the roster and 輸送隊 carry over; results, shop and equipment. */
 import { isActive } from '@battle-forge/rtk-rules';
 import { PLAYER, type SrpgBattle, srpgOf } from './battle.ts';
+import { SPIRITS } from './defaults.ts';
 import { SLOTS, classForLevel, classOf } from './growth.ts';
 import type { Difficulty, RosterJoin, RosterOfficer, SrpgPack, SrpgSave, TreasureSlot } from './types.ts';
 
@@ -177,6 +178,10 @@ export function validatePack(pack: SrpgPack): string[] {
   for (const [id, ts] of Object.entries(pack.favored ?? {})) {
     if (!pack.officers[id]) errs.push(`得意地形的人物 ${id} 不存在`);
     for (const t of ts) if (!pack.terrains[t]) errs.push(`${pack.officers[id]?.name ?? id} 的得意地形 ${t} 不存在`);
+  }
+  for (const [id, list] of Object.entries(pack.spirits ?? {})) {
+    if (!pack.officers[id]) errs.push(`精神指令的人物 ${id} 不存在`);
+    for (const sp of list) if (!SPIRITS[sp]) errs.push(`${pack.officers[id]?.name ?? id} 的精神指令 ${sp} 不存在`);
   }
   for (const t of Object.values(pack.treasures)) for (const id of t.tactics ?? []) if (!pack.tactics[id]) errs.push(`寶物 ${t.id} 給了不存在的計策 ${id}`);
   const known = new Set(pack.startRoster.map((j) => j.officerId));

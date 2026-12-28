@@ -339,8 +339,11 @@ export const DEMO_PACK: SrpgPack = {
       assist: { on: true, ratio: 0.3, exp: 6 },
       strategist: { on: true },
       favoredTerrain: { on: true, damageMul: 1.25 },
+      spirit: { on: true, uses: 2 },
+      will: { on: true, start: 100, max: 150, specialAt: 130, specialMul: 1.5, specialCost: 30 },
     },
   },
+  spirits: { liu_bei: ['guard', 'focus'], guan_yu: ['valor', 'sure_hit'], zhang_fei: ['valor', 'focus'], jian_yong: ['dodge', 'focus'] },
   bonds: [
     { a: 'liu_bei', b: 'guan_yu', name: '桃園結義' },
     { a: 'liu_bei', b: 'zhang_fei', name: '桃園結義' },
