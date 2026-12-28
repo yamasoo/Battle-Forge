@@ -1,3 +1,4 @@
+import { mountAssetPanel } from '../../shared/assetPanel.ts';
 import { BGM_OPTIONS, BGM_SCENE_NAMES, type BgmScene, portraitField, resolveAssetValues, withExportAssets } from '../../shared/assets.ts';
 import { exportGameHtml } from '../../shared/exportGame.ts';
 /**
@@ -428,6 +429,53 @@ const RULE_FIELDS: Array<[keyof CampaignRules, string, string]> = [
   ['defectBelow', '忠誠低於此值可能出走', ''],
 ];
 
+// ---------------- 素材 ----------------
+
+/** Default prompt styles from the interview's 題材. */
+function defaultAssetStyle(a: RtkProject['answers']): { art: string; music: string } {
+  const set = a.setting ?? '';
+  if (a.theme === 'history') {
+    const japan = /日本|戰國時代|幕府|北條|武田|織田/.test(set);
+    const europe = /英格蘭|玫瑰|歐洲|十字軍|三十年/.test(set);
+    return {
+      art: `${set}${a.period ? `, ${a.period}` : ''}, historically accurate costume and armor`,
+      music: japan ? 'traditional Japanese instruments, shamisen, shakuhachi, koto, taiko drums' : europe ? 'medieval European orchestra, lute, horns, choir, war drums' : 'traditional Chinese orchestra, guzheng, erhu, dizi, war drums',
+    };
+  }
+  if (a.theme === 'original') return { art: 'original ancient East Asian fantasy kingdoms, historical drama costume', music: 'cinematic East Asian orchestra, war drums' };
+  return { art: 'late Eastern Han dynasty China, Romance of the Three Kingdoms, historical drama costume', music: 'traditional Chinese orchestra, guzheng, erhu, dizi, war drums' };
+}
+
+function mountRtkAssets() {
+  const s = sc()!;
+  const style = project.assetStyle ?? defaultAssetStyle(project.answers);
+  const fname = (id: string | null | undefined) => s.factions.find((f) => f.id === id)?.name;
+  const rulers = new Set(s.factions.map((f) => f.ruler));
+  mountAssetPanel($('#asset-panel'), {
+    title: project.name,
+    artStyle: style.art,
+    musicStyle: style.music,
+    officers: s.officers
+      .map((o) => ({ o, r: project.roster[o.id] }))
+      .filter((x) => x.r)
+      .sort((a, b) => Number(rulers.has(b.o.id)) - Number(rulers.has(a.o.id)) || (a.o.faction ?? '~').localeCompare(b.o.faction ?? '~'))
+      .map(({ o, r }) => ({ id: o.id, name: r.name, portraitAssetId: r.portraitAssetId, stats: r.stats, role: `${rulers.has(o.id) ? '君主・' : ''}${fname(o.faction) ?? '在野'}` })),
+    bgm: s.bgm,
+    scenes: ['map', 'battle', 'siege', 'victory', 'defeat'],
+  }, {
+    setPortrait: (id, v) => edit((p) => (p.roster[id].portraitAssetId = v), v ? '已設定頭像' : '已清除頭像'),
+    setBgm: (scene, v) =>
+      edit((p) => {
+        const sp = p.scenario!;
+        sp.bgm = { ...sp.bgm };
+        if (v) sp.bgm[scene] = v;
+        else delete sp.bgm[scene];
+      }),
+    setStyle: (art, music) => edit((p) => (p.assetStyle = { art, music })),
+    toast,
+  });
+}
+
 function renderRules(): string {
   const s = sc()!;
   return `${stepHeader()}
@@ -519,7 +567,9 @@ function render() {
     : step === 'officers' ? renderOfficers()
     : step === 'events' ? renderEvents()
     : step === 'rules' ? renderRules()
+    : step === 'assets' ? `${stepHeader()}<div id="asset-panel"></div>`
     : renderCheck(issues);
+  if (step === 'assets' && sc()) mountRtkAssets();
   renderPreview(issues);
   const sel = $<HTMLSelectElement>('#project');
   const metas = store.list();

@@ -1,3 +1,4 @@
+import { mountAssetPanel } from '../../shared/assetPanel.ts';
 import { BGM_OPTIONS, BGM_SCENE_NAMES, BUILTIN_SPRITES, type BgmScene, portraitField, resolveAssetValues, withExportAssets } from '../../shared/assets.ts';
 import { exportGameHtml } from '../../shared/exportGame.ts';
 /**
@@ -34,6 +35,7 @@ import { type LlmCall, SOURCE_LIMIT, aiDialogue, aiEnemies, aiFromSource, aiOutl
 import {
   type ChapterSim,
   EXPORT_FORMAT,
+  GENERIC,
   type Issue,
   SRPG_PLAYTEST_KEY,
   STEPS,
@@ -726,6 +728,45 @@ function editData(key: string, raw: string) {
   });
 }
 
+// ---------------- 素材 ----------------
+
+const SRPG_ART = 'late Eastern Han dynasty China, Romance of the Three Kingdoms, wuxia historical drama costume';
+const SRPG_MUSIC = 'traditional Chinese orchestra, guzheng, erhu, dizi, war drums';
+
+function mountSrpgAssets() {
+  const c = C();
+  const lords = new Set(c.lords);
+  const player = new Set([...c.startRoster.map((r) => r.officerId), ...c.chapters.flatMap((ch) => (ch.rewards.joins ?? []).map((j) => j.officerId))]);
+  mountAssetPanel($('#asset-panel'), {
+    title: project.name,
+    artStyle: c.assetStyle?.art ?? SRPG_ART,
+    musicStyle: c.assetStyle?.music ?? SRPG_MUSIC,
+    officers: Object.values(c.officers)
+      .filter((o) => !(o.id in GENERIC))
+      .sort((a, b) => Number(lords.has(b.id)) - Number(lords.has(a.id)) || Number(player.has(b.id)) - Number(player.has(a.id)))
+      .map((o) => ({ id: o.id, name: o.name, portraitAssetId: o.portraitAssetId, stats: o.stats, role: lords.has(o.id) ? '主角' : player.has(o.id) ? '我軍' : '敵將' })),
+    bgm: c.bgm,
+    scenes: ['menu', 'prep', 'battle', 'boss', 'victory', 'defeat'],
+    sprites: Object.values(CLS()).map((k) => ({ id: k.id, name: k.name, spriteAssetId: k.spriteAssetId, kind: k.line === 'cavalry' || k.moveType === 'cavalry' ? (k.line === 'lord' ? 'lord' : 'cavalry') : k.line })),
+  }, {
+    setPortrait: (id, v) => edit((p) => (p.content!.officers[id].portraitAssetId = v), v ? '已設定頭像' : '已清除頭像'),
+    setBgm: (scene, v) =>
+      edit((p) => {
+        const cc = p.content!;
+        cc.bgm = { ...cc.bgm };
+        if (v) cc.bgm[scene] = v;
+        else delete cc.bgm[scene];
+      }),
+    setSprite: (id, v) =>
+      edit((p) => {
+        const cc = p.content!;
+        cc.classes = { ...cc.classes, [id]: { ...CLS()[id], spriteAssetId: v } };
+      }, v ? '已設定地圖小人' : '已清除地圖小人'),
+    setStyle: (art, music) => edit((p) => (p.content!.assetStyle = { art, music })),
+    toast,
+  });
+}
+
 function renderRules() {
   const c = C();
   const r = c.rules ?? {};
@@ -876,8 +917,10 @@ function render() {
     : step === 'dialogue' ? renderDialogue()
     : step === 'rules' ? renderRules()
     : step === 'data' ? renderData()
+    : step === 'assets' ? `${stepHeader()}<div id="asset-panel"></div>`
     : renderCheck(issues);
   if (step === 'map' && project.content) drawMap();
+  if (step === 'assets' && project.content) mountSrpgAssets();
   renderPreview(issues);
   const metas = store.list();
   const unsaved = !metas.some((m) => m.id === project.id);

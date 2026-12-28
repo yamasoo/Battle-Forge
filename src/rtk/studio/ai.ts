@@ -254,6 +254,7 @@ const STEP_FOCUS: Record<StepId, string> = {
   officers: '武將（officers）',
   events: '事件（events，觸發 monthStart/cityCaptured/rulerDied/officerDebut；動作 log/joinFaction/independence/setRelation/breakAlliances/loyaltyShift/addResources/setLoyalty/transferCity/startDuel）',
   rules: '整體',
+  assets: '整體',
   check: '整體',
 };
 

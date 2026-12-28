@@ -140,6 +140,51 @@ def _inline_local_as_audio_assets(pack: dict[str, Any], max_bytes: int = 30 * 10
     return cloned
 
 
+def _inline_local_uri(uri: str, max_bytes: int = 30 * 1024 * 1024) -> str | None:
+    """A data: URI for a shared-library file, a local BGM file or an Audio Studio song, else None."""
+    try:
+        parsed = urllib.parse.urlparse(uri)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if uri.startswith("./api/shared-assets/file?"):
+            fp = _resolve_shared_asset_file((qs.get("path") or [""])[0])
+            raw = fp.read_bytes()
+            mime = _detect_shared_mime(raw, fp.name)
+        elif uri.startswith("./api/local-bgm/file?"):
+            fp = _resolve_local_bgm_file((qs.get("path") or [""])[0])
+            raw = fp.read_bytes()
+            mime = _detect_audio_mime(raw, fp.name, None)
+        elif uri.startswith("./api/integrations/as-audio?"):
+            base = (qs.get("base") or [""])[0]
+            path = (qs.get("path") or [""])[0]
+            if not base or not path:
+                return None
+            target = _resolve_as_target_url(base, path)
+            with urllib.request.urlopen(target, timeout=15.0) as resp:
+                raw = resp.read(max_bytes + 1)
+                mime = _detect_audio_mime(raw, target, resp.headers.get("Content-Type"))
+        else:
+            return None
+    except Exception:
+        return None
+    if len(raw) > max_bytes:
+        return None
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def inline_local_strings(obj: Any) -> Any:
+    """Embed every shared-library / local BGM / Audio Studio file a bundle points at (any field)."""
+    cache: dict[str, str] = {}
+
+    def _swap(value: str) -> str:
+        if not value.startswith(("./api/shared-assets/file?", "./api/local-bgm/file?", "./api/integrations/as-audio?")):
+            return value
+        if value not in cache:
+            cache[value] = _inline_local_uri(value) or value
+        return cache[value]
+
+    return _walk_strings(obj, _swap)
+
+
 def _builtin_rel(uri: str) -> str | None:
     """Return `builtin/...` sub-path for a bundled built-in asset URI, else None."""
     clean = uri.split("?", 1)[0].split("#", 1)[0]
@@ -437,7 +482,7 @@ def build_game_html(kind: str, bundle: dict[str, Any], title: str | None = None)
         raise HTTPException(status_code=400, detail=f"Unknown game kind: {kind}")
     if not isinstance(bundle, dict) or not bundle:
         raise HTTPException(status_code=400, detail="Missing game bundle.")
-    game = {"kind": kind, "bundle": inline_builtin_assets(bundle)}
+    game = {"kind": kind, "bundle": inline_builtin_assets(inline_local_strings(bundle))}
     script = f'<script>window.__BF_EMBEDDED_GAME__ = {_safe_json_for_script(game)};</script>\n'
     name = title or bundle.get("name") or "Battle-Forge"
     return _inline_dist_page(entry, script, str(name))

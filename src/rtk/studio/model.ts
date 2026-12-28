@@ -21,7 +21,7 @@ import { RTK194, RTK194_CITY_POS, RTK194_OFFICERS } from '../scenarios/rtk194.ts
 
 export type CityPos = { x: number; y: number };
 
-export type StepId = 'interview' | 'factions' | 'cities' | 'officers' | 'events' | 'rules' | 'check';
+export type StepId = 'interview' | 'factions' | 'cities' | 'officers' | 'events' | 'rules' | 'assets' | 'check';
 
 export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'interview', title: '起手問答', hint: 'AI 問你幾個問題，建立劇本骨架' },
@@ -30,6 +30,7 @@ export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'officers', title: '武將', hint: '能力、所屬、登場與壽命' },
   { id: 'events', title: '事件', hint: '歷史事件與觸發條件' },
   { id: 'rules', title: '規則', hint: '經濟、壽命、AI 難度' },
+  { id: 'assets', title: '素材', hint: '武將頭像、背景音樂' },
   { id: 'check', title: '檢查與試玩', hint: '問題清單、模擬、試玩、匯出' },
 ];
 
@@ -90,6 +91,8 @@ export interface RtkProject {
   chat: ChatTurn[];
   /** Steps the user has visited after the skeleton, for the progress marks. */
   visited: StepId[];
+  /** Era / art style and music style for AI-generated portraits and music. */
+  assetStyle?: { art: string; music: string };
 }
 
 export function now(): string {

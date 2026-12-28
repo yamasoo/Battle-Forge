@@ -263,6 +263,26 @@ def test_game_html_rejects_unknown_kind_and_missing_page(tmp_path, monkeypatch):
     assert e.value.status_code == 503
 
 
+def test_game_html_embeds_shared_library_files_anywhere(tmp_path, monkeypatch):
+    _game_dist(tmp_path, monkeypatch)
+    shared = tmp_path / "shared"
+    (shared / "portraits").mkdir(parents=True)
+    (shared / "portraits" / "liu.png").write_bytes(b"\x89PNG\r\n\x1a\nFACE")
+    monkeypatch.setattr(studio_server.cfg, "SHARED_ASSETS_DIR", shared)
+    bundle = {
+        "name": "x",
+        "content": {"officers": {"liu": {"portraitAssetId": "./api/shared-assets/file?path=portraits%2Fliu.png"}}},
+        "bgm": {"battle": "./api/shared-assets/file?path=missing.mp3"},
+    }
+    html = exporting.build_game_html("srpg", bundle)
+    assert "portraits%2Fliu.png" not in html
+    assert "data:image/png;base64," in html
+    # A file that is gone stays as it was (the game just falls back to a disc / silence).
+    assert "missing.mp3" in html
+    # Traversal outside the shared folder is never read.
+    assert exporting._inline_local_uri("./api/shared-assets/file?path=..%2F..%2Fetc%2Fpasswd") is None
+
+
 def test_portable_zip_copies_only_referenced_builtin_assets(tmp_path, monkeypatch):
     _minimal_dist(tmp_path, monkeypatch)
     data = studio_server.build_portable_folder_zip(_pack())

@@ -35,7 +35,7 @@ import {
 } from '@battle-forge/srpg-rules';
 import { DEMO_PACK } from '../demo.ts';
 
-export type StepId = 'interview' | 'roster' | 'chapters' | 'map' | 'dialogue' | 'rules' | 'data' | 'check';
+export type StepId = 'interview' | 'roster' | 'chapters' | 'map' | 'dialogue' | 'rules' | 'data' | 'assets' | 'check';
 
 export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'interview', title: '起手問答', hint: '先決定作品名稱、章數與主角' },
@@ -45,6 +45,7 @@ export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'dialogue', title: '對話', hint: '開戰、回合中、結束的劇情' },
   { id: 'rules', title: '規則', hint: '成長、戰鬥係數、擴充模組' },
   { id: 'data', title: '兵種與道具', hint: '兵種、計策、寶物、道具的數值' },
+  { id: 'assets', title: '素材', hint: '頭像、背景音樂、地圖小人' },
   { id: 'check', title: '檢查與試玩', hint: '問題清單、平衡模擬、試玩、匯出' },
 ];
 
@@ -81,6 +82,8 @@ export interface SrpgContent {
   lords: string[];
   /** Music per scene (see shared/assets BGM scenes). */
   bgm?: Record<string, string>;
+  /** Era / art style and music style used for AI-generated portraits, sprites and music. */
+  assetStyle?: { art: string; music: string };
   /** Edits on top of the built-in classes, tactics, treasures and items (same ids replace, new ids add). */
   classes?: Record<string, SrpgClassSpec>;
   tactics?: Record<string, TacticSpec>;
