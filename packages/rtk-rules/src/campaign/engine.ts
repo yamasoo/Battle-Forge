@@ -1,5 +1,6 @@
 import { type EventAction, EventRunner, type EventSignal, type EventTrigger, matchParams, validateEvents } from '@battle-forge/eventkit';
 import { TurnRng } from '@battle-forge/turnkit';
+import { DuelSession, defaultDuelPolicy } from '../duel.ts';
 import type { RtkData } from '../types.ts';
 import { type BattleResolver, type CampaignBattleInput, type CampaignBattleResult, autoResolveBattle, replayCampaignBattle } from './battle.ts';
 import {
@@ -159,7 +160,7 @@ export class CampaignEngine {
     this.resolve = opts.battleResolver ?? autoResolveBattle;
     this.manual = !!opts.manualBattles;
     const actions: Record<string, (a: EventAction) => void> = {};
-    for (const k of ['log', 'joinFaction', 'independence', 'setRelation', 'breakAlliances', 'loyaltyShift', 'addResources']) actions[k] = (a) => this.eventAction(a);
+    for (const k of CAMPAIGN_ACTIONS) actions[k] = (a) => this.eventAction(a);
     const matchers = Object.fromEntries(['monthStart', 'cityCaptured', 'rulerDied', 'officerDebut'].map((k) => [k, campaignMatcher]));
     this.events = new EventRunner<unknown>(this.state.eventSpecs, { actions, matchers });
     this.events.setState(this.state.events);
@@ -258,6 +259,50 @@ export class CampaignEngine {
         c.gold += Number(a.gold ?? 0);
         c.food += Number(a.food ?? 0);
         c.troops += Number(a.troops ?? 0);
+        return;
+      }
+      case 'setLoyalty': {
+        const o = s.officers[a.officer as string];
+        if (!o || o.status !== 'serving') return;
+        o.loyalty = clamp(Math.round(Number(a.value ?? o.loyalty)), 0, 100);
+        return;
+      }
+      case 'transferCity': {
+        const c = s.cities[a.city as string];
+        const f = s.factions[a.faction as string];
+        if (!c || !f?.alive || c.owner === f.id) return;
+        const old = c.owner;
+        // The old lord's officers there move to a neighbouring city of theirs, or roam free.
+        if (old) {
+          const fallback = c.adjacent.map((id) => s.cities[id]).find((n) => n.owner === old);
+          for (const x of this.officersIn(c.id, old)) {
+            if (fallback) x.city = fallback.id;
+            else this.makeFree(x);
+          }
+        }
+        c.owner = f.id;
+        if (a.troops !== undefined) c.troops = Math.max(0, Math.round(Number(a.troops)));
+        c.governor = pickGovernor(f, this.officersIn(c.id, f.id))?.id ?? null;
+        this.say(`${c.name}歸屬${f.name}`);
+        if (old) this.handleRulerLoss(old);
+        return;
+      }
+      case 'startDuel': {
+        const oa = s.officers[a.a as string];
+        const ob = s.officers[a.b as string];
+        if (!oa || !ob || oa.status !== 'serving' || ob.status !== 'serving') return;
+        // A story duel: always accepted, both sides play the default duel AI.
+        const d = new DuelSession(Math.floor(this.rng.next() * 0x7fffffff), { id: oa.id, name: oa.name, war: oa.stats.war }, { id: ob.id, name: ob.name, war: ob.stats.war }, defaultDuelPolicy, true);
+        const r = d.autoPlay();
+        const winner = r.winner === 'a' ? oa : r.winner === 'b' ? ob : null;
+        const loser = r.winner === 'a' ? ob : r.winner === 'b' ? oa : null;
+        this.say(winner ? `${oa.name}與${ob.name}單挑，${winner.name}獲勝` : `${oa.name}與${ob.name}單挑，不分勝負`);
+        if (a.captureLoser && winner && loser && r.loserFate === 'captured' && winner.faction && winner.faction !== loser.faction) {
+          const lostFaction = loser.faction!;
+          this.imprison(loser, winner.faction, winner.city);
+          this.say(`${loser.name}被俘`);
+          this.handleRulerLoss(lostFaction);
+        }
         return;
       }
     }

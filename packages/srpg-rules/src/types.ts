@@ -1,5 +1,5 @@
 import type { HexMapSpec, HexTerrainSpec, HexTuple } from '@battle-forge/hexgrid';
-import type { Behaviour, FieldConfig, OfficerSpec, OfficerStats, TacticSpec, UnitTypeSpec } from '@battle-forge/rtk-rules';
+import type { Behaviour, FieldConfig, OfficerSpec, OfficerStats, TacticSpec, UnitTypeSpec, Weather } from '@battle-forge/rtk-rules';
 
 /** Class line: counters and stat growth are per line, so they stay the same through upgrades. */
 export interface SrpgLineSpec {
@@ -197,6 +197,35 @@ export interface Reinforcement {
   lines?: Line[];
 }
 
+/** What sets off a chapter event. */
+export type ChapterTrigger =
+  /** At the start of the player's turn `turn`. */
+  | { kind: 'turn'; turn: number }
+  /** When this unit (enemy id or officer id) is knocked out. */
+  | { kind: 'defeated'; unit: string }
+  /** When a unit of `side` (default player) ends its move within `radius` (default 0) of `hex`. */
+  | { kind: 'enter'; hex: HexTuple; radius?: number; side?: 'player' | 'enemy' };
+
+/** A scripted moment in a battle; each fires once. */
+export interface ChapterEvent {
+  id: string;
+  on: ChapterTrigger;
+  lines?: Line[];
+  weather?: Weather;
+  /** Flag kept in the save if the chapter is won (used by `next` to branch). */
+  setFlag?: string;
+  /** Only fire when this flag is already set (from an earlier chapter or this battle). */
+  ifFlag?: string;
+}
+
+/** Where the story goes after a won chapter: the first rule whose flag test passes. */
+export interface ChapterBranch {
+  /** Chapter id to play next. */
+  chapter: string;
+  ifFlag?: string;
+  unlessFlag?: string;
+}
+
 export interface ChapterSpec {
   id: string;
   title: string;
@@ -230,6 +259,14 @@ export interface ChapterSpec {
   gates?: Array<{ pos: HexTuple; hp: number }>;
   /** Treasures on sale in the shop before this chapter. */
   shop?: string[];
+  /** Scripted events: turn, a unit knocked out, a unit reaching an area. */
+  events?: ChapterEvent[];
+  /** Flags set when the chapter is won under a condition (won within N turns, an officer still standing). */
+  winFlags?: Array<{ flag: string; withinTurns?: number; survives?: string }>;
+  /** Branching: the next chapter after a win. Missing or no match = the next chapter in order. */
+  next?: ChapterBranch[];
+  /** Marks a chapter that ends the story when won, even if more chapters follow (branch endings). */
+  ending?: boolean;
   seed?: number;
 }
 
@@ -266,4 +303,6 @@ export interface SrpgSave {
   /** Villages already visited, "chapterId:q,r". */
   visited: string[];
   history: Array<{ chapter: string; result: 'win' | 'lose'; turns: number }>;
+  /** Story flags set by chapter events and win conditions (missing in older saves). */
+  flags?: string[];
 }

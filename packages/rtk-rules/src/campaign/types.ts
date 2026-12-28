@@ -261,9 +261,13 @@ export const CAMPAIGN_TRIGGERS = ['monthStart', 'cityCaptured', 'rulerDied', 'of
  *   breakAlliances  { faction }                            every alliance and truce with it ends
  *   loyaltyShift    { faction, delta }                     all officers except the ruler
  *   addResources    { city, gold?, food?, troops? }
+ *   setLoyalty      { officer, value }                     0..100
+ *   transferCity    { city, faction, troops? }             the city changes hands (e.g. 讓徐州); old officers move out
+ *   startDuel       { a, b, captureLoser? }                a story duel (always accepted), result in the log
+ *   (changeWeather is a battle event: see 戰棋 chapter events.)
  *   setFlag / clearFlag { flag }
  */
-export const CAMPAIGN_ACTIONS = ['log', 'joinFaction', 'independence', 'setRelation', 'breakAlliances', 'loyaltyShift', 'addResources'] as const;
+export const CAMPAIGN_ACTIONS = ['log', 'joinFaction', 'independence', 'setRelation', 'breakAlliances', 'loyaltyShift', 'addResources', 'setLoyalty', 'transferCity', 'startDuel'] as const;
 
 export interface EventRequirements {
   factionAlive?: string[];

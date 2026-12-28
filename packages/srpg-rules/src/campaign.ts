@@ -3,7 +3,7 @@ import { isActive } from '@battle-forge/rtk-rules';
 import { PLAYER, type SrpgBattle, itemsOf, srpgOf } from './battle.ts';
 import { DEFAULT_START_ITEMS, SPIRITS } from './defaults.ts';
 import { SLOTS, classForLevel, classOf } from './growth.ts';
-import type { Difficulty, RosterJoin, RosterOfficer, SrpgPack, SrpgSave, TreasureSlot } from './types.ts';
+import type { ChapterSpec, Difficulty, RosterJoin, RosterOfficer, SrpgPack, SrpgSave, TreasureSlot } from './types.ts';
 
 function joinToRoster(pack: SrpgPack, j: RosterJoin): RosterOfficer {
   if (!pack.officers[j.officerId]) throw new Error(`unknown officer ${j.officerId}`);
@@ -110,10 +110,36 @@ export function finishChapter(pack: SrpgPack, save: SrpgSave, b: SrpgBattle): { 
       next.roster.push(joinToRoster(pack, j));
       report.joined.push(j.officerId);
     }
-    next.chapter = Math.min(pack.chapters.length, next.chapter + 1);
+    // Story flags: those set by chapter events, plus win conditions that held.
+    const flags = new Set([...(next.flags ?? []), ...(x.flags ?? [])]);
+    for (const w of b.chapter.winFlags ?? []) {
+      if (w.withinTurns !== undefined && s.turn > w.withinTurns) continue;
+      if (w.survives) {
+        const u = s.units.find((o) => o.id === w.survives || x.officerOf[o.id] === w.survives);
+        if (!u || !isActive(u)) continue;
+      }
+      flags.add(w.flag);
+    }
+    if (flags.size) next.flags = [...flags];
+    next.chapter = nextChapterIndex(pack, b.chapter, next.chapter, flags);
   }
   next.history.push({ chapter: b.chapter.id, result: win ? 'win' : 'lose', turns: s.turn });
   return { save: next, report };
+}
+
+/**
+ * Index of the chapter after a won `chapter` (played at index `at`): the first branch whose
+ * flag test passes, else the next chapter in order. An ending chapter finishes the story.
+ */
+export function nextChapterIndex(pack: SrpgPack, chapter: ChapterSpec, at: number, flags: Set<string>): number {
+  if (chapter.ending) return pack.chapters.length;
+  for (const br of chapter.next ?? []) {
+    if (br.ifFlag && !flags.has(br.ifFlag)) continue;
+    if (br.unlessFlag && flags.has(br.unlessFlag)) continue;
+    const i = pack.chapters.findIndex((c) => c.id === br.chapter);
+    if (i >= 0) return i;
+  }
+  return Math.min(pack.chapters.length, at + 1);
 }
 
 export function currentChapter(pack: SrpgPack, save: SrpgSave) {
@@ -231,6 +257,16 @@ export function validatePack(pack: SrpgPack): string[] {
       if (known.has(e.id)) errs.push(`${ch.title}：敵軍 id ${e.id} 和我方武將相同`);
     }
     for (const g of ch.gates ?? []) if (g.hp <= 0) errs.push(`${ch.title}：城門耐久要大於 0`);
+    const evIds = new Set<string>();
+    for (const ev of ch.events ?? []) {
+      if (evIds.has(ev.id)) errs.push(`${ch.title}：事件 ${ev.id} 重複`);
+      evIds.add(ev.id);
+      if (ev.on.kind === 'defeated') {
+        const known = [...ch.enemies, ...(ch.allies ?? []), ...(ch.reinforcements ?? []).flatMap((r) => r.units)].some((e) => e.id === (ev.on as { unit: string }).unit || e.officerId === (ev.on as { unit: string }).unit);
+        if (!known && !pack.officers[ev.on.unit]) errs.push(`${ch.title}：事件 ${ev.id} 指定的部隊 ${ev.on.unit} 不存在`);
+      }
+    }
+    for (const br of ch.next ?? []) if (!pack.chapters.some((c) => c.id === br.chapter)) errs.push(`${ch.title}：分支指向不存在的章節 ${br.chapter}`);
     for (const id of ch.forced) if (!known.has(id)) errs.push(`${ch.title}：必出擊的 ${id} 這時還沒加入`);
     const goal = ch.objective.kind === 'defeat' ? ch.objective.units : ch.objective.kind === 'survive' ? (ch.objective.orDefeat ?? []) : [];
     for (const id of goal) if (!ids.has(id)) errs.push(`${ch.title}：目標 ${id} 不在敵軍裡`);

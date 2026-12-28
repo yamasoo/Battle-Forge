@@ -553,3 +553,29 @@ describe('battles fought by hand', () => {
     expect(loaded.state).toEqual(e.state);
   });
 });
+
+describe('more scenario event actions', () => {
+  it('setLoyalty, transferCity and a story duel', () => {
+    const { init, e } = engine({
+      events: [
+        {
+          id: 'story',
+          trigger: { kind: 'monthStart', year: 194, month: 2 },
+          actions: [
+            { kind: 'setLoyalty', officer: 'gen_a', value: 40 },
+            { kind: 'transferCity', city: 'east', faction: 'a', troops: 1000 },
+            { kind: 'startDuel', a: 'gen_a', b: 'lord_c', captureLoser: true },
+          ],
+        },
+      ],
+    });
+    expect(e.dispatch({ kind: 'endMonth' }).ok).toBe(true);
+    expect(e.officer('gen_a').loyalty).toBeLessThanOrEqual(40);
+    expect(e.city('east')).toMatchObject({ owner: 'a', troops: 1000 });
+    // b's officers left the city: no neighbouring city of theirs, so they roam free.
+    expect(e.officer('gen_b').faction).not.toBe('b');
+    expect(e.state.log.some((l) => l.includes('單挑'))).toBe(true);
+    const again = CampaignEngine.replay(init, DATA, e.log);
+    expect(again.state).toEqual(e.state);
+  });
+});

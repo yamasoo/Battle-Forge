@@ -91,6 +91,9 @@ export interface SrpgExtra {
   effects: Record<string, SpiritEffects>;
   /** 詠唱 in progress: goes off at the start of the caster's side's turn `due` or later. */
   chants: Array<{ caster: string; tactic: string; target: string; due: number }>;
+  /** Chapter events already fired, and flags set in this battle. */
+  fired?: string[];
+  flags?: string[];
   /** Consumables left (start = the save's counts); missing in battles saved before items. */
   items?: Record<string, number>;
   /** Strategy points each unit starts with: the cap for 豆. */
@@ -427,6 +430,8 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
     effects: {},
     chants: [],
     items: { ...(save.items ?? {}) },
+    fired: [],
+    flags: [],
     spMax: Object.fromEntries(initial.units.map((u) => [u.id, u.sp])),
   };
   (initial.extra as SrpgFieldExtra).srpg = srpg;
@@ -440,6 +445,39 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
   const treasuresOfUnit = (id: string) => (save.roster.find((r) => r.officerId === id)?.treasures ?? {});
   const villageAt = (key: string) =>
     (chapter.villages ?? []).find((v) => hexKey(fromTuple(v.hex)) === key && !save.visited.includes(`${chapter.id}:${key}`));
+
+  /** Fire chapter events whose trigger holds now; `turn` is set at the start of a player turn. */
+  const fireEvents = (s: FieldState, turn: number | null) => {
+    const x = srpgOf(s);
+    if (!chapter.events?.length || !x.fired) return;
+    const flags = new Set([...(save.flags ?? []), ...(x.flags ?? [])]);
+    for (const ev of chapter.events) {
+      if (x.fired.includes(ev.id)) continue;
+      if (ev.ifFlag && !flags.has(ev.ifFlag)) continue;
+      const on = ev.on;
+      let hit = false;
+      if (on.kind === 'turn') hit = turn !== null && turn >= on.turn;
+      else if (on.kind === 'defeated') hit = s.units.some((u) => (u.id === on.unit || x.officerOf[u.id] === on.unit) && !isActive(u));
+      else {
+        const c = fromTuple(on.hex);
+        const side = on.side === 'enemy' ? ENEMY : PLAYER;
+        hit = s.units.some(
+          (u) => u.side === side && isActive(u) && s.pendingMove?.unitId !== u.id && hexDistance(parseHexKey(u.pos), c) <= (on.radius ?? 0),
+        );
+      }
+      if (!hit) continue;
+      x.fired.push(ev.id);
+      if (ev.lines) x.script.push(...ev.lines.filter((l) => l.text.trim()));
+      if (ev.weather) {
+        s.extra.weather = ev.weather;
+        s.extra.messages.push(`天候轉為${ev.weather === 'rain' ? '雨' : ev.weather === 'cloudy' ? '陰' : '晴'}。`);
+      }
+      if (ev.setFlag && !x.flags!.includes(ev.setFlag)) {
+        x.flags!.push(ev.setFlag);
+        flags.add(ev.setFlag);
+      }
+    }
+  };
 
   const rules: TurnRules<FieldUnit, FieldExtra> = {
     ...base.rules,
@@ -662,6 +700,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
       }
       if (side !== PLAYER) return;
       const x = srpgOf(s);
+      fireEvents(s, s.turn);
       for (const t of chapter.talks ?? []) {
         if (t.turn === s.turn && !x.talked.includes(t.turn)) {
           x.talked.push(t.turn);
@@ -692,6 +731,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
       }
     },
     checkOver: (s) => {
+      fireEvents(s, null);
       const players = s.units.filter((u) => u.side === PLAYER);
       for (const u of players) if (pack.rules.lords.includes(u.id) && !isActive(u)) return { winner: ENEMY, reason: 'lord_down' };
       if (!players.some(isActive)) return { winner: ENEMY, reason: 'rout' };

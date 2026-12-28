@@ -99,11 +99,13 @@ export class DuelSession {
     readonly a: Duelist,
     readonly b: Duelist,
     private readonly policyB: DuelPolicy = defaultDuelPolicy,
+    /** Story duels cannot be refused (the roll is still made, so the dice stay in step). */
+    forceAccept = false,
   ) {
     this.rng = new TurnRng(seed);
     this.maxA = this.hpA = duelStamina(a.war);
     this.maxB = this.hpB = duelStamina(b.war);
-    this.accepted = this.rng.chance1rn(acceptRate(a, b));
+    this.accepted = this.rng.chance1rn(acceptRate(a, b)) || forceAccept;
     if (!this.accepted) this.result = { winner: null, loserFate: null, reason: 'refused' };
   }
 

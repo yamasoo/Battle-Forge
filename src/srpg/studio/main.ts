@@ -305,7 +305,34 @@ function renderChapters() {
             return `<label title="${esc(MODULE_INFO[k].text)}">${MODULE_INFO[k].name}<select data-chmod="${k}">${opt('', `沿用（${base ? '開' : '關'}）`, v === undefined ? '' : String(v))}${opt('true', '這章開', v === undefined ? '' : String(v))}${opt('false', '這章關', v === undefined ? '' : String(v))}</select></label>`;
           })
           .join('')}</div></div>
+      ${branchBox(cur)}
     </div></div>`;
+}
+
+/** 分支與旗標: flags won under a condition, and which chapter comes next. */
+function branchBox(cur: ChapterSpec) {
+  const deployed = [...new Set([...cur.forced, ...C().startRoster.map((r) => r.officerId)])];
+  const wf = (cur.winFlags ?? [])
+    .map(
+      (w, i) => `<div class="row">旗標<input data-wf="${i}:flag" value="${esc(w.flag)}" style="width:120px"/>
+      在 <input type="number" min="0" max="${cur.maxDays}" data-wf="${i}:withinTurns" value="${w.withinTurns ?? 0}" style="width:56px"/> 回合內打贏（0＝不限）
+      且<select data-wf="${i}:survives">${opt('', '不限', w.survives ?? '')}${deployed.map((id) => opt(id, `${offName(id)}未撤退`, w.survives ?? '')).join('')}</select>
+      <button data-wf-del="${i}">刪除</button></div>`,
+    )
+    .join('');
+  const br = (cur.next ?? [])
+    .map(
+      (b, i) => `<div class="row">${i ? '否則若' : '若'} 有旗標<input data-br="${i}:ifFlag" value="${esc(b.ifFlag ?? '')}" style="width:100px"/>
+      沒有旗標<input data-br="${i}:unlessFlag" value="${esc(b.unlessFlag ?? '')}" style="width:100px"/>
+      → 下一章<select data-br="${i}:chapter">${C().chapters.map((c) => opt(c.id, c.title, b.chapter)).join('')}</select>
+      <button data-br-del="${i}">刪除</button></div>`,
+    )
+    .join('');
+  return `<div class="wide"><h4>分支與旗標</h4>
+    <div class="muted" style="font-size:12px;margin-bottom:4px">打贏時：先記下符合條件的旗標（戰場事件也能設旗標），再由上往下找第一條符合的分支；都不符合就照順序進下一章。</div>
+    ${wf}<div class="row"><button data-action="add-winflag">＋ 勝利條件旗標</button></div>
+    ${br}<div class="row"><button data-action="add-branch">＋ 分支</button>
+    <label><input type="checkbox" data-ending ${cur.ending ? 'checked' : ''}/> 這章打贏就是結局（之後的章節屬於其他路線）</label></div></div>`;
 }
 
 // ---- map editor ----
@@ -368,6 +395,16 @@ function drawMap() {
     g.strokeStyle = '#e3b22b';
     g.lineWidth = 3;
     g.stroke();
+  }
+  for (const ev of c.events ?? []) {
+    if (ev.on.kind !== 'enter') continue;
+    const o = offsetOf(ev.on.hex);
+    path(o.col, o.row, 5);
+    g.setLineDash([3, 3]);
+    g.strokeStyle = '#3fbf6f';
+    g.lineWidth = 2.5;
+    g.stroke();
+    g.setLineDash([]);
   }
   for (const gt of c.gates ?? []) {
     const p = center(gt.pos);
@@ -442,13 +479,13 @@ function renderMap() {
     <div class="box"><h3>工具<span class="grow"></span><span class="muted" style="font-weight:400">地圖 ${c.map.cols}×${c.map.rows}</span>
       <input type="number" id="map-cols" min="6" max="40" value="${c.map.cols}" style="width:60px"/>×<input type="number" id="map-rows" min="6" max="30" value="${c.map.rows}" style="width:60px"/><button data-action="resize">改大小</button></h3>
       <div class="tools">${TERRAIN_LIST.map(([id, l, color]) => toolBtn(`terrain:${id}`, l, color)).join('')}</div>
-      <div class="tools" style="margin-top:6px">${toolBtn('start', '我方起點')}${toolBtn('enemy', '放敵軍')}${toolBtn('village', '村莊（含獎勵）')}${toolBtn('gate', '城門（耐久 1500）')}${toolBtn('select', '選取')}${toolBtn('erase', '清除放置物')}</div>
+      <div class="tools" style="margin-top:6px">${toolBtn('start', '我方起點')}${toolBtn('enemy', '放敵軍')}${toolBtn('village', '村莊（含獎勵）')}${toolBtn('gate', '城門（耐久 1500）')}${toolBtn('event', '事件區域')}${toolBtn('select', '選取')}${toolBtn('erase', '清除放置物')}</div>
       ${
         tool === 'enemy'
           ? `<div class="row" style="margin-top:8px">放置：<select data-tmpl="officerId">${officerOpts(enemyTmpl.officerId)}</select><select data-tmpl="classId">${classOpts(enemyTmpl.classId)}</select>Lv<input type="number" min="1" max="50" data-tmpl="level" value="${enemyTmpl.level}" style="width:60px"/><select data-tmpl="behaviour">${Object.entries(BEHAVIOUR).map(([k, v]) => opt(k, v, enemyTmpl.behaviour)).join('')}</select></div>`
           : ''
       }
-      <div class="muted" style="font-size:12px;margin-top:6px">地形可以按住拖曳連續畫；起點依放置順序編號，前 ${c.deployCap} 個會用到。藍＝起點、紅＝開場敵軍、紫＝援軍、金框＝村莊。</div>
+      <div class="muted" style="font-size:12px;margin-top:6px">地形可以按住拖曳連續畫；起點依放置順序編號，前 ${c.deployCap} 個會用到。藍＝起點、紅＝開場敵軍、紫＝援軍、金框＝村莊、綠虛線＝事件區域（我方部隊走進去就觸發）。</div>
     </div>
     <canvas id="editor-map"></canvas>
     <div class="box" style="margin-top:12px"><h3>敵軍（${c.enemies.length} 隊開場、${(c.reinforcements ?? []).reduce((a, r) => a + r.units.length, 0)} 隊援軍）</h3>
@@ -467,7 +504,37 @@ function renderMap() {
         : ''
     }
     ${(c.villages ?? []).length ? `<div class="box"><h3>村莊</h3>${(c.villages ?? []).map((v, i) => `<div class="row"><span class="muted">${offsetOf(v.hex).col},${offsetOf(v.hex).row}</span><select data-village="${i}:treasure">${opt('', '（無寶物）', v.treasure ?? '')}${Object.values(DEFAULT_TREASURES).map((t) => opt(t.id, t.name, v.treasure ?? '')).join('')}</select>金<input type="number" min="0" data-village="${i}:gold" value="${v.gold ?? 0}" style="width:70px"/><input data-village="${i}:text" value="${esc(v.text)}" style="flex:1"/></div>`).join('')}</div>` : ''}
-    ${(c.gates ?? []).length ? `<div class="box"><h3>城門</h3>${(c.gates ?? []).map((gt, i) => `<div class="row"><span class="muted">${offsetOf(gt.pos).col},${offsetOf(gt.pos).row}</span>耐久<input type="number" min="1" data-gate="${i}" value="${gt.hp}" style="width:80px"/></div>`).join('')}</div>` : ''}`;
+    ${(c.gates ?? []).length ? `<div class="box"><h3>城門</h3>${(c.gates ?? []).map((gt, i) => `<div class="row"><span class="muted">${offsetOf(gt.pos).col},${offsetOf(gt.pos).row}</span>耐久<input type="number" min="1" data-gate="${i}" value="${gt.hp}" style="width:80px"/></div>`).join('')}</div>` : ''}
+    ${eventsBox(c)}`;
+}
+
+const WEATHER_NAME: Record<string, string> = { sunny: '晴', cloudy: '陰', rain: '雨' };
+/** 戰場事件: when (turn / an enemy falls / a unit reaches an area), then lines, weather and a story flag. */
+function eventsBox(c: ChapterSpec) {
+  const units = [...c.enemies, ...(c.allies ?? []), ...(c.reinforcements ?? []).flatMap((r) => r.units)];
+  const rows = (c.events ?? [])
+    .map((ev, i) => {
+      const on = ev.on;
+      const when =
+        on.kind === 'turn'
+          ? `第 <input type="number" min="1" max="${c.maxDays}" data-ev="${i}:turn" value="${on.turn}" style="width:56px"/> 回合開始`
+          : on.kind === 'defeated'
+            ? `<select data-ev="${i}:unit">${units.map((e) => opt(e.id, `${offName(e.officerId)}（${e.id}）`, on.unit)).join('')}</select> 被擊倒`
+            : `部隊走進 <span class="muted">${offsetOf(on.hex).col},${offsetOf(on.hex).row}</span> 周圍 <input type="number" min="0" max="5" data-ev="${i}:radius" value="${on.radius ?? 0}" style="width:48px"/> 格`;
+      const line = ev.lines?.[0];
+      return `<div class="row" style="flex-wrap:wrap;gap:6px;border-top:1px solid #33353d;padding-top:6px">
+        <select data-ev="${i}:kind">${opt('turn', '回合', on.kind)}${opt('defeated', '擊倒', on.kind)}${opt('enter', '進入區域', on.kind)}</select>${when}
+        →<select data-ev="${i}:speaker">${opt('', '旁白', line?.speaker ?? '')}${Object.values(C().officers).map((o) => opt(o.id, o.name, line?.speaker ?? '')).join('')}</select>
+        <input data-ev="${i}:text" value="${esc(line?.text ?? '')}" placeholder="對話（可留空）" style="flex:1;min-width:180px"/>
+        天候<select data-ev="${i}:weather">${opt('', '不變', ev.weather ?? '')}${Object.entries(WEATHER_NAME).map(([k, v]) => opt(k, v, ev.weather ?? '')).join('')}</select>
+        設定旗標<input data-ev="${i}:setFlag" value="${esc(ev.setFlag ?? '')}" placeholder="例：救出村民" style="width:110px"/>
+        需要旗標<input data-ev="${i}:ifFlag" value="${esc(ev.ifFlag ?? '')}" style="width:90px"/>
+        <button data-ev-del="${i}">刪除</button></div>`;
+    })
+    .join('');
+  return `<div class="box"><h3>戰場事件<span class="grow"></span><button data-action="add-event">＋ 回合事件</button></h3>
+    <div class="muted" style="font-size:12px">每個事件只觸發一次。「進入區域」用上方「事件區域」工具點地圖放置。設定的旗標在打贏這章時存進進度，可以在「章節」步驟用來決定下一章。</div>
+    ${rows || '<div class="muted">還沒有事件。</div>'}</div>`;
 }
 
 function linesEditor(key: string, lines: Line[], speakers: string[]) {
@@ -709,6 +776,11 @@ function applyTool(t: HexTuple) {
       x.villages = (x.villages ?? []).filter((v) => !(v.hex[0] === t[0] && v.hex[1] === t[1]));
       x.villages.push({ hex: t, gold: 200, text: '村民送來軍資。' });
     }, '已放置村莊，在下方設定獎勵');
+  if (tool === 'event')
+    return editCh((x) => {
+      x.events ??= [];
+      x.events.push({ id: uniqueId('ev', x.events.map((e) => e.id)), on: { kind: 'enter', hex: t, radius: 1 }, lines: [{ speaker: '', text: '' }] });
+    }, '已放置事件區域，在下方「戰場事件」設定內容');
   if (tool === 'gate')
     return editCh((x) => {
       const o = offsetOf(t);
@@ -768,7 +840,7 @@ function download(name: string, text: string) {
 
 function onClick(ev: MouseEvent) {
   const t = (ev.target as HTMLElement).closest<HTMLElement>(
-    '[data-step],[data-answer],[data-action],[data-example],[data-select-officer],[data-select-chapter],[data-select-enemy],[data-move],[data-tool],[data-unjoin],[data-line-add],[data-line-del],[data-line-move],[data-talk-del],[data-goto],[data-bond-del]',
+    '[data-step],[data-answer],[data-action],[data-example],[data-select-officer],[data-select-chapter],[data-select-enemy],[data-move],[data-tool],[data-unjoin],[data-line-add],[data-line-del],[data-line-move],[data-talk-del],[data-goto],[data-bond-del],[data-ev-del],[data-wf-del],[data-br-del]',
   );
   if (!t) return;
   const d = t.dataset;
@@ -812,6 +884,9 @@ function onClick(ev: MouseEvent) {
     });
   }
   if (d.talkDel) return editCh((c) => c.talks!.splice(Number(d.talkDel), 1));
+  if (d.evDel) return editCh((c) => c.events!.splice(Number(d.evDel), 1));
+  if (d.wfDel) return editCh((c) => c.winFlags!.splice(Number(d.wfDel), 1));
+  if (d.brDel) return editCh((c) => c.next!.splice(Number(d.brDel), 1));
   if (d.bondDel) return edit((p) => p.content!.bonds!.splice(Number(d.bondDel), 1));
   switch (d.action) {
     case 'build':
@@ -901,6 +976,15 @@ function onClick(ev: MouseEvent) {
       const id = $<HTMLSelectElement>('#join-pick').value;
       return editCh((c) => (c.rewards.joins ??= []).push({ officerId: id, classId: 'militia', level: Math.max(1, 2 + chapterIdx * 2) }));
     }
+    case 'add-event':
+      return editCh((c) => {
+        c.events ??= [];
+        c.events.push({ id: uniqueId('ev', c.events.map((e) => e.id)), on: { kind: 'turn', turn: 2 }, lines: [{ speaker: '', text: '' }] });
+      });
+    case 'add-winflag':
+      return editCh((c) => (c.winFlags ??= []).push({ flag: `flag_${(c.winFlags?.length ?? 0) + 1}`, withinTurns: undefined }));
+    case 'add-branch':
+      return editCh((c) => (c.next ??= []).push({ chapter: C().chapters[Math.min(chapterIdx + 1, C().chapters.length - 1)].id }));
     case 'resize':
       return edit((p) => {
         p.content!.chapters[chapterIdx] = resizeMap(ch(), Number($<HTMLInputElement>('#map-cols').value), Number($<HTMLInputElement>('#map-rows').value));
@@ -1112,6 +1196,42 @@ function onChange(ev: Event) {
     });
   }
   if (d.gate) return editCh((c) => (c.gates![Number(d.gate)].hp = Math.max(1, num())));
+  if (d.ev) {
+    const [i, k] = d.ev.split(':');
+    return editCh((c) => {
+      const ev = c.events![Number(i)];
+      const units = [...c.enemies, ...(c.allies ?? []), ...(c.reinforcements ?? []).flatMap((r) => r.units)];
+      if (k === 'kind') {
+        const hex = ev.on.kind === 'enter' ? ev.on.hex : c.starts[0] ?? [0, 0];
+        ev.on = el.value === 'turn' ? { kind: 'turn', turn: 2 } : el.value === 'defeated' ? { kind: 'defeated', unit: units[0]?.id ?? '' } : { kind: 'enter', hex, radius: 1 };
+      } else if (k === 'turn' && ev.on.kind === 'turn') ev.on.turn = Math.max(1, num());
+      else if (k === 'unit' && ev.on.kind === 'defeated') ev.on.unit = el.value;
+      else if (k === 'radius' && ev.on.kind === 'enter') ev.on.radius = Math.max(0, num());
+      else if (k === 'speaker' || k === 'text') {
+        const line = (ev.lines ??= [{ speaker: '', text: '' }])[0] ?? (ev.lines[0] = { speaker: '', text: '' });
+        line[k] = el.value;
+      } else if (k === 'weather') ev.weather = (el.value || undefined) as typeof ev.weather;
+      else if (k === 'setFlag' || k === 'ifFlag') ev[k] = el.value.trim() || undefined;
+    });
+  }
+  if (d.wf) {
+    const [i, k] = d.wf.split(':');
+    return editCh((c) => {
+      const w = c.winFlags![Number(i)];
+      if (k === 'flag') w.flag = el.value.trim();
+      else if (k === 'withinTurns') w.withinTurns = num() > 0 ? num() : undefined;
+      else w.survives = el.value || undefined;
+    });
+  }
+  if (d.br) {
+    const [i, k] = d.br.split(':');
+    return editCh((c) => {
+      const br = c.next![Number(i)];
+      if (k === 'chapter') br.chapter = el.value;
+      else (br as unknown as Record<string, string | undefined>)[k] = el.value.trim() || undefined;
+    });
+  }
+  if (d.ending !== undefined) return editCh((c) => (c.ending = (el as HTMLInputElement).checked || undefined));
   if (d.line) {
     const [k, i, field] = d.line.split(':');
     return editCh((c) => {

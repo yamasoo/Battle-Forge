@@ -363,7 +363,7 @@ function renderEvents(): string {
   const e = evs.find((x) => x.id === sel);
   const detail = e
     ? `<div class="box"><h3>${esc(e.id)} <span class="grow"></span><button class="danger" data-action="del-event">刪除</button></h3>
-      <div class="muted" style="font-size:12px;margin-bottom:6px">觸發：monthStart／cityCaptured／rulerDied／officerDebut／flagSet；條件 requires：factionAlive、factionDead、officerStatus、officerFaction、cityOwner；動作：log、joinFaction、independence、setRelation、breakAlliances、loyaltyShift、addResources。</div>
+      <div class="muted" style="font-size:12px;margin-bottom:6px">觸發：monthStart／cityCaptured／rulerDied／officerDebut／flagSet；條件 requires：factionAlive、factionDead、officerStatus、officerFaction、cityOwner；動作：log、joinFaction、independence、setRelation、breakAlliances、loyaltyShift、addResources、setLoyalty（officer、value）、transferCity（city、faction、troops）、startDuel（a、b、captureLoser）。</div>
       <textarea id="event-json" rows="14" spellcheck="false" style="font-family:ui-monospace,Consolas,monospace;font-size:12px">${esc(JSON.stringify(e, null, 2))}</textarea>
       <div class="row" style="margin-top:6px"><button class="primary" data-action="save-event">儲存事件</button><span id="event-msg" class="err"></span></div></div>`
     : '';

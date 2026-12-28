@@ -778,6 +778,7 @@ function act(cmd: Command) {
   draw();
   if (S().outcome) setTimeout(finishBattle, 600);
   else if (done && B().engine.ctMode) afterCtStep();
+  else if (r.ok) flushScript(); // lines from events this action set off (an enemy falls, a unit arrives)
   return r.ok;
 }
 
