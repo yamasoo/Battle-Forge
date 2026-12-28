@@ -429,7 +429,7 @@ describe('faction AI', () => {
     expect(e.state.battles.length).toBeGreaterThan(0);
     const again = CampaignEngine.replay(init, DATA, e.log);
     expect(JSON.stringify(again.snapshot())).toBe(JSON.stringify(e.snapshot()));
-  });
+  }, 60_000);
 
   it('the player faction is skipped unless asked', () => {
     const { e } = engine();

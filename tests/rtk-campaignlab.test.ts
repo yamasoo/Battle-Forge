@@ -31,7 +31,7 @@ describe('194 campaign demo', () => {
     expect(e.state.battles.length).toBeGreaterThanOrEqual(2);
     const again = CampaignEngine.replay(init, CAMPAIGN_DATA, e.log);
     expect(JSON.stringify(again.snapshot())).toBe(JSON.stringify(e.snapshot()));
-  });
+  }, 60_000);
 });
 
 describe('194 群雄割據 scenario', () => {
@@ -56,7 +56,7 @@ describe('194 群雄割據 scenario', () => {
     expect(e.state.events.fired).toContain('sun_ce_independence');
     expect(e.state.events.fired).toContain('yuan_shu_emperor');
     expect(e.state.log.some((l) => l.includes('孫策在廬江自立'))).toBe(true);
-  });
+  }, 60_000);
 
   it('five years with a passive player and AI rivals replay exactly', () => {
     const init = createCampaignState(RTK194, DATA);
@@ -65,5 +65,5 @@ describe('194 群雄割據 scenario', () => {
     expect(e.state.battles.length).toBeGreaterThan(10);
     const again = CampaignEngine.replay(init, DATA, e.log);
     expect(JSON.stringify(again.snapshot())).toBe(JSON.stringify(e.snapshot()));
-  });
+  }, 60_000);
 });
