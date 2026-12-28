@@ -33,7 +33,19 @@ export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'check', title: '檢查與試玩', hint: '問題清單、模擬、試玩、匯出' },
 ];
 
-export type Theme = 'romance' | 'original';
+export type Theme = 'romance' | 'history' | 'original';
+
+/** Historical settings often used for strategy games; real people and places, written by the AI. */
+export const HISTORY_SETTINGS: Array<{ value: string; label: string; hint: string }> = [
+  { value: '日本戰國時代', label: '日本戰國', hint: '織田信長、武田信玄、上杉謙信…（1560 前後）' },
+  { value: '春秋戰國', label: '春秋戰國', hint: '七雄爭霸、合縱連橫' },
+  { value: '楚漢相爭', label: '楚漢相爭', hint: '項羽、劉邦、韓信' },
+  { value: '隋末唐初群雄', label: '隋末群雄', hint: '李淵、李密、竇建德、王世充' },
+  { value: '五代十國', label: '五代十國', hint: '後梁、後唐、吳越、南唐…' },
+  { value: '南宋與蒙古', label: '宋元之際', hint: '南宋、金、蒙古' },
+  { value: '明末清初', label: '明末清初', hint: '大明、後金、李自成、張獻忠' },
+  { value: '英格蘭玫瑰戰爭', label: '玫瑰戰爭', hint: '約克與蘭開斯特' },
+];
 export type Region = 'all' | 'central' | 'north' | 'south' | 'west';
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -52,6 +64,9 @@ export interface InterviewAnswers {
   notes?: string;
   /** 演義 or novel text pasted for the AI writer to base the scenario on. */
   source?: string;
+  /** theme 'history': which historical setting (free text allowed), and an optional period. */
+  setting?: string;
+  period?: string;
 }
 
 export interface ChatTurn {
@@ -116,6 +131,8 @@ export interface Question {
   placeholder?: string;
   /** Pre-filled suggestion. */
   suggest?: string | number | boolean;
+  /** A choice question that also takes a typed answer. */
+  allowText?: boolean;
 }
 
 /** Round 1 builds the skeleton; round 2 asks about what was built. */
@@ -139,14 +156,27 @@ export function nextQuestions(p: RtkProject): Question[] {
       return [
         {
           id: 'theme',
-          text: '題材要用《三國演義》的人物與城市，還是原創世界？',
+          text: '要用什麼背景？',
           kind: 'choice',
           options: [
-            { value: 'romance', label: '三國演義', hint: '用內建 194 年名冊與地圖，離線也能建立' },
-            { value: 'original', label: '原創世界', hint: '產生虛構的城市與人名，之後再改' },
+            { value: 'romance', label: '三國演義', hint: '內建 194 年名冊與地圖，離線也能建立' },
+            { value: 'history', label: '其他歷史背景', hint: '日本戰國、春秋戰國、楚漢…真實人名地名，由 AI 建立' },
+            { value: 'original', label: '原創世界', hint: '虛構的城市與人名' },
           ],
         },
       ];
+    if (a.theme === 'history' && !a.setting)
+      return [
+        {
+          id: 'setting',
+          text: '哪個時代？（也可以直接輸入，例如「北條五代」「三十年戰爭」）',
+          kind: 'choice',
+          options: HISTORY_SETTINGS,
+          allowText: true,
+        },
+      ];
+    if (a.theme === 'history' && a.period === undefined)
+      return [{ id: 'period', text: '從哪一年、哪個事件開始？（可留空，由 AI 挑一個好玩的時間點）', kind: 'text', placeholder: '例如：1560 年桶狹間之戰前', suggest: '' }];
     if (a.theme === 'romance' && !a.region)
       return [
         {
@@ -221,6 +251,8 @@ export function nextQuestions(p: RtkProject): Question[] {
 const ANSWER_LABEL: Partial<Record<keyof InterviewAnswers, string>> = {
   title: '劇本名稱',
   theme: '題材',
+  setting: '時代',
+  period: '開始時間點',
   region: '地區',
   cityCount: '城數',
   factionCount: '勢力數',
@@ -230,7 +262,7 @@ const ANSWER_LABEL: Partial<Record<keyof InterviewAnswers, string>> = {
   keepEvents: '歷史事件',
 };
 const VALUE_LABEL: Record<string, string> = {
-  romance: '三國演義', original: '原創世界', all: '全國', central: '中原', north: '河北', south: '荊揚', west: '西部', easy: '保守', normal: '普通', hard: '積極',
+  romance: '三國演義', history: '其他歷史背景', original: '原創世界', all: '全國', central: '中原', north: '河北', south: '荊揚', west: '西部', easy: '保守', normal: '普通', hard: '積極',
 };
 
 /** The answers so far, as label/value pairs for the summary at the top of step 1. */
@@ -243,6 +275,7 @@ export function answerSummary(p: RtkProject): Array<{ id: keyof InterviewAnswers
     if (id === 'playerFaction') value = v ? (p.scenario?.factions.find((f) => f.id === v)?.name ?? String(v)) : '觀戰';
     else if (id === 'lifespan') value = v ? '會老死' : '不會';
     else if (id === 'keepEvents') value = v ? '保留' : '不要';
+    else if (id === 'period' && !v) value = '由 AI 決定';
     else value = VALUE_LABEL[String(v)] ?? String(v);
     out.push({ id, label, value });
   }

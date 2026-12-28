@@ -66,12 +66,14 @@ export function sourceExcerpt(text: string | undefined, limit = SOURCE_LIMIT): {
 export function skeletonPrompt(a: InterviewAnswers): string {
   const src = sourceExcerpt(a.source);
   return [
-    `請設計一個三國戰略遊戲劇本：「${a.title ?? '群雄割據'}」。`,
-    `題材：${a.theme === 'original' ? '原創世界（虛構地名與人名，但風格像三國）' : '《三國演義》'}；地區：${a.region ?? '全國'}。`,
+    `請設計一個${a.theme === 'history' ? '歷史' : '三國'}戰略遊戲劇本：「${a.title ?? '群雄割據'}」。`,
+    a.theme === 'history'
+      ? `題材：${a.setting ?? '歷史'}${a.period ? `，從「${a.period}」開始` : ''}。一律使用真實的歷史人物、勢力與地名（中文常用譯名），不要改名、不要虛構，也不要套用三國的人名地名；startYear 與出生、死亡年都用西元；能力依史實表現評估。`
+      : `題材：${a.theme === 'original' ? '原創世界（虛構地名與人名，但風格像三國）' : '《三國演義》'}；地區：${a.region ?? '全國'}。`,
     `城市 ${a.cityCount ?? 10} 座、勢力 ${a.factionCount ?? 4} 個；每個勢力 3～6 名武將，另外 2～4 名在野武將。`,
     a.notes ? `使用者補充：${a.notes}` : '',
     src.text
-      ? `以下是使用者提供的原文${src.cut ? '（節錄開頭）' : ''}。請依原文決定開始年份、勢力與君主、各城歸屬、登場武將（能力依原文表現估計），並把原文裡的重要情節寫成 events（trigger 用 monthStart 指定年月，actions 用 log／joinFaction／independence／setRelation／transferCity／startDuel 等）：\n<<<原文\n${src.text}\n原文>>>`
+      ? `以下是使用者提供的參考資料${src.cut ? '（節錄開頭）' : ''}，請優先依資料決定開始年份、勢力與君主、各城歸屬、登場武將（能力依資料表現估計），並把裡面的重要情節寫成 events（trigger 用 monthStart 指定年月，actions 用 log／joinFaction／independence／setRelation／transferCity／startDuel 等）：\n<<<原文\n${src.text}\n原文>>>`
       : '',
     '輸出格式：',
     '{"startYear":194,',
@@ -148,7 +150,8 @@ function officerFromRaw(o: RawOfficer, i: number, startYear: number): { spec: Ca
 export function normalizeSkeleton(raw: unknown, a: InterviewAnswers): Pick<RtkProject, 'scenario' | 'roster' | 'positions'> {
   const r = (raw ?? {}) as { startYear?: unknown; factions?: unknown; cities?: RawCity[]; officers?: RawOfficer[]; events?: unknown };
   if (!Array.isArray(r.cities) || !Array.isArray(r.factions) || !Array.isArray(r.officers)) throw new Error('JSON 需要 factions、cities、officers 三個陣列');
-  const startYear = int(r.startYear, 100, 400, 194);
+  // Any era: 春秋 (-770) to modern times.
+  const startYear = int(r.startYear, -1000, 2100, 194);
   const cities = r.cities.map(cityFromRaw);
   const ids = new Set(cities.map((c) => c.id));
   for (const c of cities) c.adjacent = c.adjacent.filter((x) => ids.has(x) && x !== c.id);

@@ -15,7 +15,7 @@ import {
   validateProject,
   type RtkProject,
 } from '../src/rtk/studio/model.ts';
-import { aiExpand, aiSkeleton, applyPatch, describeSummary, extractJson, normalizeSkeleton } from '../src/rtk/studio/ai.ts';
+import { aiExpand, aiSkeleton, applyPatch, describeSummary, extractJson, normalizeSkeleton, skeletonPrompt } from '../src/rtk/studio/ai.ts';
 import { RTK194 } from '../src/rtk/scenarios/rtk194.ts';
 
 /** Answer every round-1 question with the given values (or the suggestion). */
@@ -263,5 +263,44 @@ describe('群雄劇本工坊儲存', () => {
     store.remove(p.id);
     expect(store.list()).toEqual([]);
     expect(store.load(p.id)).toBeNull();
+  });
+});
+
+describe('其他歷史背景', () => {
+  it('asks for the era and period, and the AI prompt asks for real names and dates', () => {
+    let p = newProject('h1');
+    p = answer(p, 'title', '信長崛起');
+    p = answer(p, 'theme', 'history');
+    const q = nextQuestions(p)[0];
+    expect(q.id).toBe('setting');
+    expect(q.allowText).toBe(true);
+    expect(q.options!.some((o) => o.value === '日本戰國時代')).toBe(true);
+    p = answer(p, 'setting', '日本戰國時代');
+    expect(nextQuestions(p)[0].id).toBe('period');
+    p = answer(p, 'period', '1560 年桶狹間之戰前');
+    expect(nextQuestions(p)[0].id).toBe('cityCount');
+    const prompt = skeletonPrompt({ ...p.answers, source: '織田信長，尾張大名。' });
+    expect(prompt).toContain('日本戰國時代');
+    expect(prompt).toContain('真實的歷史人物');
+    expect(prompt).toContain('桶狹間');
+    expect(prompt).toContain('織田信長');
+  });
+
+  it('keeps a 16th-century start year', () => {
+    const raw = {
+      startYear: 1560,
+      factions: [{ id: 'oda', name: '織田家', ruler: 'nobunaga' }, { id: 'imagawa', name: '今川家', ruler: 'yoshimoto' }],
+      cities: [
+        { id: 'kiyosu', name: '清洲', owner: 'oda', x: 40, y: 50, size: 2, adjacent: ['sunpu'] },
+        { id: 'sunpu', name: '駿府', owner: 'imagawa', x: 60, y: 55, size: 3, adjacent: ['kiyosu'] },
+      ],
+      officers: [
+        { id: 'nobunaga', name: '織田信長', lead: 90, war: 80, int: 95, pol: 90, cha: 95, born: 1534, death: 1582, faction: 'oda', city: 'kiyosu' },
+        { id: 'yoshimoto', name: '今川義元', lead: 80, war: 60, int: 80, pol: 85, cha: 80, born: 1519, death: 1560, faction: 'imagawa', city: 'sunpu' },
+      ],
+    };
+    const built = normalizeSkeleton(raw, { title: '信長', theme: 'history', setting: '日本戰國時代' });
+    expect(built.scenario!.startYear).toBe(1560);
+    expect(built.scenario!.officers.find((o) => o.id === 'nobunaga')!.born).toBe(1534);
   });
 });

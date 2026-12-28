@@ -5,6 +5,8 @@ import { exportGameHtml } from '../../shared/exportGame.ts';
  * then the selected item's form), right = live map and problem list.
  * Step 1 asks questions to build a skeleton; every later step expands it.
  */
+import { type CsKbBrief, fetchCsContext, fetchCsKbs } from '../../studio/integrations.ts';
+import { loadServiceEndpoints } from '../../studio/services.ts';
 import { DEFAULT_TACTICS, DEFAULT_TERRAINS, DEFAULT_UNIT_TYPES, simulateDuels, simulateMatchup } from '@battle-forge/rtk-rules';
 import type { CampaignRules, CampaignScenarioSpec, DuelOdds, MatchupResult } from '@battle-forge/rtk-rules';
 import { RTK194 } from '../scenarios/rtk194.ts';
@@ -174,6 +176,41 @@ function stepHeader() {
     ${next ? `<button data-step="${next.id}" ${canNext ? '' : 'disabled'} class="${step === 'interview' && interviewRound(project) === 'done' ? 'primary' : ''}">${next.title} →</button>` : ''}</div>`;
 }
 
+// ---------------- 參考資料（知識庫・本機檔案・原文） ----------------
+
+const endpoints = loadServiceEndpoints();
+let csKbs: CsKbBrief[] | null = null;
+let csKb = '';
+let csNote = '';
+
+/** Reference material for the AI writer: a Chat Studio knowledge base, a local text file, or pasted text. */
+function referenceBox(): string {
+  const kbRow =
+    csKbs === null
+      ? `<button data-action="cs-connect">連線 CS 知識庫</button><span class="muted">從 Chat Studio（${esc(endpoints.csUrl)}）讀資料</span>`
+      : csKbs.length
+        ? `<select id="cs-kb">${opt('', '全部知識庫', csKb)}${csKbs.map((k) => opt(k.id, k.name, csKb)).join('')}</select>
+           <input id="cs-query" placeholder="要查什麼？例如：織田信長 家臣 1560" style="flex:1;min-width:160px" />
+           <button data-action="cs-load">載入</button>`
+        : '<span class="muted">CS 知識庫沒有回應或是空的，可以改用本機檔案或直接貼上。</span>';
+  return `<div class="ref"><div class="muted" style="margin-top:12px">參考資料（選填，AI 會優先照這裡寫；最多讀 ${SOURCE_LIMIT} 字）</div>
+    <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px">${kbRow}
+      <button data-action="ref-file">讀本機檔案（.txt／.md）</button><input id="ref-file" type="file" accept=".txt,.md,.markdown,text/plain" hidden /></div>
+    ${csNote ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(csNote)}</div>` : ''}
+    <textarea id="source" rows="6" style="margin-top:6px;width:100%" placeholder="也可以直接貼上史料、演義原文或小說章節">${esc(project.answers.source ?? '')}</textarea></div>`;
+}
+
+/** Append text to the reference box, keeping what the user already pasted. */
+function addReference(text: string, from: string) {
+  const box = document.querySelector<HTMLTextAreaElement>('#source');
+  const cur = box?.value.trim() ?? project.answers.source ?? '';
+  const next = `${cur ? `${cur}\n\n` : ''}【${from}】\n${text.trim()}`;
+  project = { ...project, answers: { ...project.answers, source: next } };
+  if (box) box.value = next;
+  csNote = `已加入「${from}」（${text.trim().length} 字，合計 ${next.length} 字${next.length > SOURCE_LIMIT ? `，AI 只會讀前 ${SOURCE_LIMIT} 字` : ''}）`;
+  render();
+}
+
 function renderInterview(): string {
   // Answers stay as a compact summary at the top; the question being asked is always the last card.
   const answers = answerSummary(project);
@@ -190,23 +227,29 @@ function renderInterview(): string {
   else if (qs.length) {
     const q = qs[0];
     let input = '';
-    if (q.kind === 'choice') input = `<div class="opts">${q.options!.map((o) => `<button data-answer="${esc(o.value)}">${esc(o.label)}${o.hint ? `<small>${esc(o.hint)}</small>` : ''}</button>`).join('')}</div>`;
+    if (q.kind === 'choice')
+      input = `<div class="opts">${q.options!.map((o) => `<button data-answer="${esc(o.value)}">${esc(o.label)}${o.hint ? `<small>${esc(o.hint)}</small>` : ''}</button>`).join('')}</div>${
+        q.allowText ? `<form class="row" data-form="answer" style="margin-top:8px"><input name="v" type="text" style="flex:1" placeholder="或自己輸入…" required /><button>確定</button></form>` : ''
+      }`;
     else if (q.kind === 'toggle') input = `<div class="row"><button class="primary" data-answer="true">是</button><button data-answer="false">否</button></div>`;
     else
-      input = `<form class="row" data-form="answer"><input name="v" ${q.kind === 'number' ? `type="number" min="${q.min}" max="${q.max}"` : 'type="text" style="flex:1"'} value="${esc(q.suggest ?? '')}" placeholder="${esc(q.placeholder ?? '')}" required autofocus /><button class="primary">確定</button></form>`;
+      input = `<form class="row" data-form="answer"><input name="v" ${q.kind === 'number' ? `type="number" min="${q.min}" max="${q.max}"` : 'type="text" style="flex:1"'} value="${esc(q.suggest ?? '')}" placeholder="${esc(q.placeholder ?? '')}" ${q.suggest === '' ? '' : 'required'} autofocus /><button class="primary">確定</button></form>`;
     card = `<div class="box ask"><div class="q">${esc(q.text)}</div>${input}
       <div class="row muted" style="margin-top:10px;font-size:12px">第 ${round} 輪問題 · 答錯了可以按上方「↶ 復原」</div></div>`;
   } else if (round === 1) {
-    const original = project.answers.theme === 'original';
+    const a = project.answers;
+    const original = a.theme === 'original';
+    const history = a.theme === 'history';
+    // Real history outside the built-in 194 data can only be written by the AI.
+    const offlineHint = history ? '這個時代沒有內建資料，需要 AI' : original ? '隨機產生城市與人名，離線可用' : '從 194 年資料取出你選的地區';
     card = `<div class="box ask"><div class="q">問題都回答完了。要怎麼建立劇本骨架？</div>
       <div class="opts">
-        <button data-build="offline" class="${original && llm ? '' : 'primary'}">用內建產生器<small>${original ? '隨機產生城市與人名，離線可用' : '從 194 年資料取出你選的地區'}</small></button>
-        <button data-build="ai" ${llm ? '' : 'disabled'} class="${original && llm ? 'primary' : ''}">請 AI 設計<small>${llm ? `用 ${esc(llmName)}，會檢查並自動修正最多 3 次` : '需要啟動 Battle Forge 伺服器並設定 AI'}</small></button>
+        <button data-build="offline" ${history ? 'disabled' : ''} class="${(original || history) && llm ? '' : 'primary'}">用內建產生器<small>${offlineHint}</small></button>
+        <button data-build="ai" ${llm ? '' : 'disabled'} class="${(original || history) && llm ? 'primary' : ''}">請 AI 設計<small>${llm ? `用 ${esc(llmName)}，會檢查並自動修正最多 3 次` : '需要啟動 Battle Forge 伺服器並設定 AI'}</small></button>
       </div>
       <label class="muted" style="display:block;margin-top:10px">給 AI 的補充說明（選填）
-        <textarea id="notes" rows="2" placeholder="例如：以荊州為舞台，加入幾位原創女將">${esc(project.answers.notes ?? '')}</textarea></label>
-      <label class="muted" style="display:block;margin-top:10px">貼上演義原文或小說章節（選填，給 AI 依原文建立勢力、武將與歷史事件；最多讀 ${SOURCE_LIMIT} 字）
-        <textarea id="source" rows="6" placeholder="例如：第十一回　劉皇叔北海救孔融　呂溫侯濮陽破曹操……">${esc(project.answers.source ?? '')}</textarea></label>
+        <textarea id="notes" rows="2" placeholder="${history ? '例如：玩家扮演織田家，要有桶狹間之戰與上洛事件' : '例如：以荊州為舞台，加入幾位原創女將'}">${esc(a.notes ?? '')}</textarea></label>
+      ${referenceBox()}
       ${aiError ? `<div class="err" style="margin-top:6px">${esc(aiError)}</div>` : ''}</div>`;
   } else {
     const s = sc()!;
@@ -809,6 +852,33 @@ function onClick(ev: MouseEvent) {
     case 'duel-odds':
       tool.duel = simulateDuels(tool.duelA, tool.duelB, 1000, 1);
       return render();
+    case 'cs-connect':
+      csNote = '連線中…';
+      render();
+      void fetchCsKbs(endpoints.csUrl).then((r) => {
+        csKbs = r.online ? r.kbs : [];
+        csNote = r.online ? `已連線，${r.kbs.length} 個知識庫` : `CS 沒有回應${r.error ? `：${r.error}` : ''}`;
+        render();
+      });
+      return;
+    case 'cs-load': {
+      csKb = document.querySelector<HTMLSelectElement>('#cs-kb')?.value ?? '';
+      const q = document.querySelector<HTMLInputElement>('#cs-query')?.value.trim() ?? '';
+      const kbName = csKbs?.find((k) => k.id === csKb)?.name ?? '全部知識庫';
+      csNote = '讀取中…';
+      render();
+      void fetchCsContext(endpoints.csUrl, q || project.answers.setting || project.name, csKb).then((r) => {
+        if (!r.ok || !r.context.trim()) {
+          csNote = `沒有讀到內容${r.error ? `：${r.error}` : ''}`;
+          return render();
+        }
+        addReference(r.context, `CS 知識庫・${kbName}${q ? `：${q}` : ''}`);
+      });
+      return;
+    }
+    case 'ref-file':
+      document.querySelector<HTMLInputElement>('#ref-file')?.click();
+      return;
     case 'sim':
       busy = 'sim';
       render();
@@ -843,6 +913,12 @@ function onClick(ev: MouseEvent) {
 /** Form fields commit on change (blur / Enter), so typing never loses focus. */
 function onChange(ev: Event) {
   const el = ev.target as HTMLInputElement | HTMLSelectElement;
+  if (el.id === 'ref-file') {
+    const f = (el as HTMLInputElement).files?.[0];
+    (el as HTMLInputElement).value = '';
+    if (f) void f.text().then((t) => addReference(t.slice(0, SOURCE_LIMIT * 2), `本機檔案・${f.name}`));
+    return;
+  }
   if (el.dataset.tool) {
     const [k, f] = el.dataset.tool.split('.') as [keyof typeof tool, string | undefined];
     if (f) {
