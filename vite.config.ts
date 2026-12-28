@@ -14,6 +14,7 @@ export default defineConfig({
         studio: resolve(__dirname, 'studio.html'),
         hexlab: resolve(__dirname, 'hexlab.html'),
         campaignlab: resolve(__dirname, 'campaignlab.html'),
+        rtkStudio: resolve(__dirname, 'rtk-studio.html'),
       },
     },
   },

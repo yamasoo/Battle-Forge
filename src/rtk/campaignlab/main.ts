@@ -5,6 +5,8 @@ import {
   type CampaignCommand,
   type CampaignCommandKind,
   type CampaignOfficer,
+  type CampaignRules,
+  type FactionAiOptions,
   type CampaignScenarioSpec,
   DEFAULT_TACTICS,
   DEFAULT_TERRAINS,
@@ -14,23 +16,42 @@ import {
   runAiMonth,
 } from '@battle-forge/rtk-rules';
 import { RTK194, RTK194_CITY_POS, RTK194_OFFICERS } from '../scenarios/rtk194.ts';
+import { PLAYTEST_KEY, type PlaytestBundle } from '../studio/model.ts';
 import { CAMPAIGN_194, CAMPAIGN_DATA, CITY_POS } from './scenario.ts';
 
 interface LabScenario {
   spec: CampaignScenarioSpec;
   data: RtkData;
   pos: Record<string, { x: number; y: number }>;
+  rules?: Partial<CampaignRules>;
+  ai?: FactionAiOptions;
 }
 const SCENARIOS: LabScenario[] = [
   { spec: RTK194, data: { terrains: DEFAULT_TERRAINS, unitTypes: DEFAULT_UNIT_TYPES, tactics: DEFAULT_TACTICS, officers: RTK194_OFFICERS }, pos: RTK194_CITY_POS },
   { spec: CAMPAIGN_194, data: CAMPAIGN_DATA, pos: CITY_POS },
 ];
+/** 三國工坊「試玩」hands its project over through localStorage and ?custom=1. */
+function customScenario(): LabScenario | null {
+  if (!new URLSearchParams(location.search).has('custom')) return null;
+  try {
+    const b = JSON.parse(localStorage.getItem(PLAYTEST_KEY) ?? 'null') as PlaytestBundle | null;
+    if (!b?.spec) return null;
+    const data = { terrains: DEFAULT_TERRAINS, unitTypes: DEFAULT_UNIT_TYPES, tactics: DEFAULT_TACTICS, officers: b.roster };
+    createCampaignState(b.spec, data);
+    return { spec: { ...b.spec, name: `【工坊】${b.name}` }, data, pos: b.positions, rules: b.rules, ai: b.ai };
+  } catch (err) {
+    console.warn('custom scenario failed to load', err);
+    return null;
+  }
+}
+const custom = customScenario();
+if (custom) SCENARIOS.unshift(custom);
 let scenarioIndex = 0;
 let playAs = SCENARIOS[0].spec.playerFaction;
 const pos = () => SCENARIOS[scenarioIndex].pos;
 function newEngine() {
   const sc = SCENARIOS[scenarioIndex];
-  return new CampaignEngine(createCampaignState({ ...sc.spec, playerFaction: playAs }, sc.data), sc.data);
+  return new CampaignEngine(createCampaignState({ ...sc.spec, playerFaction: playAs }, sc.data), sc.data, { rules: sc.rules });
 }
 /** Headlines worth showing from computer turns; routine domestic work stays out of the log. */
 const NEWS = /攻下|進攻|佔領|被俘|病逝|繼承|滅亡|自立|稱帝|離開|加入|出山|投奔|投效|同盟|停戰|反目|勸降|水災|疫病|逃亡|斷交|借兵/;
@@ -368,7 +389,7 @@ function restart() {
 function advance(months: number) {
   for (let i = 0; i < months && !engine.state.outcome; i++) {
     const before = engine.state.log.length;
-    runAiMonth(engine);
+    runAiMonth(engine, SCENARIOS[scenarioIndex].ai);
     const lines = engine.state.log.slice(before);
     news.push(...lines.filter((l) => NEWS.test(l)));
   }

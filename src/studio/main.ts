@@ -506,7 +506,25 @@ function bootstrapStudio(): void {
 
   const shell = mountStudioShell({
     root,
-    navHead: h('div', { className: 'field' }, h('label', null, '獨立專案管理'), domainSelect, projectActionsRow, newProjFormBox),
+    navHead: h(
+      'div',
+      { className: 'field' },
+      h('label', null, '獨立專案管理'),
+      domainSelect,
+      projectActionsRow,
+      newProjFormBox,
+      // 三國戰略劇本有自己的資料格式與流程，放在獨立頁面，不與戰術／大戰略專案混在一起。
+      h(
+        'a',
+        {
+          href: './rtk-studio.html',
+          className: 'btn btn-sm',
+          style: { display: 'block', marginTop: '8px', textAlign: 'center', textDecoration: 'none' },
+          title: '三國線（城市、武將、事件）劇本在獨立的三國工坊製作，資料與這裡的專案分開存放',
+        },
+        '🏯 三國工坊（三國戰略劇本）→',
+      ),
+    ),
     navGroups,
     navFoot,
     topRight: h(
