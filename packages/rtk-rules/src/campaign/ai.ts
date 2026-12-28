@@ -215,13 +215,21 @@ function diplomacy(e: CampaignEngine, faction: string) {
   tryDo(e, { kind: 'truce', city: capital.id, officer: doer.id, faction: strongest });
 }
 
-/** Every computer faction acts, in a fixed order, then the month ends. */
-export function runAiMonth(e: CampaignEngine, opts?: FactionAiOptions, includePlayer = false): void {
+/** Every computer faction acts, in a fixed order (the month does not end). */
+export function runAiFactions(e: CampaignEngine, opts?: FactionAiOptions, includePlayer = false): void {
   const order = Object.keys(e.state.factions).sort();
   for (const id of order) {
     if (e.state.outcome) return;
     if (!includePlayer && id === e.state.playerFaction) continue;
     runFactionAi(e, id, opts);
   }
-  if (!e.state.outcome) e.dispatch({ kind: 'endMonth' });
+}
+
+/**
+ * Every computer faction acts, then the month ends. If computer armies are
+ * marching on the player (manual battles), the month waits for those fights.
+ */
+export function runAiMonth(e: CampaignEngine, opts?: FactionAiOptions, includePlayer = false): void {
+  runAiFactions(e, opts, includePlayer);
+  if (!e.state.outcome && !e.pendingBattles().length) e.dispatch({ kind: 'endMonth' });
 }

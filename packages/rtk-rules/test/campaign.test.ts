@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CampaignEngine,
+  type CampaignCommand,
   type CampaignScenarioSpec,
   type CampaignState,
   DEFAULT_TACTICS,
@@ -8,6 +9,10 @@ import {
   DEFAULT_UNIT_TYPES,
   type RtkData,
   autoResolveBattle,
+  buildCampaignBattle,
+  finishBattleByAi,
+  runAiFactions,
+  runAiPhase,
   createCampaignState,
   isHostile,
   runAiMonth,
@@ -450,5 +455,87 @@ describe('faction AI', () => {
     for (let m = 0; m < 5; m++) runAiMonth(e, undefined, true);
     expect(e.state.battles.filter((b) => (b.attacker === 'a' && b.defender === 'b') || (b.attacker === 'b' && b.defender === 'a'))).toEqual([]);
     expect(isHostile(e, 'a', 'b')).toBe(false);
+  });
+});
+
+describe('battles fought by hand', () => {
+  const manual = (over: Partial<CampaignScenarioSpec> = {}) => {
+    const init = createCampaignState(scenario(over), DATA);
+    return { init, e: new CampaignEngine(init, DATA, { manualBattles: true }) };
+  };
+  const marchEast: CampaignCommand = { kind: 'march', city: 'home', officers: ['gen_a', 'lord_a'], target: 'east', troops: 7000, food: 5000 };
+
+  it('a player march waits as a pending battle and holds the month', () => {
+    const { e } = manual();
+    expect(e.dispatch(marchEast).ok).toBe(true);
+    expect(e.city('home').troops).toBe(1000);
+    expect(e.pendingBattles()).toHaveLength(1);
+    expect(e.city('east').owner).toBe('b');
+    expect(e.dispatch({ kind: 'endMonth' })).toMatchObject({ ok: false });
+    const input = e.pendingBattleInput(1)!;
+    expect(input.attacker.officers.map((o) => o.id)).toEqual(['gen_a', 'lord_a']);
+    expect(input.defender!.officers[0].id).toBe('lord_b');
+  });
+
+  it('fighting with the field log settles the march and replays exactly', () => {
+    const { init, e } = manual();
+    e.dispatch(marchEast);
+    const b = buildCampaignBattle(e.pendingBattleInput(1)!, DATA);
+    // The "player" plays the attacker with the computer's moves; the defender is the computer too.
+    let guard = 0;
+    while (!b.engine.state.outcome && guard++ < 120) runAiPhase(b.ctx, b.engine);
+    expect(b.engine.state.outcome).not.toBeNull();
+    expect(e.dispatch({ kind: 'fight', battle: 1, log: b.engine.log }).ok).toBe(true);
+    expect(e.pendingBattles()).toHaveLength(0);
+    const rep = e.state.battles.at(-1)!;
+    expect(rep.winner).toBe(b.engine.state.outcome!.winner === 'attacker' ? 'a' : 'b');
+    expect(e.dispatch({ kind: 'endMonth' }).ok).toBe(true);
+    const again = CampaignEngine.replay(init, DATA, e.log, { manualBattles: true });
+    expect(again.state).toEqual(e.state);
+  });
+
+  it('an empty log lets the computer fight it; a log that does not fit is refused', () => {
+    const { e } = manual();
+    e.dispatch(marchEast);
+    expect(e.dispatch({ kind: 'fight', battle: 1, log: [{ kind: 'move', unitId: 'nobody', to: '0,0' }] })).toMatchObject({ ok: false });
+    expect(e.dispatch({ kind: 'fight', battle: 1, log: [] }).ok).toBe(true);
+    expect(e.state.battles.at(-1)!.days).toBeGreaterThan(0);
+  });
+
+  it('a half-played battle is finished by the computer', () => {
+    const { e } = manual();
+    e.dispatch(marchEast);
+    const b = buildCampaignBattle(e.pendingBattleInput(1)!, DATA);
+    runAiPhase(b.ctx, b.engine);
+    expect(b.engine.state.outcome).toBeNull();
+    expect(e.dispatch({ kind: 'fight', battle: 1, log: b.engine.log }).ok).toBe(true);
+    finishBattleByAi(b);
+    expect(e.state.battles.at(-1)!.winner).toBe(b.engine.state.outcome!.winner === 'attacker' ? 'a' : 'b');
+  });
+
+  it('computer armies marching on the player wait for the player too', () => {
+    const { e } = manual({
+      playerFaction: 'b',
+      cities: [
+        city('home', '本城', ['east', 'empty'], 'a', { troops: 20000 }),
+        city('east', '東城', ['far'], 'b', { troops: 1500 }),
+        city('far', '遠城', [], 'c'),
+        city('empty', '空城', [], null, { troops: 0 }),
+      ],
+    });
+    runAiFactions(e);
+    const p = e.pendingBattles().find((x) => x.target === 'east');
+    expect(['a', 'c']).toContain(p?.attacker);
+    runAiMonth(e);
+    expect(e.state.month).toBe(1);
+    for (const x of e.pendingBattles()) expect(e.dispatch({ kind: 'fight', battle: x.id, log: [] }).ok).toBe(true);
+    expect(e.dispatch({ kind: 'endMonth' }).ok).toBe(true);
+  });
+
+  it('computer-only marches still resolve at once', () => {
+    const { e } = manual({ playerFaction: 'c' });
+    e.dispatch(marchEast);
+    expect(e.pendingBattles()).toHaveLength(0);
+    expect(e.state.battles.at(-1)!.days).toBeGreaterThan(0);
   });
 });

@@ -48,6 +48,10 @@
       .big { font-size: 20px; color: #ffd24a; }
       #log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 260px; overflow: auto; }
       #log li + li { border-top: 1px solid #33353d; }
+      #battle-layer { position: fixed; inset: 0; background: #1e1f24; overflow: auto; z-index: 20; padding: 12px 20px; }
+      #battle-layer[hidden] { display: none; }
+      .battle-head { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #33353d; font-size: 15px; }
+      #battle-result:empty { display: none; }
     </style>
   </head>
   <body>
@@ -55,6 +59,7 @@
       <h1>Campaign Lab · 三國內政試玩</h1>
       <select id="scenario"></select>
       <select id="faction"></select>
+      <label class="check" title="變更後會重新開始"><input type="checkbox" id="manual" checked />親自指揮戰鬥</label>
       <div id="head"></div>
       <button id="end-month">結束本月</button>
       <button id="year">快轉一年</button>
@@ -71,6 +76,10 @@
         <div class="card" id="officers"></div>
       </div>
     </main>
+    <div id="battle-layer" hidden>
+      <div class="battle-head"><div id="battle-title"></div><div id="battle-result"></div></div>
+      <div id="battle-root"></div>
+    </div>
     <script type="module" src="./src/rtk/campaignlab/main.ts"></script>
   </body>
 </html>

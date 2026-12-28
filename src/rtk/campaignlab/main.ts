@@ -12,9 +12,13 @@ import {
   DEFAULT_TERRAINS,
   DEFAULT_UNIT_TYPES,
   type RtkData,
+  type PendingBattle,
+  buildCampaignBattle,
   createCampaignState,
-  runAiMonth,
+  finishBattleByAi,
+  runAiFactions,
 } from '@battle-forge/rtk-rules';
+import { type FieldView, OUTCOME_REASON, mountFieldView } from '../fieldview/view.ts';
 import { RTK194, RTK194_CITY_POS, RTK194_OFFICERS } from '../scenarios/rtk194.ts';
 import { PLAYTEST_KEY, type PlaytestBundle } from '../studio/model.ts';
 import { CAMPAIGN_194, CAMPAIGN_DATA, CITY_POS } from './scenario.ts';
@@ -47,11 +51,13 @@ function customScenario(): LabScenario | null {
 const custom = customScenario();
 if (custom) SCENARIOS.unshift(custom);
 let scenarioIndex = 0;
+/** 「親自指揮戰鬥」: battles the player takes part in open on the hex map. */
+const manualBattles = () => document.querySelector<HTMLInputElement>('#manual')?.checked ?? true;
 let playAs = SCENARIOS[0].spec.playerFaction;
 const pos = () => SCENARIOS[scenarioIndex].pos;
 function newEngine() {
   const sc = SCENARIOS[scenarioIndex];
-  return new CampaignEngine(createCampaignState({ ...sc.spec, playerFaction: playAs }, sc.data), sc.data, { rules: sc.rules });
+  return new CampaignEngine(createCampaignState({ ...sc.spec, playerFaction: playAs }, sc.data), sc.data, { rules: sc.rules, manualBattles: manualBattles() });
 }
 /** Headlines worth showing from computer turns; routine domestic work stays out of the log. */
 const NEWS = /攻下|進攻|佔領|被俘|病逝|繼承|滅亡|自立|稱帝|離開|加入|出山|投奔|投效|同盟|停戰|反目|勸降|水災|疫病|逃亡|斷交|借兵/;
@@ -249,6 +255,7 @@ function commandForm(): string {
     case 'rivalry':
       return officerSelect('officer', ready) + factionSelect('faction', '挑撥') + factionSelect('against', '對付');
     case 'endMonth':
+    case 'fight':
       return '';
   }
 }
@@ -345,6 +352,10 @@ function submit(f: FormData) {
   if (r.ok) news.push(...engine.state.log.slice(before));
   if (r.ok && cmd.kind === 'march' && engine.city(cmd.target).owner === me()) selectedCity = cmd.target;
   render();
+  if (r.ok && engine.pendingBattles().length) fightPending(() => {
+    if (cmd.kind === 'march' && engine.city(cmd.target).owner === me()) selectedCity = cmd.target;
+    render();
+  });
 }
 
 function renderHead() {
@@ -378,6 +389,11 @@ function render() {
 }
 
 function restart() {
+  view?.destroy();
+  view = null;
+  layer.hidden = true;
+  monthsLeft = 0;
+  aiMoved = false;
   engine = newEngine();
   selectedCity = engine.citiesOf(me())[0]?.id ?? Object.keys(engine.state.cities)[0];
   message = '';
@@ -385,16 +401,97 @@ function restart() {
   render();
 }
 
-/** Computer factions take their turns, then the month ends. */
+/** Months still to play from 「結束本月」/「快轉一年」, and whether the computer already moved this month. */
+let monthsLeft = 0;
+let aiMoved = false;
+
+/** Computer factions take their turns, the player fights any battles they started, then the month ends. */
 function advance(months: number) {
-  for (let i = 0; i < months && !engine.state.outcome; i++) {
+  if (battleOpen()) return;
+  monthsLeft = months;
+  stepMonths();
+}
+
+function stepMonths() {
+  const sc = SCENARIOS[scenarioIndex];
+  while (monthsLeft > 0 && !engine.state.outcome) {
+    if (!aiMoved) {
+      const before = engine.state.log.length;
+      runAiFactions(engine, sc.ai);
+      aiMoved = true;
+      news.push(...engine.state.log.slice(before).filter((l) => NEWS.test(l)));
+    }
+    if (engine.pendingBattles().length) {
+      render();
+      return fightPending(stepMonths);
+    }
+    if (engine.state.outcome) break;
     const before = engine.state.log.length;
-    runAiMonth(engine, SCENARIOS[scenarioIndex].ai);
-    const lines = engine.state.log.slice(before);
-    news.push(...lines.filter((l) => NEWS.test(l)));
+    engine.dispatch({ kind: 'endMonth' });
+    news.push(...engine.state.log.slice(before).filter((l) => NEWS.test(l)));
+    aiMoved = false;
+    monthsLeft--;
   }
+  monthsLeft = 0;
   message = '';
   render();
+}
+
+// ---- Battles on the hex map ----
+const layer = $<HTMLDivElement>('#battle-layer');
+const battleRoot = $<HTMLDivElement>('#battle-root');
+const battleTitle = $<HTMLDivElement>('#battle-title');
+const battleResult = $<HTMLDivElement>('#battle-result');
+let view: FieldView | null = null;
+const battleOpen = () => !layer.hidden;
+
+/** Fight every pending battle in turn, then call `done`. */
+function fightPending(done: () => void) {
+  const p = engine.pendingBattles()[0];
+  if (!p) return done();
+  const input = engine.pendingBattleInput(p.id);
+  if (!input) {
+    // The march no longer leads to a fight (the city emptied or changed hands): settle it at once.
+    settle(p, []);
+    return fightPending(done);
+  }
+  const battle = buildCampaignBattle(input, engine.data);
+  const human = p.attacker === me() ? 'attacker' : 'defender';
+  const army = (f: string) => { const n = factionName(f); return n.endsWith("軍") ? n : `${n}軍`; };
+  const names = { attacker: army(p.attacker), defender: army(input.defender!.faction) };
+  const target = engine.city(p.target);
+  battleTitle.innerHTML = `<b>${esc(target.name)}之戰</b>　${esc(names.attacker)}進攻 ${esc(names.defender)}　<span class="muted">你指揮${human === 'attacker' ? '攻方' : '守方'}${input.defense > 0 ? '・攻城戰' : '・野戰'}</span>`;
+  battleResult.innerHTML = '';
+  layer.hidden = false;
+  view = mountFieldView(battleRoot, {
+    battle,
+    human,
+    sideNames: names,
+    extraButtons: [{ id: 'auto', label: '交給電腦打完', onClick: () => {
+      finishBattleByAi(battle);
+      view?.draw();
+    } }],
+    onOutcome: (b) => {
+      const o = b.engine.state.outcome!;
+      const won = o.winner === human;
+      battleResult.innerHTML = `<span class="big">${won ? '勝利' : '敗北'}</span>　${esc(OUTCOME_REASON[o.reason] ?? o.reason)}　<button id="battle-back">返回大地圖</button>`;
+      $('#battle-back').addEventListener('click', () => {
+        settle(p, b.engine.log);
+        view?.destroy();
+        view = null;
+        layer.hidden = true;
+        fightPending(done);
+      });
+    },
+  });
+}
+
+function settle(p: PendingBattle, log: unknown[]) {
+  const before = engine.state.log.length;
+  const r = engine.dispatch({ kind: 'fight', battle: p.id, log });
+  // A log that no longer fits (should not happen) falls back to the computer fighting it.
+  if (!r.ok) engine.dispatch({ kind: 'fight', battle: p.id, log: [] });
+  news.push(...engine.state.log.slice(before));
 }
 
 $('#end-month').addEventListener('click', () => advance(1));
@@ -415,6 +512,7 @@ scenarioSel.addEventListener('change', () => {
   fillFactions();
   restart();
 });
+$<HTMLInputElement>('#manual').addEventListener('change', restart);
 factionSel.addEventListener('change', () => {
   playAs = factionSel.value;
   restart();

@@ -82,6 +82,18 @@ export interface CampaignBattleReport {
   days: number;
 }
 
+/** A march that has set out and is waiting to be fought by hand. */
+export interface PendingBattle {
+  id: number;
+  from: string;
+  target: string;
+  attacker: string;
+  officers: string[];
+  troops: number;
+  food: number;
+  training: number;
+}
+
 export interface CampaignState {
   year: number;
   month: number;
@@ -96,6 +108,11 @@ export interface CampaignState {
   /** Scenario events and their progress (fired ids and flags). */
   eventSpecs: EventSpec[];
   events: { flags: string[]; fired: string[] };
+  /**
+   * Marches the player takes part in (attacking or defending) wait here until
+   * the player fights them on the hex map with a `fight` command.
+   */
+  pendingBattles?: PendingBattle[];
   /** Set when the game is decided. */
   outcome: { winner: string | null; reason: 'unified' | 'player_destroyed' } | null;
 }
@@ -154,7 +171,9 @@ export type CampaignCommand =
   | { kind: 'sowDiscord'; city: string; officer: string; target: string }
   | { kind: 'incite'; city: string; officer: string; target: string }
   | { kind: 'rivalry'; city: string; officer: string; faction: string; against: string }
-  | { kind: 'endMonth' };
+  | { kind: 'endMonth' }
+  /** Fight a pending battle; `log` is the field battle's command log (empty = let the computer fight it). */
+  | { kind: 'fight'; battle: number; log: unknown[] };
 
 export type CampaignCommandKind = CampaignCommand['kind'];
 
@@ -191,6 +210,7 @@ export const COMMAND_NAMES: Record<CampaignCommandKind, string> = {
   incite: '煽動',
   rivalry: '二虎競食',
   endMonth: '結束本月',
+  fight: '開戰',
 };
 
 /** Scenario JSON: what an editor or AI writer produces. */

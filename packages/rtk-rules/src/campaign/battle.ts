@@ -1,6 +1,7 @@
 import { offsetToAxial, toTuple } from '@battle-forge/hexgrid';
 import { runAiPhase } from '../ai.ts';
-import { createFieldBattle, isActive } from '../field.ts';
+import { type FieldBattle, createFieldBattle, isActive } from '../field.ts';
+import type { Command } from '@battle-forge/turnkit';
 import type { FieldScenarioSpec, FieldUnitSpec, RtkData } from '../types.ts';
 import type { CampaignOfficer } from './types.ts';
 
@@ -38,6 +39,9 @@ export interface CampaignBattleResult {
  * the inputs and outputs stay the same.
  */
 export type BattleResolver = (input: CampaignBattleInput, data: RtkData) => CampaignBattleResult;
+
+/** Field side names used by campaign battles. */
+export type CampaignSide = 'attacker' | 'defender';
 
 const at = (c: number, r: number) => toTuple(offsetToAxial(c, r));
 
@@ -89,7 +93,11 @@ export function splitTroops(officers: CampaignOfficer[], troops: number): number
   return parts;
 }
 
-export const autoResolveBattle: BattleResolver = (input, data) => {
+/**
+ * Build the hex battle a campaign march turns into. The same input always gives
+ * the same battle, so a battle played by hand can be replayed from its command log.
+ */
+export function buildCampaignBattle(input: CampaignBattleInput, data: RtkData): FieldBattle {
   const siege = input.defense > 0 && !!input.defender;
   const rows = siege ? SIEGE_ROWS : FIELD_ROWS;
   const map = { id: `battle_${input.seed}`, name: input.cityName, cols: rows[0].length, rows: rows.length, tiles: rows.flatMap((r) => [...r].map((c) => CODE[c])) };
@@ -129,10 +137,19 @@ export const autoResolveBattle: BattleResolver = (input, data) => {
     castle: siege ? at(11, 4) : undefined,
     seed: input.seed,
   };
-  const b = createFieldBattle(scenario, { ...data, officers }, {}, input.seed);
+  return createFieldBattle(scenario, { ...data, officers }, {}, input.seed);
+}
+
+/** Let the computer play every remaining phase until the battle is decided. */
+export function finishBattleByAi(b: FieldBattle, maxPhases = 120): void {
   let guard = 0;
-  while (!b.engine.state.outcome && guard++ < 80) runAiPhase(b.ctx, b.engine);
+  while (!b.engine.state.outcome && guard++ < maxPhases) runAiPhase(b.ctx, b.engine);
+}
+
+/** Read a finished (or abandoned) field battle back into campaign terms. */
+export function summarizeCampaignBattle(b: FieldBattle): CampaignBattleResult {
   const s = b.engine.state;
+  const siege = Object.keys(s.extra.gates).length > 0;
   const troopsLeft: Record<string, number> = {};
   const fates: CampaignBattleResult['fates'] = {};
   for (const u of s.units) {
@@ -147,4 +164,24 @@ export const autoResolveBattle: BattleResolver = (input, data) => {
     days: s.turn,
     gateBroken: siege ? gate === 0 : false,
   };
+}
+
+/**
+ * Replay a hand-played battle: the player's recorded field commands first,
+ * then the computer finishes whatever is left. Returns null if the log does not fit.
+ */
+export function replayCampaignBattle(input: CampaignBattleInput, data: RtkData, log: readonly Command[]): CampaignBattleResult | null {
+  const b = buildCampaignBattle(input, data);
+  for (const c of log) {
+    if (b.engine.state.outcome) break;
+    if (!b.engine.dispatch(c).ok) return null;
+  }
+  finishBattleByAi(b);
+  return summarizeCampaignBattle(b);
+}
+
+export const autoResolveBattle: BattleResolver = (input, data) => {
+  const b = buildCampaignBattle(input, data);
+  finishBattleByAi(b, 80);
+  return summarizeCampaignBattle(b);
 };

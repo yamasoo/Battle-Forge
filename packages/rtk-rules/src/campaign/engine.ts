@@ -1,7 +1,7 @@
 import { type EventAction, EventRunner, type EventSignal, type EventTrigger, matchParams, validateEvents } from '@battle-forge/eventkit';
 import { TurnRng } from '@battle-forge/turnkit';
 import type { RtkData } from '../types.ts';
-import { type BattleResolver, autoResolveBattle } from './battle.ts';
+import { type BattleResolver, type CampaignBattleInput, type CampaignBattleResult, autoResolveBattle, replayCampaignBattle } from './battle.ts';
 import {
   COMMAND_NAMES,
   type CampaignCity,
@@ -16,6 +16,7 @@ import {
   DEFAULT_CAMPAIGN_RULES,
   type EventRequirements,
   type OfficerStatus,
+  type PendingBattle,
 } from './types.ts';
 
 export type CommandResult = { ok: true; message: string } | { ok: false; reason: string };
@@ -127,6 +128,11 @@ function pickGovernor(f: CampaignFaction, here: CampaignOfficer[]): CampaignOffi
 export interface CampaignEngineOptions {
   rules?: Partial<CampaignRules>;
   battleResolver?: BattleResolver;
+  /**
+   * When true, marches the player's faction takes part in are not resolved at once:
+   * they wait in `state.pendingBattles` until a `fight` command plays them.
+   */
+  manualBattles?: boolean;
 }
 
 /**
@@ -140,6 +146,7 @@ export class CampaignEngine {
   readonly rules: CampaignRules;
   private readonly rng: TurnRng;
   private readonly resolve: BattleResolver;
+  private readonly manual: boolean;
 
   constructor(
     initial: CampaignState,
@@ -150,6 +157,7 @@ export class CampaignEngine {
     this.rules = { ...DEFAULT_CAMPAIGN_RULES, ...opts.rules };
     this.rng = new TurnRng(initial.rngState);
     this.resolve = opts.battleResolver ?? autoResolveBattle;
+    this.manual = !!opts.manualBattles;
     const actions: Record<string, (a: EventAction) => void> = {};
     for (const k of ['log', 'joinFaction', 'independence', 'setRelation', 'breakAlliances', 'loyaltyShift', 'addResources']) actions[k] = (a) => this.eventAction(a);
     const matchers = Object.fromEntries(['monthStart', 'cityCaptured', 'rulerDied', 'officerDebut'].map((k) => [k, campaignMatcher]));
@@ -328,7 +336,7 @@ export class CampaignEngine {
 
   dispatch(cmd: CampaignCommand): CommandResult {
     if (this.state.outcome) return { ok: false, reason: 'game is over' };
-    const r = cmd.kind === 'endMonth' ? this.endMonth() : this.applyCityCommand(cmd);
+    const r = cmd.kind === 'endMonth' ? this.endMonth() : cmd.kind === 'fight' ? this.fight(cmd) : this.applyCityCommand(cmd);
     if (r.ok) {
       this.log.push(clone(cmd));
       this.state.rngState = this.rng.getState();
@@ -346,7 +354,7 @@ export class CampaignEngine {
     return { ok: false, reason };
   }
 
-  private applyCityCommand(cmd: Exclude<CampaignCommand, { kind: 'endMonth' }>): CommandResult {
+  private applyCityCommand(cmd: Exclude<CampaignCommand, { kind: 'endMonth' | 'fight' }>): CommandResult {
     const s = this.state;
     const city = s.cities[cmd.city];
     if (!city) return this.fail(`no city ${cmd.city}`);
@@ -389,7 +397,7 @@ export class CampaignEngine {
     return Math.max(1, Math.round((ability / 10) * scale * (0.8 + this.rng.next() * 0.4)));
   }
 
-  private run(cmd: Exclude<CampaignCommand, { kind: 'endMonth' }>, city: CampaignCity, faction: string, doer?: CampaignOfficer): CommandResult {
+  private run(cmd: Exclude<CampaignCommand, { kind: 'endMonth' | 'fight' }>, city: CampaignCity, faction: string, doer?: CampaignOfficer): CommandResult {
     const s = this.state;
     const name = COMMAND_NAMES[cmd.kind];
     switch (cmd.kind) {
@@ -687,37 +695,135 @@ export class CampaignEngine {
     if (food < 0 || food > from.food) return this.fail('not enough food');
     from.troops -= troops;
     from.food -= food;
-    const attackers = cmd.officers.map((id) => s.officers[id]);
+    const march: PendingBattle = { id: 0, from: from.id, target: target.id, attacker: faction, officers: [...cmd.officers], troops, food, training: from.training };
     const defenders = target.owner ? this.officersIn(target.id, target.owner) : [];
-    const report = { year: s.year, month: s.month, from: from.id, city: target.id, attacker: faction, defender: target.owner, winner: null as string | null, captured: [] as string[], days: 0 };
+    const player = s.playerFaction;
+    if (this.manual && player && defenders.length && (faction === player || target.owner === player)) {
+      const list = (s.pendingBattles ??= []);
+      march.id = list.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+      list.push(march);
+      return { ok: true, message: `${s.factions[faction].name}軍從${from.name}向${target.name}進發` };
+    }
+    return this.resolveMarch(march, null);
+  }
 
+  /** Pending battles waiting for the player, oldest first. */
+  pendingBattles(): PendingBattle[] {
+    return this.state.pendingBattles ?? [];
+  }
+
+  /**
+   * The battle a pending march would be fought as right now. `fight` builds the
+   * same input from the same state, so a battle played from this replays exactly.
+   * Returns null when the march would not come to a fight (the city emptied, changed hands...).
+   */
+  pendingBattleInput(id: number): CampaignBattleInput | null {
+    const p = this.pendingBattles().find((b) => b.id === id);
+    if (!p) return null;
+    const plan = this.battlePlan(p);
+    return plan.kind === 'battle' ? plan.input(this.rng.getState()) : null;
+  }
+
+  private fight(cmd: Extract<CampaignCommand, { kind: 'fight' }>): CommandResult {
+    const s = this.state;
+    const list = s.pendingBattles ?? [];
+    const i = list.findIndex((b) => b.id === cmd.battle);
+    if (i < 0) return this.fail(`no pending battle ${cmd.battle}`);
+    const p = list[i];
+    const plan = this.battlePlan(p);
+    let result: CampaignBattleResult | null = null;
+    if (plan.kind === 'battle') {
+      const input = plan.input(this.rng.getState());
+      result = cmd.log.length ? replayCampaignBattle(input, this.data, cmd.log as never) : this.resolve(input, this.data);
+      if (!result) return this.fail('the battle log does not match this battle');
+    }
+    list.splice(i, 1);
+    if (!list.length) delete s.pendingBattles;
+    return this.resolveMarch(p, result);
+  }
+
+  /** What a march turns into given the state now. */
+  private battlePlan(p: PendingBattle):
+    | { kind: 'lost' }
+    | { kind: 'home' }
+    | { kind: 'occupy' }
+    | { kind: 'battle'; input: (seed: number) => CampaignBattleInput } {
+    const s = this.state;
+    const target = s.cities[p.target];
+    const attackers = p.officers.map((id) => s.officers[id]).filter((o) => o && o.status === 'serving' && o.faction === p.attacker);
+    if (!attackers.length || !s.factions[p.attacker]?.alive) return { kind: 'lost' };
+    if (target.owner === p.attacker) return { kind: 'home' };
+    if (target.owner) {
+      const rel = s.factions[p.attacker].relations[target.owner];
+      if (rel && (rel.alliance > 0 || rel.truce > 0)) return { kind: 'home' };
+    }
+    const defenders = target.owner ? this.officersIn(target.id, target.owner) : [];
+    if (!defenders.length) return { kind: 'occupy' };
+    const governor = target.governor ? s.officers[target.governor] : undefined;
+    const ordered = governor && defenders.includes(governor) ? [governor, ...defenders.filter((o) => o.id !== governor.id)] : defenders;
+    return {
+      kind: 'battle',
+      input: (seed) => ({
+        cityName: target.name,
+        attacker: { faction: p.attacker, officers: attackers, troops: p.troops, food: p.food, training: p.training },
+        defender: { faction: target.owner!, officers: ordered.slice(0, 5), troops: target.troops, food: target.food, training: target.training },
+        defense: target.defense,
+        seed,
+      }),
+    };
+  }
+
+  /**
+   * Settle a march. `result` is the battle already fought for it (from `fight`),
+   * or null to fight it now with the battle resolver.
+   */
+  private resolveMarch(p: PendingBattle, fought: CampaignBattleResult | null): CommandResult {
+    const s = this.state;
+    const target = s.cities[p.target];
+    const from = s.cities[p.from];
+    const faction = p.attacker;
+    const plan = this.battlePlan(p);
+    const report = { year: s.year, month: s.month, from: from.id, city: target.id, attacker: faction, defender: target.owner, winner: null as string | null, captured: [] as string[], days: 0 };
+    if (plan.kind === 'lost') {
+      this.say(`${target.name}方面的${s.factions[faction]?.name ?? ''}軍潰散`);
+      return { ok: true, message: '' };
+    }
+    const attackers = p.officers.map((id) => s.officers[id]).filter((o) => o.status === 'serving' && o.faction === faction);
+    if (plan.kind === 'home') {
+      // The target is ours or friendly now: the army joins it if ours, otherwise marches home.
+      const home = target.owner === faction ? target : from.owner === faction ? from : this.citiesOf(faction)[0];
+      if (home) {
+        home.troops += p.troops;
+        home.food += p.food;
+        for (const o of attackers) o.city = home.id;
+      }
+      return { ok: true, message: `${s.factions[faction].name}軍不戰而回` };
+    }
     // An empty or ownerless city falls without a fight.
-    if (!defenders.length) {
-      this.takeCity(target, faction, attackers, troops, food);
+    if (plan.kind === 'occupy') {
+      this.takeCity(target, faction, attackers, p.troops, p.food);
       report.winner = faction;
       s.battles.push(report);
       return { ok: true, message: `${s.factions[faction].name}佔領了${target.name}` };
     }
 
-    const seed = this.rng.getState();
-    this.rng.next();
-    const governor = target.governor ? s.officers[target.governor] : undefined;
-    const ordered = governor ? [governor, ...defenders.filter((o) => o.id !== governor.id)] : defenders;
-    const result = this.resolve(
-      {
-        cityName: target.name,
-        attacker: { faction, officers: attackers, troops, food, training: from.training },
-        defender: { faction: target.owner!, officers: ordered.slice(0, 5), troops: target.troops, food: target.food, training: target.training },
-        defense: target.defense,
-        seed,
-      },
-      this.data,
-    );
+    let result = fought;
+    let input: CampaignBattleInput;
+    if (!result) {
+      const seed = this.rng.getState();
+      this.rng.next();
+      input = plan.input(seed);
+      result = this.resolve(input, this.data);
+    } else {
+      input = plan.input(this.rng.getState());
+      this.rng.next();
+    }
+    const defenders = target.owner ? this.officersIn(target.id, target.owner) : [];
     report.days = result.days;
     const sum = (ids: string[]) => ids.reduce((a, id) => a + (result.troopsLeft[id] ?? 0), 0);
     const attackLeft = sum(attackers.map((o) => o.id));
-    const fought = ordered.slice(0, 5).map((o) => o.id);
-    const defendLeft = sum(fought);
+    const fought5 = input.defender!.officers.map((o) => o.id);
+    const defendLeft = sum(fought5);
     // Only the losing side's officers end up as prisoners; the winner's knocked-out officers make it home.
     for (const [id, fate] of Object.entries(result.fates)) {
       if (fate !== 'captured') continue;
@@ -742,17 +848,20 @@ export class CampaignEngine {
         retreatTo.troops += Math.round(defendLeft / 2);
         if (!retreatTo.governor) retreatTo.governor = pickGovernor(s.factions[loser], this.officersIn(retreatTo.id, loser))?.id ?? null;
       }
-      const spoilsGold = Math.round(target.gold / 2);
-      const spoilsFood = Math.round(target.food / 2);
-      target.gold = spoilsGold;
-      target.food = spoilsFood;
-      this.takeCity(target, faction, survivors, attackLeft, food);
+      target.gold = Math.round(target.gold / 2);
+      target.food = Math.round(target.food / 2);
+      this.takeCity(target, faction, survivors, attackLeft, p.food);
       report.winner = faction;
       this.say(`${s.factions[faction].name}攻下${target.name}（${result.days} 天）`);
       this.handleRulerLoss(loser);
     } else {
       target.troops = defendLeft;
-      from.troops += attackLeft;
+      // The beaten army goes home if home is still ours.
+      const home = from.owner === faction ? from : this.citiesOf(faction)[0];
+      if (home) {
+        home.troops += attackLeft;
+        for (const o of attackers) if (o.status === 'serving') o.city = home.id;
+      }
       report.winner = target.owner;
       this.say(`${s.factions[faction].name}進攻${target.name}失敗（${result.days} 天）`);
       this.handleRulerLoss(faction);
@@ -793,6 +902,7 @@ export class CampaignEngine {
 
   private endMonth(): CommandResult {
     const s = this.state;
+    if (s.pendingBattles?.length) return this.fail('fight the pending battles first');
     this.monthEnd();
     s.month += 1;
     if (s.month > 12) {
