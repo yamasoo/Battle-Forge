@@ -4,46 +4,64 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
-    <title>Hex Lab · 六角格試玩</title>
+    <title>Hex Lab · 三國野戰試玩</title>
     <style>
       body { margin: 0; background: #1e1f24; color: #e9e6dc; font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; }
-      header { padding: 12px 20px; display: flex; gap: 16px; align-items: baseline; border-bottom: 1px solid #33353d; }
+      header { padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; border-bottom: 1px solid #33353d; }
       header h1 { font-size: 18px; margin: 0; }
       #status { color: #ffd24a; font-weight: 600; }
+      #hud { color: #c9c5b8; font-size: 14px; }
+      select { background: #2a2c33; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 6px; padding: 4px 8px; font: inherit; }
       main { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 16px 20px; }
       #map { background: #2a2c33; border-radius: 8px; max-width: 100%; height: auto; cursor: pointer; }
-      aside { width: 280px; display: flex; flex-direction: column; gap: 12px; }
+      aside { width: 300px; display: flex; flex-direction: column; gap: 12px; }
       .card { background: #2a2c33; border-radius: 8px; padding: 12px; font-size: 14px; line-height: 1.6; }
       .muted { color: #9a978f; }
+      .warn { color: #ffd24a; }
+      .terrain { color: #c9c5b8; }
       .forecast { margin-top: 6px; color: #ff9c8a; font-weight: 600; }
-      .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+      .buttons, #actions { display: flex; flex-wrap: wrap; gap: 6px; }
       button { background: #3b3e48; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
-      button:hover { background: #474a56; }
-      #log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 260px; overflow: auto; }
+      button:hover:not(:disabled) { background: #474a56; }
+      button:disabled { opacity: 0.4; cursor: default; }
+      button.on { border-color: #ffd24a; color: #ffd24a; }
+      #log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 240px; overflow: auto; }
       #log li + li { border-top: 1px solid #33353d; }
       kbd { background: #3b3e48; border-radius: 4px; padding: 0 4px; font-size: 12px; }
+      #duel { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; }
+      #duel[hidden] { display: none; }
+      .duel-card { background: #2a2c33; border: 1px solid #4a4d58; border-radius: 10px; padding: 18px 22px; width: min(520px, 92vw); }
+      .duel-card h2 { margin: 0 0 10px; font-size: 18px; color: #ffd24a; }
+      .duelists { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; font-size: 14px; }
+      .bar { height: 8px; background: #1b1b1b; border-radius: 4px; overflow: hidden; margin: 4px 0; }
+      .bar span { display: block; height: 100%; background: #e0a43c; }
+      .rounds { font-size: 13px; max-height: 180px; overflow: auto; padding-left: 22px; }
+      .cmds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+      .cmds button { font-size: 15px; padding: 8px 14px; }
     </style>
   </head>
   <body>
     <header>
-      <h1>Hex Lab · 六角格試玩</h1>
+      <h1>Hex Lab · 三國野戰試玩</h1>
+      <select id="scenario"></select>
       <div id="status"></div>
+      <div id="hud"></div>
     </header>
     <main>
       <canvas id="map"></canvas>
       <aside>
         <div class="card" id="info"></div>
+        <div class="card" id="actions"></div>
         <div class="card buttons">
-          <button id="btn-wait">待機 <kbd>W</kbd></button>
-          <button id="btn-undo">撤回移動 <kbd>Esc</kbd></button>
           <button id="btn-danger">危險範圍 <kbd>D</kbd></button>
           <button id="btn-end">結束回合 <kbd>E</kbd></button>
           <button id="btn-restart">重新開始</button>
         </div>
-        <div class="card muted">左鍵選取我軍 → 點藍色格移動 → 點紅色敵軍攻擊，或待機。右鍵撤回移動。傷害公式是暫時的，R1 會換成正式三國規則。</div>
+        <div class="card muted">選取我軍 → 點藍色格移動 → 在上方選行動、點目標。紅色 = 可攻擊，紫色 = 計策目標，黃色 = 可一騎討。虛線格是撤退點。右鍵或 Esc 取消、撤回移動。</div>
         <div class="card"><ul id="log"></ul></div>
       </aside>
     </main>
+    <div id="duel" hidden></div>
     <script type="module" src="./src/rtk/hexlab/main.ts"></script>
   </body>
 </html>

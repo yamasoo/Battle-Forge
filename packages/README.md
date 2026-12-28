@@ -1,12 +1,13 @@
 # Battle-Forge 共用套件
 
-三國線（`rtk_field`）與戰棋線（`grid_srpg`）共用的底層。每個套件不依賴 Battle-Forge 的畫面、工坊或其他套件，只吃 JSON，可以單獨拿去其他專案。
+三國線（`rtk_field`）與戰棋線（`grid_srpg`）共用的底層與規則。所有套件都不依賴 Battle-Forge 的畫面或工坊，只吃 JSON，可以單獨拿去其他專案。`hexgrid`、`turnkit`、`eventkit` 三個底層套件彼此獨立；`rtk-rules` 建在 `hexgrid` 與 `turnkit` 上。
 
 | 套件 | 用途 |
 |---|---|
 | [`hexgrid`](hexgrid) | 六角格座標、地形、移動範圍、攻擊與危險範圍、視線、像素換算 |
 | [`turnkit`](turnkit) | 固定種子亂數與 2RN、陣營回合引擎、可重播的指令紀錄 |
 | [`eventkit`](eventkit) | 觸發條件 + 動作的事件系統與匯出前檢查 |
+| [`rtk-rules`](rtk-rules) | 三國野戰規則：兵種相剋、兵力即血量、計策、天候與火、攻城、一騎討、野戰 AI |
 
 ## 座標慣例
 
@@ -20,6 +21,7 @@
 import { HexGrid, movementRange } from '@battle-forge/hexgrid';
 import { TurnEngine } from '@battle-forge/turnkit';
 import { EventRunner } from '@battle-forge/eventkit';
+import { createFieldBattle, runAiPhase } from '@battle-forge/rtk-rules';
 ```
 
 ## 給其他語言的專案（SLG Studio）

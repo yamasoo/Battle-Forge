@@ -13,6 +13,11 @@ export interface MovementQuery {
   occupantAt: (h: Hex) => Occupant;
   /** Entering a hex next to an enemy ends movement there. Default true. */
   zoc?: boolean;
+  /**
+   * Adjust the terrain cost of a hex (e.g. a broken gate becomes passable, a burning
+   * hex costs more). Receives the map's own cost; return IMPASSABLE to block.
+   */
+  costOverride?: (h: Hex, baseCost: number) => number;
 }
 
 export interface MovementResult {
@@ -47,7 +52,8 @@ export function movementRange(q: MovementQuery): MovementResult {
     for (const n of hexNeighbors(here)) {
       if (!q.grid.inBounds(n)) continue;
       if (q.occupantAt(n) === 'enemy') continue;
-      const step = q.grid.moveCost(n, q.moveType);
+      const base = q.grid.moveCost(n, q.moveType);
+      const step = q.costOverride ? q.costOverride(n, base) : base;
       if (step >= IMPASSABLE) continue;
       const total = cur.cost + step;
       if (total > q.move) continue;
