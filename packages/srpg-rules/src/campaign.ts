@@ -170,6 +170,14 @@ export function validatePack(pack: SrpgPack): string[] {
     if (c.upgradesTo && c.upgradeLevel === undefined) errs.push(`兵種 ${c.id} 缺少升階等級`);
     for (const l of c.learn ?? []) if (!pack.tactics[l.tactic]) errs.push(`兵種 ${c.id} 學到不存在的計策 ${l.tactic}`);
   }
+  for (const b of pack.bonds ?? []) {
+    if (!pack.officers[b.a] || !pack.officers[b.b]) errs.push(`羈絆 ${b.a}－${b.b} 的人物不存在`);
+    if (b.a === b.b) errs.push(`羈絆不能是同一人（${b.a}）`);
+  }
+  for (const [id, ts] of Object.entries(pack.favored ?? {})) {
+    if (!pack.officers[id]) errs.push(`得意地形的人物 ${id} 不存在`);
+    for (const t of ts) if (!pack.terrains[t]) errs.push(`${pack.officers[id]?.name ?? id} 的得意地形 ${t} 不存在`);
+  }
   for (const t of Object.values(pack.treasures)) for (const id of t.tactics ?? []) if (!pack.tactics[id]) errs.push(`寶物 ${t.id} 給了不存在的計策 ${id}`);
   const known = new Set(pack.startRoster.map((j) => j.officerId));
   for (const j of pack.startRoster) {

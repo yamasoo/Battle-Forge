@@ -30,7 +30,7 @@ const SCENARIOS: LabScenario[] = [
   { spec: RTK194, data: { terrains: DEFAULT_TERRAINS, unitTypes: DEFAULT_UNIT_TYPES, tactics: DEFAULT_TACTICS, officers: RTK194_OFFICERS }, pos: RTK194_CITY_POS },
   { spec: CAMPAIGN_194, data: CAMPAIGN_DATA, pos: CITY_POS },
 ];
-/** 三國工坊「試玩」hands its project over through localStorage and ?custom=1. */
+/** 群雄劇本工坊「試玩」hands its project over through localStorage and ?custom=1. */
 function customScenario(): LabScenario | null {
   if (!new URLSearchParams(location.search).has('custom')) return null;
   try {

@@ -1,5 +1,5 @@
 /**
- * 三國工坊 data model. Pure functions only (no DOM), so the whole
+ * 群雄劇本工坊 data model. Pure functions only (no DOM), so the whole
  * "ask → build skeleton → expand step by step" loop can be tested.
  */
 import {

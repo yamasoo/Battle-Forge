@@ -1,5 +1,5 @@
 /**
- * The LLM side of 三國工坊: build a skeleton from the interview answers, and
+ * The LLM side of 群雄劇本工坊: build a skeleton from the interview answers, and
  * expand one step at a time ("add three advisers to 曹操軍"). Every answer is
  * normalized, applied to a copy, validated, and sent back with the errors for
  * up to three repair rounds. Nothing touches the project until the user accepts.

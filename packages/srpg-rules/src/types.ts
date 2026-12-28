@@ -55,6 +55,30 @@ export interface SrpgRules {
   exp: { attack: number; tactic: number; support: number; kill: number; commanderKill: number; counter: number };
   /** Gold for selling a treasure = price × sellRate. */
   sellRate: number;
+  /** Optional rule modules; missing = off (packs made before R7). */
+  modules?: SrpgModules;
+}
+
+/**
+ * Optional rule modules (see the planning doc's reference table):
+ * 羈絆 from Fire Emblem supports, 援護攻擊 from SRW/FE, 軍師 from 吞食天地, 得意地形 from 吞食天地 mods.
+ */
+export interface SrpgModules {
+  /** Next to a bonded ally: +lead/+war per ally, up to maxAllies. */
+  bonds?: { on: boolean; lead: number; war: number; maxAllies: number };
+  /** After an attack, one adjacent ally who can reach the target strikes once at `ratio` damage (no counter). */
+  assist?: { on: boolean; ratio: number; exp: number };
+  /** The chosen 軍師's known tactics can be used by every deployed officer while the 軍師 is on the field. */
+  strategist?: { on: boolean };
+  /** Attacking from a favoured terrain multiplies damage. */
+  favoredTerrain?: { on: boolean; damageMul: number };
+}
+
+export interface BondSpec {
+  a: string;
+  b: string;
+  /** Shown in the UI, e.g. 桃園結義. */
+  name?: string;
 }
 
 export interface SrpgPack {
@@ -68,6 +92,10 @@ export interface SrpgPack {
   treasures: Record<string, TreasureSpec>;
   officers: Record<string, OfficerSpec>;
   chapters: ChapterSpec[];
+  /** 羈絆 pairs (used when modules.bonds is on). */
+  bonds?: BondSpec[];
+  /** 得意地形 per officer: terrain ids (used when modules.favoredTerrain is on). */
+  favored?: Record<string, string[]>;
   /** Roster at the start of chapter 1. */
   startRoster: RosterJoin[];
   startGold: number;
@@ -186,6 +214,8 @@ export interface SrpgSave {
   /** Unequipped treasures (the 輸送隊). */
   inventory: string[];
   ironman: boolean;
+  /** The 軍師 picked in the deployment screen (used when modules.strategist is on). */
+  strategist?: string;
   /** Villages already visited, "chapterId:q,r". */
   visited: string[];
   history: Array<{ chapter: string; result: 'win' | 'lose'; turns: number }>;

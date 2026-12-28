@@ -6,7 +6,7 @@ import { DEMO_PACK as pack } from '../../src/srpg/demo.ts';
 /** AI plays both sides, 20 seeds per chapter, per difficulty; later chapters start from a winning run's roster. */
 it('srpg demo balance', () => {
   for (const difficulty of ['easy', 'normal', 'hard'] as Difficulty[]) {
-    let save: SrpgSave = newSave(pack, { difficulty });
+    let save: SrpgSave = { ...newSave(pack, { difficulty }), strategist: 'jian_yong' };
     const line: string[] = [];
     for (const ch of pack.chapters) {
       let wins = 0, turns = 0, nextSave: SrpgSave | null = null;

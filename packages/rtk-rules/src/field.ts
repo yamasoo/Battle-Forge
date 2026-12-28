@@ -36,10 +36,37 @@ import {
   type UnitTypeSpec,
 } from './types.ts';
 
+/** Ability changes a rule layer applies to a unit standing at `posKey` (戰棋線 bonds, favoured terrain…). */
+export interface FieldModifier {
+  lead?: number;
+  war?: number;
+  int?: number;
+  /** Multiplies damage this unit deals with attacks. */
+  damageMul?: number;
+}
+
+/** Optional extension points; the 三國線 battle uses none of them. */
+export interface FieldHooks {
+  modify?(state: FieldState, unit: FieldUnit, posKey: string): FieldModifier | null;
+  /** Tactics this unit may use besides its unit type's own (e.g. shared from a 軍師). */
+  extraTactics?(state: FieldState, unit: FieldUnit): string[];
+}
+
 export interface FieldContext {
   grid: HexGrid;
   data: RtkData;
   cfg: FieldConfig;
+  hooks?: FieldHooks;
+}
+
+/** The unit as combat sees it at `posKey`: stats after hooks, plus its damage multiplier. */
+export function combatView(ctx: FieldContext, state: FieldState, u: FieldUnit, posKey = u.pos): { unit: FieldUnit; damageMul: number } {
+  const m = ctx.hooks?.modify?.(state, u, posKey);
+  if (!m) return { unit: u, damageMul: 1 };
+  return {
+    unit: { ...u, stats: { ...u.stats, lead: u.stats.lead + (m.lead ?? 0), war: u.stats.war + (m.war ?? 0), int: u.stats.int + (m.int ?? 0) } },
+    damageMul: m.damageMul ?? 1,
+  };
 }
 
 export function unitTypeOf(ctx: FieldContext, u: FieldUnit): UnitTypeSpec {
@@ -122,7 +149,8 @@ export function tacticOptions(ctx: FieldContext, state: FieldState, u: FieldUnit
   const type = unitTypeOf(ctx, u);
   const from = parseHexKey(fromKey);
   const out: TacticOption[] = [];
-  for (const id of type.tactics ?? []) {
+  const ids = [...new Set([...(type.tactics ?? []), ...(ctx.hooks?.extraTactics?.(state, u) ?? [])])];
+  for (const id of ids) {
     const tactic = ctx.data.tactics[id];
     if (!tactic || u.sp < tactic.cost) continue;
     if (tactic.noRain && state.extra.weather === 'rain') continue;
@@ -153,19 +181,21 @@ export function canCounter(ctx: FieldContext, _state: FieldState, def: FieldUnit
 }
 
 /** What the attack panel shows before confirming. */
-export function forecast(ctx: FieldContext, state: FieldState, att: FieldUnit, def: FieldUnit, attPos = att.pos): Forecast {
-  const at = unitTypeOf(ctx, att);
-  const dt = unitTypeOf(ctx, def);
+export function forecast(ctx: FieldContext, state: FieldState, attacker: FieldUnit, defender: FieldUnit, attPos = attacker.pos): Forecast {
+  const at = unitTypeOf(ctx, attacker);
+  const dt = unitTypeOf(ctx, defender);
+  const { unit: att, damageMul: attMul } = combatView(ctx, state, attacker, attPos);
+  const { unit: def, damageMul: defMul } = combatView(ctx, state, defender);
   const defTerrain = ctx.grid.terrainAt(parseHexKey(def.pos));
   const attTerrain = ctx.grid.terrainAt(parseHexKey(attPos));
-  const counter = canCounter(ctx, state, def, att, attPos)
+  const counter = canCounter(ctx, state, defender, attacker, attPos)
     ? {
         hit: hitRate(def, att, attTerrain),
-        damage: Math.round(baseDamage(def, dt, att, at, attTerrain, ctx.cfg) * ctx.cfg.counterRatio),
+        damage: Math.max(1, Math.round(baseDamage(def, dt, att, at, attTerrain, ctx.cfg) * ctx.cfg.counterRatio * defMul)),
         crit: critRate(def),
       }
     : null;
-  return { hit: hitRate(att, def, defTerrain), damage: baseDamage(att, at, def, dt, defTerrain, ctx.cfg), crit: critRate(att), counter };
+  return { hit: hitRate(att, def, defTerrain), damage: Math.max(1, Math.round(baseDamage(att, at, def, dt, defTerrain, ctx.cfg) * attMul)), crit: critRate(att), counter };
 }
 
 export function canDuel(_state: FieldState, u: FieldUnit, target: FieldUnit | undefined): boolean {
@@ -202,18 +232,24 @@ function knockOut(ctx: FieldContext, s: FieldState, loser: FieldUnit, victor: Fi
   if (victor) adjustMorale(victor, ctx.cfg.moraleGainOnRout);
 }
 
-function strike(ctx: FieldContext, s: FieldState, att: FieldUnit, def: FieldUnit, scale: number, rng: TurnRng) {
+function strike(ctx: FieldContext, s: FieldState, att: FieldUnit, def: FieldUnit, scale: number, rng: TurnRng, verb = scale < 1 ? '反擊' : '攻擊') {
   const f = forecast(ctx, s, att, def);
   if (!rng.chance2rn(f.hit)) {
-    say(s, `${att.name}的攻擊被${def.name}避開。`);
+    say(s, `${att.name}的${verb === '攻擊' || verb === '反擊' ? '攻擊' : verb}被${def.name}避開。`);
     return;
   }
   const crit = rng.chance1rn(f.crit);
   const dmg = Math.max(1, Math.round(f.damage * scale * (crit ? ctx.cfg.critMultiplier : 1)));
   def.troops = Math.max(0, def.troops - dmg);
   adjustMorale(def, -ctx.cfg.moraleLossWhenHit);
-  say(s, `${att.name}${scale < 1 ? '反擊' : '攻擊'}${def.name}${crit ? '（會心一擊）' : ''}，損兵 ${dmg}。`);
+  say(s, `${att.name}${verb}${def.name}${crit ? '（會心一擊）' : ''}，損兵 ${dmg}。`);
   if (def.troops === 0) knockOut(ctx, s, def, att, rng);
+}
+
+/** One extra hit with no counter, for rule layers (戰棋線 援護攻擊). */
+export function extraStrike(ctx: FieldContext, s: FieldState, att: FieldUnit, def: FieldUnit, scale: number, rng: TurnRng, verb: string): void {
+  if (!isActive(att) || !isActive(def)) return;
+  strike(ctx, s, att, def, scale, rng, verb);
 }
 
 function applyTactic(ctx: FieldContext, s: FieldState, u: FieldUnit, tactic: TacticSpec, targetKey: string, rng: TurnRng) {

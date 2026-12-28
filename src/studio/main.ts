@@ -520,9 +520,9 @@ function bootstrapStudio(): void {
           href: './rtk-studio.html',
           className: 'btn btn-sm',
           style: { display: 'block', marginTop: '8px', textAlign: 'center', textDecoration: 'none' },
-          title: '三國線（城市、武將、事件）劇本在獨立的三國工坊製作，資料與這裡的專案分開存放',
+          title: '三國線（城市、武將、事件）劇本在獨立的群雄劇本工坊製作，資料與這裡的專案分開存放',
         },
-        '🏯 三國工坊（三國戰略劇本）→',
+        '🏯 群雄劇本工坊（城市・勢力・武將・事件）→',
       ),
       h(
         'a',

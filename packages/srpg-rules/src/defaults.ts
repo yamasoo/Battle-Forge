@@ -17,6 +17,21 @@ export const DEFAULT_SRPG_RULES: SrpgRules = {
   sellRate: 0.5,
 };
 
+/** Parameters used when a module is switched on without its own numbers. */
+export const DEFAULT_MODULES: Required<import('./types.ts').SrpgModules> = {
+  bonds: { on: false, lead: 5, war: 5, maxAllies: 2 },
+  assist: { on: false, ratio: 0.3, exp: 6 },
+  strategist: { on: false },
+  favoredTerrain: { on: false, damageMul: 1.25 },
+};
+
+export const MODULE_INFO: Record<keyof typeof DEFAULT_MODULES, { name: string; from: string; text: string }> = {
+  bonds: { name: '羈絆', from: '聖火降魔錄的支援', text: '有羈絆的武將相鄰時，統率與武力上升（最多算兩名）。' },
+  assist: { name: '援護攻擊', from: '超級機器人大戰／聖火降魔錄', text: '攻擊後，與目標相鄰、打得到的一名友軍追加一擊（不會被反擊）。' },
+  strategist: { name: '軍師制度', from: '吞食天地', text: '出擊前指定一名軍師；軍師在場時，全軍都能用軍師會的計策（施放者用自己的智力與策略點）。' },
+  favoredTerrain: { name: '得意地形', from: '吞食天地改版', text: '武將站在得意地形上攻擊時傷害提高。' },
+};
+
 export const SRPG_TERRAINS = DEFAULT_TERRAINS;
 
 export const SRPG_TACTICS: Record<string, TacticSpec> = {

@@ -1,5 +1,5 @@
 /**
- * 三國工坊: left = steps, middle = the current step (AI helper on top, list,
+ * 群雄劇本工坊: left = steps, middle = the current step (AI helper on top, list,
  * then the selected item's form), right = live map and problem list.
  * Step 1 asks questions to build a skeleton; every later step expands it.
  */
@@ -549,7 +549,7 @@ function exportProject() {
 async function importFile(file: File) {
   try {
     const data = JSON.parse(await file.text()) as { format?: string; name?: string; spec?: CampaignScenarioSpec; roster?: RtkProject['roster']; positions?: RtkProject['positions']; rules?: CampaignRules; ai?: RtkProject['ai'] };
-    if (data.format !== 'battle-forge.rtk-scenario' || !data.spec) throw new Error('不是三國工坊匯出的劇本檔');
+    if (data.format !== 'battle-forge.rtk-scenario' || !data.spec) throw new Error('不是群雄劇本工坊匯出的劇本檔');
     const p = store.create(data.name ?? '匯入的劇本');
     Object.assign(p, { scenario: data.spec, roster: data.roster ?? {}, positions: data.positions ?? {}, rules: { ...p.rules, ...data.rules }, ai: { ...p.ai, ...data.ai } });
     p.answers = { title: p.name, theme: 'romance', playerFaction: data.spec.playerFaction, keepEvents: true };

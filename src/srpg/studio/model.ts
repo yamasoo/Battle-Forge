@@ -14,7 +14,10 @@ import {
   type Difficulty,
   type EnemySpec,
   type Line,
+  type BondSpec,
   type RosterJoin,
+  type SrpgModules,
+  type SrpgRules,
   SRPG_TACTICS,
   SRPG_TERRAINS,
   type SrpgPack,
@@ -28,7 +31,7 @@ import {
 } from '@battle-forge/srpg-rules';
 import { DEMO_PACK } from '../demo.ts';
 
-export type StepId = 'interview' | 'roster' | 'chapters' | 'map' | 'dialogue' | 'check';
+export type StepId = 'interview' | 'roster' | 'chapters' | 'map' | 'dialogue' | 'rules' | 'check';
 
 export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'interview', title: '起手問答', hint: '先決定作品名稱、章數與主角' },
@@ -36,6 +39,7 @@ export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   { id: 'chapters', title: '章節', hint: '順序、目標、獎勵、商店' },
   { id: 'map', title: '地圖與配置', hint: '畫地形、放起點、敵軍、村莊' },
   { id: 'dialogue', title: '對話', hint: '開戰、回合中、結束的劇情' },
+  { id: 'rules', title: '規則', hint: '成長、戰鬥係數、擴充模組' },
   { id: 'check', title: '檢查與試玩', hint: '問題清單、平衡模擬、試玩、匯出' },
 ];
 
@@ -50,8 +54,21 @@ export interface SrpgAnswers {
   notes?: string;
 }
 
+/** Rule overrides kept with the work; anything missing falls back to DEFAULT_SRPG_RULES. */
+export interface SrpgRuleOverrides {
+  levelCap?: number;
+  expPerLevel?: number;
+  exp?: Partial<SrpgRules['exp']>;
+  field?: Partial<SrpgRules['field']>;
+  sellRate?: number;
+  modules?: SrpgModules;
+}
+
 export interface SrpgContent {
   officers: Record<string, OfficerSpec>;
+  rules?: SrpgRuleOverrides;
+  bonds?: BondSpec[];
+  favored?: Record<string, string[]>;
   startRoster: RosterJoin[];
   startGold: number;
   chapters: ChapterSpec[];
@@ -81,7 +98,18 @@ export function toPack(p: SrpgProject): SrpgPack {
   return {
     id: `studio_${p.id}`,
     name: p.name,
-    rules: { ...DEFAULT_SRPG_RULES, lords: c.lords },
+    rules: {
+      ...DEFAULT_SRPG_RULES,
+      levelCap: c.rules?.levelCap ?? DEFAULT_SRPG_RULES.levelCap,
+      expPerLevel: c.rules?.expPerLevel ?? DEFAULT_SRPG_RULES.expPerLevel,
+      sellRate: c.rules?.sellRate ?? DEFAULT_SRPG_RULES.sellRate,
+      exp: { ...DEFAULT_SRPG_RULES.exp, ...c.rules?.exp },
+      field: { ...DEFAULT_SRPG_RULES.field, ...c.rules?.field },
+      modules: c.rules?.modules,
+      lords: c.lords,
+    },
+    bonds: c.bonds,
+    favored: c.favored,
     terrains: SRPG_TERRAINS,
     lines: DEFAULT_LINES,
     classes: DEFAULT_CLASSES,
@@ -224,6 +252,9 @@ export function buildSkeleton(p: SrpgProject): SrpgProject {
       startGold: DEMO_PACK.startGold,
       chapters: structuredClone(DEMO_PACK.chapters),
       lords: [...DEMO_PACK.rules.lords],
+      rules: { modules: structuredClone(DEMO_PACK.rules.modules) },
+      bonds: structuredClone(DEMO_PACK.bonds),
+      favored: structuredClone(DEMO_PACK.favored),
     };
   } else {
     const officers: Record<string, OfficerSpec> = { ...structuredClone(GENERIC) };
@@ -355,7 +386,7 @@ export function validateProject(p: SrpgProject): Issue[] {
   if (!pack.startRoster.length) out.push({ step: 'roster', level: 'error', text: '起始名單是空的。' });
   for (const id of pack.rules.lords) if (!pack.startRoster.some((r) => r.officerId === id)) out.push({ step: 'roster', level: 'error', text: `主角 ${pack.officers[id]?.name ?? id} 不在起始名單。` });
   for (const e of validatePack(pack)) {
-    const step: StepId = /敵|兵種|掉落|地圖|地形|出擊位置|城門|目標/.test(e) ? 'map' : /寶物|加入|必出擊/.test(e) ? 'chapters' : 'roster';
+    const step: StepId = /羈絆|得意地形/.test(e) ? 'rules' : /敵|兵種|掉落|地圖|地形|出擊位置|城門|目標/.test(e) ? 'map' : /寶物|加入|必出擊/.test(e) ? 'chapters' : 'roster';
     out.push({ step, level: 'error', text: e });
   }
   if (out.some((i) => i.level === 'error')) return out;
@@ -400,11 +431,14 @@ export function balanceCheck(pack: SrpgPack, difficulty: Difficulty, runs = 5): 
   let save = newSave(pack, { difficulty });
   for (let i = 0; i < pack.chapters.length; i++) {
     const ch = pack.chapters[i];
+    // Same default as the play page: the cleverest deployed officer is 軍師.
+    const deploy = suggestDeployment(save, ch);
+    save = { ...save, strategist: [...deploy].sort((a, b) => (pack.officers[b]?.stats.int ?? 0) - (pack.officers[a]?.stats.int ?? 0))[0] };
     let wins = 0;
     let turns = 0;
     let next: SrpgSave | null = null;
     for (let r = 1; r <= runs; r++) {
-      const b = createSrpgBattle(pack, { ...save, chapter: i }, ch, suggestDeployment(save, ch), r * 31 + i);
+      const b = createSrpgBattle(pack, { ...save, chapter: i }, ch, deploy, r * 31 + i);
       autoPlayBattle(b);
       if (b.engine.state.outcome?.winner === 'player') {
         wins++;

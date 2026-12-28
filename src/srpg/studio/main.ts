@@ -8,8 +8,12 @@ import {
   type ChapterSpec,
   DEFAULT_CLASSES,
   DEFAULT_TREASURES,
+  DEFAULT_MODULES,
+  DEFAULT_SRPG_RULES,
   DIFFICULTIES,
   type Difficulty,
+  MODULE_INFO,
+  SRPG_TERRAINS,
   type EnemySpec,
   type Line,
   type TreasureSlot,
@@ -476,6 +480,60 @@ function renderDialogue() {
     <div class="box"><h3>勝利後</h3>${linesEditor('after', c.after, speakers)}</div>`;
 }
 
+const EXP_LABEL: Record<string, string> = { attack: '攻擊', tactic: '計策', support: '支援（回復、村莊）', kill: '擊倒', commanderKill: '擊倒目標敵將', counter: '反擊' };
+
+function renderRules() {
+  const c = C();
+  const r = c.rules ?? {};
+  const mods = (k: keyof typeof DEFAULT_MODULES) => ({ ...DEFAULT_MODULES[k], ...(r.modules?.[k] ?? {}) }) as Record<string, number | boolean>;
+  const num = (attr: string, value: number, step = 1, min = 0) => `<input type="number" ${attr} value="${value}" step="${step}" min="${min}"/>`;
+  const army = [...new Set(c.chapters.flatMap((_, i) => armyAt(i + 1)))];
+  const terrains = ['plain', 'grass', 'forest', 'mountain', 'village', 'town', 'gate', 'castle'];
+  const moduleBox = (k: keyof typeof DEFAULT_MODULES) => {
+    const m = mods(k);
+    const info = MODULE_INFO[k];
+    const params =
+      k === 'bonds'
+        ? `<label>每名統率 +${num('data-mod="bonds:lead"', m.lead as number)}</label><label>每名武力 +${num('data-mod="bonds:war"', m.war as number)}</label><label>最多算幾名${num('data-mod="bonds:maxAllies"', m.maxAllies as number, 1, 1)}</label>`
+        : k === 'assist'
+          ? `<label>援護傷害比例${num('data-mod="assist:ratio"', m.ratio as number, 0.05, 0.05)}</label><label>援護者得到經驗${num('data-mod="assist:exp"', m.exp as number)}</label>`
+          : k === 'favoredTerrain'
+            ? `<label>傷害倍率${num('data-mod="favoredTerrain:damageMul"', m.damageMul as number, 0.05, 1)}</label>`
+            : '';
+    return `<div class="box"><h3><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" data-mod="${k}:on" ${m.on ? 'checked' : ''}/>${info.name}</label><span class="muted" style="font-weight:400">參考：${info.from}</span></h3>
+      <div class="muted" style="font-size:13px;margin-bottom:6px">${info.text}</div>${params ? `<div class="form">${params}</div>` : ''}
+      ${
+        k === 'bonds' && m.on
+          ? `<h4 style="margin-top:8px">羈絆（${(c.bonds ?? []).length}）</h4>${(c.bonds ?? []).map((b, i) => `<div class="row">${esc(offName(b.a))} ♥ ${esc(offName(b.b))}<input data-bond-name="${i}" value="${esc(b.name ?? '')}" placeholder="名稱，例如桃園結義"/><button data-bond-del="${i}">✕</button></div>`).join('')}
+             <div class="row" style="margin-top:6px"><select id="bond-a">${army.map((id) => opt(id, offName(id), '')).join('')}</select>♥<select id="bond-b">${army.map((id) => opt(id, offName(id), army[1] ?? '')).join('')}</select><button data-action="add-bond">＋ 羈絆</button></div>`
+          : ''
+      }
+      ${
+        k === 'favoredTerrain' && m.on
+          ? `<h4 style="margin-top:8px">我方武將的得意地形</h4><table><thead><tr><th>武將</th>${terrains.map((t) => `<th>${esc(SRPG_TERRAINS[t].name)}</th>`).join('')}</tr></thead><tbody>${army
+              .map((id) => `<tr><td>${esc(offName(id))}</td>${terrains.map((t) => `<td><input type="checkbox" data-fav="${id}:${t}" ${c.favored?.[id]?.includes(t) ? 'checked' : ''}/></td>`).join('')}</tr>`)
+              .join('')}</tbody></table><div class="muted" style="font-size:12px">敵將的得意地形可以在 JSON 裡加，之後再做成表格。</div>`
+          : ''
+      }</div>`;
+  };
+  return `${stepHeader()}
+    <div class="box"><div class="muted">這裡的數字只套用在這部作品。改完到「檢查與試玩」跑平衡檢查，確認每章在三種難易度都打得過。</div></div>
+    <div class="box"><h3>成長與經驗</h3><div class="form">
+      <label>等級上限${num('data-rule="levelCap"', r.levelCap ?? DEFAULT_SRPG_RULES.levelCap, 1, 1)}</label>
+      <label>每級所需經驗${num('data-rule="expPerLevel"', r.expPerLevel ?? DEFAULT_SRPG_RULES.expPerLevel, 10, 10)}</label>
+      ${Object.entries(EXP_LABEL).map(([k, l]) => `<label>${l}${num(`data-exp="${k}"`, (r.exp as Record<string, number> | undefined)?.[k] ?? (DEFAULT_SRPG_RULES.exp as Record<string, number>)[k])}</label>`).join('')}
+    </div></div>
+    <div class="box"><h3>戰鬥與經濟</h3><div class="form">
+      <label>傷害係數 k<span class="muted" style="font-size:11px">越大越快分出勝負</span>${num('data-field="k"', r.field?.k ?? DEFAULT_SRPG_RULES.field.k!, 0.1, 0.1)}</label>
+      <label>反擊比例${num('data-field="counterRatio"', r.field?.counterRatio ?? DEFAULT_SRPG_RULES.field.counterRatio!, 0.05, 0)}</label>
+      <label>會心倍率${num('data-field="critMultiplier"', r.field?.critMultiplier ?? DEFAULT_SRPG_RULES.field.critMultiplier!, 0.1, 1)}</label>
+      <label>寶物賣價比例${num('data-rule="sellRate"', r.sellRate ?? DEFAULT_SRPG_RULES.sellRate, 0.05, 0)}</label>
+      <label>起始金錢${num('data-startgold', c.startGold, 50, 0)}</label>
+    </div></div>
+    <h3 style="margin:16px 0 8px">擴充模組</h3>
+    ${(Object.keys(MODULE_INFO) as Array<keyof typeof DEFAULT_MODULES>).map(moduleBox).join('')}`;
+}
+
 function renderCheck(issues: Issue[]) {
   const errs = issues.filter((i) => i.level === 'error');
   const simTable = (Object.keys(DIFFICULTIES) as Difficulty[])
@@ -544,6 +602,7 @@ function render() {
     : step === 'chapters' ? renderChapters()
     : step === 'map' ? renderMap()
     : step === 'dialogue' ? renderDialogue()
+    : step === 'rules' ? renderRules()
     : renderCheck(issues);
   if (step === 'map' && project.content) drawMap();
   renderPreview(issues);
@@ -673,7 +732,7 @@ function download(name: string, text: string) {
 
 function onClick(ev: MouseEvent) {
   const t = (ev.target as HTMLElement).closest<HTMLElement>(
-    '[data-step],[data-answer],[data-action],[data-example],[data-select-officer],[data-select-chapter],[data-select-enemy],[data-move],[data-tool],[data-unjoin],[data-line-add],[data-line-del],[data-line-move],[data-talk-del],[data-goto]',
+    '[data-step],[data-answer],[data-action],[data-example],[data-select-officer],[data-select-chapter],[data-select-enemy],[data-move],[data-tool],[data-unjoin],[data-line-add],[data-line-del],[data-line-move],[data-talk-del],[data-goto],[data-bond-del]',
   );
   if (!t) return;
   const d = t.dataset;
@@ -717,6 +776,7 @@ function onClick(ev: MouseEvent) {
     });
   }
   if (d.talkDel) return editCh((c) => c.talks!.splice(Number(d.talkDel), 1));
+  if (d.bondDel) return edit((p) => p.content!.bonds!.splice(Number(d.bondDel), 1));
   switch (d.action) {
     case 'build':
       return commit(buildSkeleton(project), '骨架已建立');
@@ -818,6 +878,13 @@ function onClick(ev: MouseEvent) {
         if (c.objective.kind === 'survive') c.objective.orDefeat = c.objective.orDefeat?.filter((id) => id !== selEnemy);
         selEnemy = '';
       });
+    case 'add-bond': {
+      const a = $<HTMLSelectElement>('#bond-a').value;
+      const b = $<HTMLSelectElement>('#bond-b').value;
+      if (a === b) return toast('羈絆要選兩個不同的人');
+      if ((C().bonds ?? []).some((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))) return toast('這兩人已經有羈絆');
+      return edit((p) => (p.content!.bonds ??= []).push({ a, b }));
+    }
     case 'add-talk':
       return editCh((c) => (c.talks ??= []).push({ turn: 2, lines: [{ speaker: '', text: '' }] }));
     case 'sim':
@@ -998,6 +1065,29 @@ function onChange(ev: Event) {
       (linesRef(c, k)[Number(i)] as unknown as Record<string, string>)[field] = el.value;
     });
   }
+  if (d.rule || d.exp || d.field || d.mod || d.startgold !== undefined || d.fav || d.bondName !== undefined)
+    return edit((p) => {
+      const c = p.content!;
+      const r = (c.rules ??= {});
+      const v = Number(el.value);
+      if (d.startgold !== undefined) c.startGold = Math.max(0, Math.round(v));
+      else if (d.rule) (r as Record<string, number>)[d.rule] = d.rule === 'sellRate' ? Math.max(0, v) : Math.max(1, Math.round(v));
+      else if (d.exp) (r.exp ??= {})[d.exp as 'attack'] = Math.max(0, Math.round(v));
+      else if (d.field) (r.field ??= {})[d.field as 'k'] = Math.max(0, v);
+      else if (d.mod) {
+        const [k, key] = d.mod.split(':') as [keyof typeof DEFAULT_MODULES, string];
+        const mods = (r.modules ??= {});
+        const cur = { ...DEFAULT_MODULES[k], ...(mods[k] ?? {}) } as Record<string, number | boolean>;
+        cur[key] = key === 'on' ? (el as HTMLInputElement).checked : v;
+        (mods as Record<string, unknown>)[k] = cur;
+      } else if (d.fav) {
+        const [id, t] = d.fav.split(':');
+        const fav = (c.favored ??= {});
+        const list = fav[id] ?? [];
+        fav[id] = (el as HTMLInputElement).checked ? [...new Set([...list, t])] : list.filter((x) => x !== t);
+        if (!fav[id].length) delete fav[id];
+      } else if (d.bondName !== undefined) c.bonds![Number(d.bondName)].name = el.value || undefined;
+    });
   if (d.talkTurn) return editCh((c) => (c.talks![Number(d.talkTurn)].turn = Math.max(1, num())));
   if (el.id === 'project') {
     const p = store.load(el.value);

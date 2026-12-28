@@ -321,7 +321,7 @@ const CH5: ChapterSpec = {
   after: [
     say('', '三英戰呂布，呂布抵擋不住，撥馬退回關內。聯軍士氣大振。'),
     say('liu_bei', '此戰雖勝，董卓未除。我兄弟三人，終有一日要匡扶漢室。'),
-    say('', '（示範到此結束，感謝遊玩。可以在戰棋工坊做自己的章節。）'),
+    say('', '示範到此結束，感謝遊玩。可以在戰棋工坊做自己的章節。'),
   ],
   rewards: { gold: 1500, treasures: ['sunzi'] },
   shop: ['bronze_sword', 'iron_spear', 'leather_armor', 'war_manual', 'good_horse'],
@@ -331,7 +331,23 @@ const CH5: ChapterSpec = {
 export const DEMO_PACK: SrpgPack = {
   id: 'taoyuan-demo',
   name: '桃園英傑傳（示範）',
-  rules: { ...DEFAULT_SRPG_RULES, lords: ['liu_bei'] },
+  rules: {
+    ...DEFAULT_SRPG_RULES,
+    lords: ['liu_bei'],
+    modules: {
+      bonds: { on: true, lead: 5, war: 5, maxAllies: 2 },
+      assist: { on: true, ratio: 0.3, exp: 6 },
+      strategist: { on: true },
+      favoredTerrain: { on: true, damageMul: 1.25 },
+    },
+  },
+  bonds: [
+    { a: 'liu_bei', b: 'guan_yu', name: '桃園結義' },
+    { a: 'liu_bei', b: 'zhang_fei', name: '桃園結義' },
+    { a: 'guan_yu', b: 'zhang_fei', name: '桃園結義' },
+    { a: 'liu_bei', b: 'jian_yong', name: '同鄉舊識' },
+  ],
+  favored: { guan_yu: ['plain', 'grass'], zhang_fei: ['forest', 'mountain'], liu_bei: ['village', 'town'], jian_yong: ['forest'], lu_bu: ['plain', 'grass'], hua_xiong: ['plain'] },
   terrains: SRPG_TERRAINS,
   lines: DEFAULT_LINES,
   classes: DEFAULT_CLASSES,

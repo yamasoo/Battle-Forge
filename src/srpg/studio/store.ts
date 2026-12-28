@@ -1,6 +1,6 @@
 /**
  * 戰棋工坊 keeps its own projects under `bf.srpg.*`, apart from Studio (`bf.studio.*`) and
- * 三國工坊 (`bf.rtk.*`), so the kinds never mix.
+ * 群雄劇本工坊 (`bf.rtk.*`), so the kinds never mix.
  */
 import { IdbBackedStorage } from '../../app/idbStore';
 import { type SrpgProject as RtkProject, newProject } from './model.ts';

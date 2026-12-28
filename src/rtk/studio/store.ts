@@ -1,5 +1,5 @@
 /**
- * 三國工坊 keeps its own projects under `bf.rtk.*`, apart from the tactical and
+ * 群雄劇本工坊 keeps its own projects under `bf.rtk.*`, apart from the tactical and
  * strategic Studio projects (`bf.studio.*`), so the two kinds never mix.
  */
 import { IdbBackedStorage } from '../../app/idbStore';

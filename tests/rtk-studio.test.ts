@@ -32,7 +32,7 @@ function interview(values: Record<string, unknown>): RtkProject {
 
 const loads = (p: RtkProject) => createCampaignState(p.scenario!, rtkData(p));
 
-describe('三國工坊問答', () => {
+describe('群雄劇本工坊問答', () => {
   it('asks round 1 one question at a time, top to bottom, then round 2 after the skeleton', () => {
     let p = newProject('t');
     expect(interviewRound(p)).toBe(1);
@@ -239,7 +239,7 @@ describe('AI 骨架與擴充', () => {
   });
 });
 
-describe('三國工坊儲存', () => {
+describe('群雄劇本工坊儲存', () => {
   it('keeps its own bf.rtk.* keys apart from Studio projects', async () => {
     const { RtkProjectStore } = await import('../src/rtk/studio/store.ts');
     const mem = new Map<string, string>();

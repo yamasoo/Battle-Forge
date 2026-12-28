@@ -23,6 +23,9 @@ import {
 import {
   type ChapterReport,
   DIFFICULTIES,
+  MODULE_INFO,
+  bondedWith,
+  modulesOf,
   type Difficulty,
   type Line,
   SLOTS,
@@ -184,6 +187,11 @@ function openPrep() {
   const ch = currentChapter(pack, save);
   if (!ch) return renderTitle();
   deploy = suggestDeployment(save, ch);
+  // Default 軍師: the cleverest deployed officer.
+  if (modulesOf(pack).strategist.on && (!save.strategist || !deploy.includes(save.strategist))) {
+    const best = [...deploy].sort((a, b) => effectiveStats(pack, save!.roster.find((r) => r.officerId === b)!).int - effectiveStats(pack, save!.roster.find((r) => r.officerId === a)!).int)[0];
+    if (best) save = { ...save, strategist: best };
+  }
   equipFor = save.roster.find((r) => r.status === 'ok')?.officerId ?? '';
   prepTab = 'deploy';
   renderPrep();
@@ -208,14 +216,23 @@ function renderPrep() {
       <div class="buttons"><button class="primary" data-prep="start" ${errs.length ? 'disabled' : ''}>出陣 ▶</button><button data-prep="title">章節選單</button></div></div>`;
   let body = '';
   if (prepTab === 'deploy') {
-    body = `<p class="muted">勾選出擊武將（${deploy.length}／${cap}）。劉備必須出擊。</p>
+    const mods = modulesOf(pack);
+    const advisorRow = mods.strategist.on
+      ? `<p>軍師：<select data-strategist>${['', ...deploy].map((id) => `<option value="${id}" ${id === (s.strategist ?? '') ? 'selected' : ''}>${id ? esc(offName(id)) : '（不指定）'}</option>`).join('')}</select>
+         <span class="muted">軍師在場時，全軍都能用軍師會的計策。</span></p>`
+      : '';
+    const onMods = (Object.keys(MODULE_INFO) as Array<keyof typeof MODULE_INFO>).filter((k) => mods[k].on);
+    body = `<p class="muted">勾選出擊武將（${deploy.length}／${cap}）。${ch.forced.map(offName).join('、')}必須出擊。</p>
+      ${onMods.length ? `<p class="muted" style="font-size:12px">啟用的規則：${onMods.map((k) => `<b>${MODULE_INFO[k].name}</b>（${MODULE_INFO[k].text}）`).join('　')}</p>` : ''}${advisorRow}
       <table><thead><tr><th></th><th>武將</th><th>兵種</th><th class="num">Lv</th><th>EXP</th><th class="num">兵力</th><th class="num">統</th><th class="num">武</th><th class="num">智</th><th class="num">策略</th><th class="num">移動</th></tr></thead><tbody>${s.roster
         .map((r) => {
           const x = statLine(r);
           const dead = r.status === 'dead';
           const forced = ch.forced.includes(r.officerId);
           return `<tr class="${dead ? 'dead' : ''}"><td><input type="checkbox" data-deploy="${r.officerId}" ${deploy.includes(r.officerId) ? 'checked' : ''} ${dead || forced ? 'disabled' : ''}></td>
-            <td>${esc(offName(r.officerId))}${forced ? ' <span class="warn">必</span>' : ''}${dead ? '（陣亡）' : ''}</td><td>${esc(className(pack, r.classId))}</td>
+            <td>${esc(offName(r.officerId))}${forced ? ' <span class="warn">必</span>' : ''}${dead ? '（陣亡）' : ''}${
+              modulesOf(pack).bonds.on && bondedWith(pack, r.officerId).length ? ` <span class="muted" title="羈絆">♥${bondedWith(pack, r.officerId).map(offName).join('・')}</span>` : ''
+            }${modulesOf(pack).favoredTerrain.on && pack.favored?.[r.officerId]?.length ? ` <span class="muted" title="得意地形">⛰${pack.favored[r.officerId].map((t) => pack.terrains[t]?.name ?? t).join('・')}</span>` : ''}</td><td>${esc(className(pack, r.classId))}</td>
             <td class="num">${r.level}</td><td><span class="bar"><span style="width:${r.exp}%"></span></span></td>
             <td class="num">${x.troops}</td><td class="num">${x.st.lead}</td><td class="num">${x.st.war}</td><td class="num">${x.st.int}</td><td class="num">${x.sp}</td><td class="num">${x.move}</td></tr>`;
         })
@@ -281,6 +298,9 @@ $('#prep-screen').addEventListener('change', (e) => {
   if (el.dataset.deploy) {
     const id = el.dataset.deploy;
     deploy = (el as HTMLInputElement).checked ? [...deploy, id] : deploy.filter((x) => x !== id);
+  } else if (el.dataset.strategist !== undefined) {
+    save = { ...save!, strategist: el.value || undefined };
+    storeSave();
   } else if (el.dataset.equip && el.value) {
     try {
       save = equip(pack, save!, equipFor, el.dataset.equip as TreasureSlot, el.value === '-' ? null : el.value);
@@ -463,6 +483,17 @@ function draw() {
   panels();
 }
 
+/** What the rule modules add to this unit right now (bonds, favoured terrain, shared tactics). */
+function bonusLine(u: FieldUnit) {
+  const m = C().hooks?.modify?.(S(), u, u.pos);
+  const parts: string[] = [];
+  if (m?.war || m?.lead) parts.push(`羈絆 統+${m.lead ?? 0} 武+${m.war ?? 0}`);
+  if (m?.damageMul && m.damageMul !== 1) parts.push(`得意地形 傷害×${m.damageMul}`);
+  const shared = C().hooks?.extraTactics?.(S(), u) ?? [];
+  if (shared.length) parts.push(`軍師計策：${shared.map((id) => pack.tactics[id]?.name ?? id).join('、')}`);
+  return parts.length ? `<div class="good" style="font-size:13px">${parts.join('　')}</div>` : '';
+}
+
 function unitCard(u: FieldUnit) {
   const x = srpgOf(S());
   const t = unitTypeOf(C(), u);
@@ -472,6 +503,7 @@ function unitCard(u: FieldUnit) {
     <div>兵力 ${u.troops} / ${u.maxTroops}　士氣 ${u.morale}　策略 ${u.sp}</div>
     <div>統 ${u.stats.lead}　武 ${u.stats.war}　智 ${u.stats.int}　移動 ${t.move}　射程 ${t.minRange === t.maxRange ? t.maxRange : `${t.minRange}～${t.maxRange}`}</div>
     ${(t.tactics ?? []).length ? `<div class="muted">計策：${(t.tactics ?? []).map((id) => pack.tactics[id]?.name ?? id).join('、')}</div>` : ''}
+    ${bonusLine(u)}
     ${u.confused ? '<div class="warn">混亂中</div>' : ''}`;
 }
 
@@ -513,7 +545,7 @@ function panels() {
     actions.innerHTML = `<button class="primary" data-act="finish">${s.outcome.winner === 'player' ? '查看戰果 ▶' : '查看結果 ▶'}</button>`;
   } else actions.innerHTML = '<span class="muted">選取部隊後在這裡選行動</span>';
   const log = $('#log');
-  log.innerHTML = x.messages.slice(-50).map((m) => `<li class="${/升到|升階|得到/.test(m) ? 'lv' : ''}">${esc(m)}</li>`).join('');
+  log.innerHTML = x.messages.slice(-50).map((m) => `<li class="${/升到|升階|得到|援護/.test(m) ? 'lv' : ''}">${esc(m)}</li>`).join('');
   log.scrollTop = log.scrollHeight;
 }
 

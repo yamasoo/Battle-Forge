@@ -15,13 +15,32 @@ import {
   type OfficerSpec,
   type RtkData,
   type UnitTypeSpec,
+  attackTargets,
   createFieldBattle,
+  extraStrike,
+  forecast,
   isActive,
 } from '@battle-forge/rtk-rules';
 import { type TurnRules, TurnEngine } from '@battle-forge/turnkit';
-import { DIFFICULTIES } from './defaults.ts';
+import { DEFAULT_MODULES, DIFFICULTIES } from './defaults.ts';
 import { type Growable, classOf, effectiveStats, gainExp, knownTactics, maxSp, maxTroops, moveOf } from './growth.ts';
-import type { ChapterSpec, EnemySpec, Line, RosterOfficer, SrpgPack, SrpgSave } from './types.ts';
+import type { ChapterSpec, EnemySpec, Line, RosterOfficer, SrpgModules, SrpgPack, SrpgSave } from './types.ts';
+
+/** Module settings with defaults filled in. */
+export function modulesOf(pack: SrpgPack): Required<SrpgModules> {
+  const m = pack.rules.modules ?? {};
+  return {
+    bonds: { ...DEFAULT_MODULES.bonds, ...m.bonds },
+    assist: { ...DEFAULT_MODULES.assist, ...m.assist },
+    strategist: { ...DEFAULT_MODULES.strategist, ...m.strategist },
+    favoredTerrain: { ...DEFAULT_MODULES.favoredTerrain, ...m.favoredTerrain },
+  };
+}
+
+/** Officers bonded with `officerId`. */
+export function bondedWith(pack: SrpgPack, officerId: string): string[] {
+  return (pack.bonds ?? []).flatMap((b) => (b.a === officerId ? [b.b] : b.b === officerId ? [b.a] : []));
+}
 
 export const PLAYER = 'player';
 export const ENEMY = 'enemy';
@@ -274,6 +293,37 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
   };
   const base = createFieldBattle(scenario, data, cfg, seed);
   const ctx = base.ctx;
+  const mods = modulesOf(pack);
+  const strategistId = mods.strategist.on && save.strategist && deploy.includes(save.strategist) ? save.strategist : null;
+  ctx.hooks = {
+    modify: (s, u, posKey) => {
+      const x = srpgOf(s);
+      const officer = x.officerOf[u.id] ?? u.id;
+      let lead = 0;
+      let war = 0;
+      let damageMul = 1;
+      if (mods.bonds.on) {
+        const friends = new Set(bondedWith(pack, officer));
+        if (friends.size) {
+          const here = parseHexKey(posKey);
+          const n = s.units.filter((o) => o.id !== u.id && o.side === u.side && isActive(o) && friends.has(x.officerOf[o.id] ?? o.id) && hexDistance(here, parseHexKey(o.pos)) === 1).length;
+          const k = Math.min(n, mods.bonds.maxAllies);
+          lead += k * mods.bonds.lead;
+          war += k * mods.bonds.war;
+        }
+      }
+      if (mods.favoredTerrain.on) {
+        const t = ctx.grid.terrainIdAt(parseHexKey(posKey));
+        if (t && pack.favored?.[officer]?.includes(t)) damageMul *= mods.favoredTerrain.damageMul;
+      }
+      return lead || war || damageMul !== 1 ? { lead, war, damageMul } : null;
+    },
+    extraTactics: (s, u) => {
+      if (!strategistId || u.side !== PLAYER || u.id === strategistId) return [];
+      const adv = s.units.find((o) => o.id === strategistId);
+      return adv && isActive(adv) ? (ctx.data.unitTypes[adv.unitType]?.tactics ?? []) : [];
+    },
+  };
   const initial = structuredClone(base.initial);
   for (const u of initial.units) {
     const p = plans.find((x) => x.id === u.id)!;
@@ -355,6 +405,23 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
         if (victim && enemyLoss) gain += Math.round((20 * enemyLoss) / Math.max(1, victim.maxTroops));
         gain += kills * ex.kill + bossKills * ex.commanderKill;
         award(s, u, Math.round(gain * factor));
+      }
+      // 援護攻擊: one adjacent ally who can reach the target strikes once more.
+      if (mods.assist.on && action === 'attack' && victim && isActive(victim) && isActive(u)) {
+        const helpers = s.units
+          .filter((o) => o.id !== u.id && o.side === u.side && isActive(o) && o.confused === 0 && hexDistance(parseHexKey(o.pos), parseHexKey(victim.pos)) === 1 && attackTargets(ctx, s, o).some((t) => t.id === victim.id))
+          .map((o) => ({ o, dmg: forecast(ctx, s, o, victim).damage }))
+          .sort((a, b) => b.dmg - a.dmg || a.o.id.localeCompare(b.o.id));
+        const h = helpers[0]?.o;
+        if (h) {
+          const wasActive = isActive(victim);
+          extraStrike(ctx, s, h, victim, mods.assist.ratio, rng, '援護攻擊');
+          if (h.side === PLAYER) award(s, h, mods.assist.exp + (wasActive && !isActive(victim) ? pack.rules.exp.kill : 0));
+          if (wasActive && !isActive(victim) && h.side === PLAYER && x.drops[victim.id] && !x.found.includes(x.drops[victim.id])) {
+            x.found.push(x.drops[victim.id]);
+            s.extra.messages.push(`${h.name}得到了${pack.treasures[x.drops[victim.id]]?.name ?? x.drops[victim.id]}！`);
+          }
+        }
       }
       // The defender earns a little for striking back.
       if (victim && victim.side === PLAYER && isActive(victim) && action === 'attack') {
