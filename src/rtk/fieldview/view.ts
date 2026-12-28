@@ -19,6 +19,7 @@ import {
   unitTypeOf,
 } from '@battle-forge/rtk-rules';
 import type { Command } from '@battle-forge/turnkit';
+import { assetUrl, loadedImage, portraitUrl } from '../../shared/assets.ts';
 
 /**
  * The hex field-battle screen (map, unit panel, actions, log, duel window),
@@ -118,6 +119,7 @@ const CSS = `
 .fv .muted { color: #9a978f; }
 .fv .warn { color: #ffd24a; }
 .fv .terrain { color: #c9c5b8; }
+.fv .unit img.face { float: right; width: 64px; height: 64px; object-fit: cover; border-radius: 6px; margin-left: 8px; border: 1px solid #4a4d58; }
 .fv .forecast { margin-top: 6px; color: #ff9c8a; font-weight: 600; }
 .fv .buttons, .fv .fv-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .fv button { background: #3b3e48; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
@@ -333,12 +335,28 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
       g.beginPath();
       g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
       const base = unit.side === human ? '#2f5fb3' : '#b33a2f';
-      g.fillStyle = unit.acted && unit.side === engine().activeSide ? '#7a7a7a' : base;
+      const done = unit.acted && unit.side === engine().activeSide;
+      g.fillStyle = done ? '#7a7a7a' : base;
       g.fill();
-      g.lineWidth = unit.id === selected ? 3 : unit.commander ? 2.5 : 1.5;
-      g.strokeStyle = unit.id === selected ? '#ffd24a' : unit.commander ? '#f3e2a0' : '#1b1b1b';
+      // A unit type with a map sprite is drawn with it (greyed once it has acted); otherwise the officer's glyph.
+      const sprite = loadedImage(assetUrl(battle.ctx.data.unitTypes[unit.unitType]?.spriteAssetId), draw);
+      if (sprite) {
+        g.save();
+        g.beginPath();
+        g.arc(p.x, p.y, SIZE * 0.58, 0, Math.PI * 2);
+        g.clip();
+        if (done) g.filter = 'grayscale(1) brightness(0.8)';
+        const k = (SIZE * 1.16) / Math.max(sprite.naturalWidth, sprite.naturalHeight);
+        g.drawImage(sprite, p.x - (sprite.naturalWidth * k) / 2, p.y - (sprite.naturalHeight * k) / 2, sprite.naturalWidth * k, sprite.naturalHeight * k);
+        g.restore();
+      }
+      g.beginPath();
+      g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
+      g.lineWidth = unit.id === selected ? 3 : unit.commander ? 2.5 : sprite ? 2.5 : 1.5;
+      g.strokeStyle = unit.id === selected ? '#ffd24a' : unit.commander ? '#f3e2a0' : sprite ? base : '#1b1b1b';
       g.stroke();
-      drawText(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
+      if (sprite) drawText(unit.glyph, p.x + SIZE * 0.45, p.y - SIZE * 0.45, '#fff', 'bold 11px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
+      else drawText(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
       if (unit.confused > 0) drawText('亂', p.x + SIZE * 0.55, p.y - SIZE * 0.55, '#ffd24a', 'bold 11px sans-serif');
       const w = SIZE * 1.2;
       g.fillStyle = 'rgba(0,0,0,0.55)';
@@ -356,7 +374,8 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
 
   function unitCard(x: FieldUnit) {
     const t = unitTypeOf(ctx(), x);
-    return `<div class="unit"><b>${x.name}</b>（${sideName(x.side)}・${t.name}${x.commander ? '・總大將' : ''}）
+    const face = portraitUrl(battle.ctx.data.officers[x.officerId]);
+    return `<div class="unit">${face ? `<img class="face" src="${face}" alt="" onerror="this.remove()">` : ''}<b>${x.name}</b>（${sideName(x.side)}・${t.name}${x.commander ? '・總大將' : ''}）
       <div>兵力 ${x.troops} / ${x.maxTroops}　士氣 ${x.morale}　策略 ${x.sp}</div>
       <div>統 ${x.stats.lead}　武 ${x.stats.war}　智 ${x.stats.int}</div>
       <div>移動 ${t.move}　射程 ${t.minRange === t.maxRange ? t.maxRange : `${t.minRange}～${t.maxRange}`}${x.confused ? '　<span class="warn">混亂中</span>' : ''}</div></div>`;

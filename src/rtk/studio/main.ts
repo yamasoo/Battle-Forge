@@ -1,3 +1,4 @@
+import { BGM_OPTIONS, BGM_SCENE_NAMES, type BgmScene, portraitField, resolveAssetValues, withExportAssets } from '../../shared/assets.ts';
 import { exportGameHtml } from '../../shared/exportGame.ts';
 /**
  * 群雄劇本工坊: left = steps, middle = the current step (AI helper on top, list,
@@ -317,6 +318,7 @@ function renderOfficers(): string {
       ? `<div class="box"><h3>${esc(r.name)} <span class="grow"></span><button class="danger" data-action="del-officer">刪除</button></h3>
       <div class="form">
         <label>名稱<input data-o="name" value="${esc(r.name)}" /></label>
+        ${portraitField(r, 'data-o="portrait"', esc)}
         <label>所屬<select data-o="faction">${opt('', '在野', o.faction)}${s.factions.map((f) => opt(f.id, f.name, o.faction)).join('')}</select></label>
         <label>所在城<select data-o="city">${s.cities.map((c) => opt(c.id, c.name, o.city)).join('')}</select></label>
         ${(Object.keys(STAT_LABEL) as Array<keyof typeof STAT_LABEL>).map((k) => `<label>${STAT_LABEL[k]}<input type="number" min="1" max="100" data-stat="${k}" value="${r.stats[k]}" /></label>`).join('')}
@@ -397,6 +399,11 @@ function renderRules(): string {
     <div class="box"><h3>電腦勢力</h3><div class="form">
       <label>進攻門檻（兵力倍數）<input type="number" step="0.05" min="1" data-ai="attackRatio" value="${project.ai.attackRatio}" /><span class="muted" style="font-size:11px">越小越積極；保守 1.8／普通 1.5／積極 1.25</span></label>
       <label>出征後留守比例<input type="number" step="0.05" min="0" max="0.9" data-ai="garrisonShare" value="${project.ai.garrisonShare}" /></label>
+    </div></div>
+    <div class="box"><h3>背景音樂</h3><div class="muted" style="font-size:12px;margin-bottom:6px">預設用內建「東方戰陣」曲；選「無」就不播。</div><div class="form">
+      ${(['map', 'battle', 'siege', 'victory', 'defeat'] as BgmScene[])
+        .map((k) => `<label>${BGM_SCENE_NAMES[k]}<select data-bgm="${k}">${BGM_OPTIONS.map(([v, l]) => opt(v, l, s.bgm?.[k] ?? '')).join('')}</select></label>`)
+        .join('')}
     </div></div>`;
 }
 
@@ -571,6 +578,13 @@ function acceptPending() {
 }
 
 let exporting = false;
+
+/** The scenario as a game file: default portraits and music filled in as files to embed. */
+function rtkExportBundle() {
+  const b = toPlaytest(project);
+  const a = withExportAssets(b.roster, b.spec.bgm, ['map', 'battle', 'siege', 'victory', 'defeat']);
+  return resolveAssetValues({ ...b, roster: a.officers as typeof b.roster, spec: { ...b.spec, bgm: a.bgm } });
+}
 
 function download(name: string, text: string) {
   const a = document.createElement('a');
@@ -802,7 +816,7 @@ function onClick(ev: MouseEvent) {
     case 'export-html':
       exporting = true;
       render();
-      void exportGameHtml('rtk', toPlaytest(project), project.name).then((err) => {
+      void exportGameHtml('rtk', rtkExportBundle(), project.name).then((err) => {
         exporting = false;
         render();
         if (err) alert(err);
@@ -878,6 +892,8 @@ function onChange(ev: Event) {
       const o = p.scenario!.officers.find((x) => x.id === oid)! as unknown as Record<string, unknown>;
       if (d.stat) p.roster[oid].stats[d.stat as keyof typeof STAT_LABEL] = Math.max(1, Math.min(100, num()));
       else if (d.o === 'name') p.roster[oid].name = el.value;
+      else if (d.o === 'portrait') p.roster[oid].portraitAssetId = el.value === '__url' ? './assets/' : el.value || undefined;
+      else if (d.o === 'url:portrait') p.roster[oid].portraitAssetId = el.value.trim() || undefined;
       else if (d.o === 'faction') {
         o.faction = el.value || null;
         o.hidden = el.value ? undefined : true;
@@ -886,6 +902,12 @@ function onChange(ev: Event) {
       else o[d.o!] = num();
     });
   }
+  if (d.bgm)
+    return edit((p) => {
+      const sp = p.scenario!;
+      sp.bgm = { ...sp.bgm, [d.bgm!]: el.value };
+      if (!el.value) delete sp.bgm[d.bgm!];
+    });
   if (d.s)
     return edit((p) => {
       const sp = p.scenario! as unknown as Record<string, unknown>;

@@ -65,6 +65,7 @@ import {
 } from '@battle-forge/srpg-rules';
 import type { Command } from '@battle-forge/turnkit';
 import { SPEEDS, nextReady, readSpeed, writeSpeed } from '../../rtk/fieldview/view.ts';
+import { BgmPlayer, assetUrl, bgmFor, loadedImage, portraitUrl } from '../../shared/assets.ts';
 import { DEMO_PACK } from '../demo.ts';
 import { SRPG_PLAYTEST_KEY, loadPlaytestPack } from '../studio/model.ts';
 
@@ -185,7 +186,16 @@ function slotSummary(s: SrpgSave) {
   return `${ch ? esc(ch.title) : '<span class="good">已全部通關</span>'}　金 ${s.gold}　${DIFFICULTIES[s.difficulty ?? 'normal'].name}${s.ironman ? '　<span class="warn">鐵人</span>' : ''}　<span class="muted">${when(s.savedAt)}</span>`;
 }
 
+const bgm = new BgmPlayer();
 function show(id: 'title' | 'prep' | 'battle' | 'result') {
+  if (id === 'title') bgm.play(bgmFor(pack.bgm, 'menu'));
+  else if (id === 'prep') bgm.play(bgmFor(pack.bgm, 'prep'));
+  else if (id === 'battle' && battle) {
+    const own = battle.chapter.bgm;
+    // The last chapter (or a survive-the-onslaught chapter) gets the 決戰 track.
+    const boss = battle.chapter === pack.chapters[pack.chapters.length - 1] || battle.chapter.objective.kind === 'survive';
+    bgm.play(own === 'none' ? null : own || bgmFor(pack.bgm, boss ? 'boss' : 'battle'));
+  }
   for (const s of ['title', 'prep', 'battle', 'result']) $(`#${s}-screen`).hidden = s !== id;
   if (id !== 'battle') {
     $('#status').textContent = '';
@@ -213,7 +223,8 @@ function nextLine() {
     return;
   }
   box.hidden = false;
-  box.innerHTML = `<div class="talk-box"><div class="who">${line.speaker ? esc(offName(line.speaker)) : '&nbsp;'}</div><div class="text">${esc(line.text)}</div><div class="next">點一下或按 Enter 繼續 ▸（Esc 全部略過）</div></div>`;
+  const face = line.speaker ? portraitUrl(pack.officers[line.speaker]) : null;
+  box.innerHTML = `<div class="talk-box">${face ? `<img class="face" src="${face}" alt="" onerror="this.remove()">` : ''}<div class="who">${line.speaker ? esc(offName(line.speaker)) : '&nbsp;'}</div><div class="text">${esc(line.text)}</div><div class="next">點一下或按 Enter 繼續 ▸（Esc 全部略過）</div></div>`;
 }
 $('#talk').addEventListener('click', nextLine);
 
@@ -640,12 +651,29 @@ function draw() {
     g.beginPath();
     g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
     const ctActive = B().engine.ctMode && s.ct?.active === unit.id;
-    g.fillStyle = unit.acted && unit.side === B().engine.activeSide && !B().engine.ctMode ? '#7a7a7a' : unit.side === 'player' ? '#2f5fb3' : '#b33a2f';
+    const done = unit.acted && unit.side === B().engine.activeSide && !B().engine.ctMode;
+    const base = unit.side === 'player' ? '#2f5fb3' : unit.side === 'ally' ? '#2f9a5f' : '#b33a2f';
+    g.fillStyle = done ? '#7a7a7a' : base;
     g.fill();
-    g.lineWidth = unit.id === selected || ctActive ? 3.5 : unit.commander ? 2.5 : 1.5;
-    g.strokeStyle = unit.id === selected ? '#ffd24a' : ctActive ? '#ffffff' : unit.commander ? '#f3e2a0' : '#1b1b1b';
+    // Map sprite of the unit's class when the pack has one; otherwise the glyph disc.
+    const sprite = loadedImage(assetUrl(C().data.unitTypes[unit.unitType]?.spriteAssetId), draw);
+    if (sprite) {
+      g.save();
+      g.beginPath();
+      g.arc(p.x, p.y, SIZE * 0.58, 0, Math.PI * 2);
+      g.clip();
+      if (done) g.filter = 'grayscale(1) brightness(0.8)';
+      const k = (SIZE * 1.16) / Math.max(sprite.naturalWidth, sprite.naturalHeight);
+      g.drawImage(sprite, p.x - (sprite.naturalWidth * k) / 2, p.y - (sprite.naturalHeight * k) / 2, sprite.naturalWidth * k, sprite.naturalHeight * k);
+      g.restore();
+      g.beginPath();
+      g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
+    }
+    g.lineWidth = unit.id === selected || ctActive ? 3.5 : unit.commander || sprite ? 2.5 : 1.5;
+    g.strokeStyle = unit.id === selected ? '#ffd24a' : ctActive ? '#ffffff' : unit.commander ? '#f3e2a0' : sprite ? base : '#1b1b1b';
     g.stroke();
-    text(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
+    if (sprite) text(unit.glyph, p.x + SIZE * 0.5, p.y + SIZE * 0.3, '#fff', 'bold 10px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
+    else text(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
     text(String(x.levels[unit.id] ?? ''), p.x - SIZE * 0.58, p.y - SIZE * 0.55, '#fff', 'bold 10px sans-serif');
     if (unit.confused > 0) text('亂', p.x + SIZE * 0.55, p.y - SIZE * 0.55, '#ffd24a', 'bold 11px sans-serif');
     const w = SIZE * 1.2;
@@ -677,7 +705,8 @@ function unitCard(u: FieldUnit) {
   const x = srpgOf(S());
   const t = unitTypeOf(C(), u);
   const exp = x.exp[u.id];
-  return `<div><b>${esc(u.name)}</b>　Lv ${x.levels[u.id]}　${esc(t.name)}${u.commander ? '・<span class="warn">目標</span>' : ''}</div>
+  const face = portraitUrl(pack.officers[x.officerOf[u.id] ?? u.officerId]);
+  return `${face ? `<img class="face" src="${face}" alt="" onerror="this.remove()">` : ''}<div><b>${esc(u.name)}</b>　Lv ${x.levels[u.id]}　${esc(t.name)}${u.commander ? '・<span class="warn">目標</span>' : ''}</div>
     ${exp !== undefined ? `<div>EXP <span class="bar"><span style="width:${exp}%"></span></span> ${exp}/100</div>` : ''}
     <div>兵力 ${u.troops} / ${u.maxTroops}　士氣 ${u.morale}　策略 ${u.sp}${x.will?.[u.id] !== undefined ? `　<span class="${x.will[u.id] >= curMods().will.specialAt ? 'warn' : ''}">氣力 ${x.will[u.id]}</span>` : ''}</div>
     <div>統 ${u.stats.lead}　武 ${u.stats.war}　智 ${u.stats.int}　移動 ${t.move}　射程 ${t.minRange === t.maxRange ? t.maxRange : `${t.minRange}～${t.maxRange}`}</div>
@@ -970,6 +999,7 @@ function renderResult() {
   show('result');
   const { report } = lastReport!;
   const won = report.result === 'win';
+  bgm.play(bgmFor(pack.bgm, won ? 'victory' : 'defeat'));
   $('#result-screen').innerHTML = `
     <div class="card"><h2 class="${won ? 'good' : 'bad'}">${won ? '勝利' : '敗北'}：${esc(REASON[report.reason] ?? report.reason)}（${report.turns} 回合）</h2>
       ${won ? '' : '<p class="muted">敗北不會扣經驗或寶物，可以調整編成再挑戰。</p>'}</div>
@@ -1088,6 +1118,15 @@ $('#btn-title').addEventListener('click', () => {
   renderTitle();
 });
 
+{
+  const b = $<HTMLButtonElement>('#btn-bgm');
+  const label = () => (b.textContent = bgm.muted ? '♪ 關' : '♪ 開');
+  label();
+  b.addEventListener('click', () => {
+    bgm.setMuted(!bgm.muted);
+    label();
+  });
+}
 $('#pack-title').textContent = `⚔ ${pack.name}`;
 if (custom && !embedded) $('#pack-sub').textContent = '戰棋工坊試玩';
 document.title = embedded ? pack.name : `戰棋試玩 · ${pack.name}`;

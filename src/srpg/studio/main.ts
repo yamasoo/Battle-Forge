@@ -1,3 +1,4 @@
+import { BGM_OPTIONS, BGM_SCENE_NAMES, type BgmScene, portraitField, resolveAssetValues, withExportAssets } from '../../shared/assets.ts';
 import { exportGameHtml } from '../../shared/exportGame.ts';
 /**
  * 戰棋工坊：left = steps, middle = the current step (AI helper on top, list, then the
@@ -236,6 +237,7 @@ function renderRoster() {
         <button class="danger" data-action="del-officer">刪除</button></h3>
       <div class="form">
         <label>名字<input data-o="name" value="${esc(o.name)}"/></label>
+        ${portraitField(o, 'data-o="portrait"', esc)}
         ${(['lead', 'war', 'int', 'pol', 'cha'] as const).map((k) => `<label>${{ lead: '統率', war: '武力', int: '智力', pol: '政治', cha: '魅力' }[k]}<input type="number" min="1" max="100" data-stat="${k}" value="${o.stats[k]}"/></label>`).join('')}
         ${
           start
@@ -287,6 +289,7 @@ function renderChapters() {
       ${objectiveForm(cur)}
       <label class="wide">勝敗說明（畫面上顯示）<input data-ch="objectiveText" value="${esc(cur.objectiveText)}"/></label>
       <label>時限（回合）<input type="number" min="3" max="60" data-ch="maxDays" value="${cur.maxDays}"/></label>
+      <label>本章音樂<select data-chbgm>${BGM_OPTIONS.map(([v, l]) => opt(v, v ? l : '沿用作品設定', cur.bgm ?? '')).join('')}</select></label>
       <label>出擊上限<input type="number" min="1" max="12" data-ch="deployCap" value="${cur.deployCap}"/></label>
       <label style="flex-direction:row;align-items:center;gap:6px;color:var(--text)"><input type="checkbox" data-ch="ironman" ${cur.ironman ? 'checked' : ''}/>這章固定鐵人（陣亡不復活）</label>
       <div class="wide"><h4>必須出擊</h4><div class="links">${army.map((id) => `<label><input type="checkbox" data-forced="${id}" ${cur.forced.includes(id) ? 'checked' : ''}/>${esc(offName(id))}</label>`).join('')}</div></div>
@@ -630,6 +633,11 @@ function renderRules() {
       <label>寶物賣價比例${num('data-rule="sellRate"', r.sellRate ?? DEFAULT_SRPG_RULES.sellRate, 0.05, 0)}</label>
       <label>起始金錢${num('data-startgold', c.startGold, 50, 0)}</label>
     </div></div>
+    <div class="box"><h3>背景音樂</h3><div class="muted" style="font-size:12px;margin-bottom:6px">預設用內建「東方戰陣」曲；最後一章與「撐過 N 回合」的章節播決戰曲。每章也可以在「章節」步驟另外指定。</div><div class="form">
+      ${(['menu', 'prep', 'battle', 'boss', 'victory', 'defeat'] as BgmScene[])
+        .map((k) => `<label>${BGM_SCENE_NAMES[k]}<select data-bgm="${k}">${BGM_OPTIONS.map(([v, l]) => opt(v, l, c.bgm?.[k] ?? '')).join('')}</select></label>`)
+        .join('')}
+    </div></div>
     <h3 style="margin:16px 0 8px">擴充模組</h3>
     ${(Object.keys(MODULE_INFO) as Array<keyof typeof DEFAULT_MODULES>).map(moduleBox).join('')}`;
 }
@@ -830,6 +838,16 @@ async function runAi(request: string) {
 
 let exporting = false;
 
+/** The work as a game file: default portraits and music filled in as files to embed. */
+function srpgExportBundle() {
+  const b = exportBundle(project);
+  const c = structuredClone(b.content!);
+  const a = withExportAssets(c.officers, c.bgm, ['menu', 'prep', 'battle', 'boss', 'victory', 'defeat']);
+  c.officers = a.officers as typeof c.officers;
+  c.bgm = a.bgm;
+  return resolveAssetValues({ ...b, content: c });
+}
+
 function download(name: string, text: string) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -1024,7 +1042,7 @@ function onClick(ev: MouseEvent) {
     case 'export-html':
       exporting = true;
       render();
-      void exportGameHtml('srpg', exportBundle(project), project.name).then((err) => {
+      void exportGameHtml('srpg', srpgExportBundle(), project.name).then((err) => {
         exporting = false;
         render();
         if (err) alert(err);
@@ -1060,6 +1078,8 @@ function onChange(ev: Event) {
     return edit((p) => {
       const o = p.content!.officers[selOfficer];
       if (d.stat) o.stats[d.stat as 'lead'] = Math.max(1, Math.min(100, num()));
+      else if (d.o === 'portrait') o.portraitAssetId = el.value === '__url' ? './assets/' : el.value || undefined;
+      else if (d.o === 'url:portrait') o.portraitAssetId = el.value.trim() || undefined;
       else o.name = el.value || o.name;
     });
   if (d.start || d.startTreasure)
@@ -1196,6 +1216,13 @@ function onChange(ev: Event) {
     });
   }
   if (d.gate) return editCh((c) => (c.gates![Number(d.gate)].hp = Math.max(1, num())));
+  if (d.bgm)
+    return edit((p) => {
+      const c = p.content!;
+      c.bgm = { ...c.bgm, [d.bgm!]: el.value };
+      if (!el.value) delete c.bgm[d.bgm!];
+    });
+  if (d.chbgm !== undefined) return editCh((c) => (c.bgm = el.value || undefined));
   if (d.ev) {
     const [i, k] = d.ev.split(':');
     return editCh((c) => {

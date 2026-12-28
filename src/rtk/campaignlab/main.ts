@@ -18,6 +18,7 @@ import {
   finishBattleByAi,
   runAiFactions,
 } from '@battle-forge/rtk-rules';
+import { BgmPlayer, bgmFor } from '../../shared/assets.ts';
 import { type FieldView, OUTCOME_REASON, mountFieldView } from '../fieldview/view.ts';
 import { RTK194, RTK194_CITY_POS, RTK194_OFFICERS } from '../scenarios/rtk194.ts';
 import { PLAYTEST_KEY, type PlaytestBundle } from '../studio/model.ts';
@@ -384,7 +385,10 @@ function renderLog() {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
+const bgm = new BgmPlayer();
+const sceneBgm = () => SCENARIOS[scenarioIndex].spec.bgm;
 function render() {
+  if (layer.hidden) bgm.play(bgmFor(sceneBgm(), 'map'));
   renderHead();
   renderMap();
   renderCity();
@@ -474,6 +478,7 @@ function fightPending(done: () => void, resumeLog: unknown[] = []) {
   battleTitle.innerHTML = `<b>${esc(target.name)}之戰</b>　${esc(names.attacker)}進攻 ${esc(names.defender)}　<span class="muted">你指揮${human === 'attacker' ? '攻方' : '守方'}${input.defense > 0 ? '・攻城戰' : '・野戰'}</span>`;
   battleResult.innerHTML = '';
   layer.hidden = false;
+  bgm.play(bgmFor(sceneBgm(), input.defense > 0 ? 'siege' : 'battle'));
   view = mountFieldView(battleRoot, {
     battle,
     human,
@@ -485,6 +490,7 @@ function fightPending(done: () => void, resumeLog: unknown[] = []) {
     onOutcome: (b) => {
       const o = b.engine.state.outcome!;
       const won = o.winner === human;
+      bgm.play(bgmFor(sceneBgm(), won ? 'victory' : 'defeat'));
       battleResult.innerHTML = `<span class="big">${won ? '勝利' : '敗北'}</span>　${esc(OUTCOME_REASON[o.reason] ?? o.reason)}　<button id="battle-back">返回大地圖</button>`;
       $('#battle-back').addEventListener('click', () => {
         settle(p, b.engine.log);
@@ -623,6 +629,15 @@ saveDialog.addEventListener('click', (e) => {
   }
 });
 $('#save-btn').addEventListener('click', openSaves);
+{
+  const b = $<HTMLButtonElement>('#bgm-btn');
+  const show = () => (b.textContent = bgm.muted ? '♪ 音樂：關' : '♪ 音樂：開');
+  show();
+  b.addEventListener('click', () => {
+    bgm.setMuted(!bgm.muted);
+    show();
+  });
+}
 
 $('#end-month').addEventListener('click', () => advance(1));
 $('#year').addEventListener('click', () => advance(12));

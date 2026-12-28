@@ -122,7 +122,8 @@ export function buildCampaignBattle(input: CampaignBattleInput, data: RtkData): 
   if (input.defender && input.defender.officers.length) side(input.defender, 'defender', siege ? SIEGE_DEFENCE_SLOTS : FIELD_DEFENCE_SLOTS, siege);
 
   const officers = { ...data.officers };
-  for (const o of [...input.attacker.officers, ...(input.defender?.officers ?? [])]) officers[o.id] = { id: o.id, name: o.name, stats: o.stats };
+  for (const o of [...input.attacker.officers, ...(input.defender?.officers ?? [])])
+    officers[o.id] = { id: o.id, name: o.name, stats: o.stats, portraitAssetId: data.officers[o.id]?.portraitAssetId };
 
   const scenario: FieldScenarioSpec = {
     id: map.id,

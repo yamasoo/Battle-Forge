@@ -134,6 +134,8 @@ export interface SrpgPack {
   /** Roster at the start of chapter 1. */
   startRoster: RosterJoin[];
   startGold: number;
+  /** Music per scene (menu, prep, battle, boss, victory, defeat): a URL, or 'none'; missing = default set. */
+  bgm?: Record<string, string>;
   /** Consumables; missing = DEFAULT_ITEMS. */
   items?: Record<string, ItemSpec>;
   /** Consumables at the start of chapter 1; missing = DEFAULT_START_ITEMS. */
@@ -267,6 +269,8 @@ export interface ChapterSpec {
   next?: ChapterBranch[];
   /** Marks a chapter that ends the story when won, even if more chapters follow (branch endings). */
   ending?: boolean;
+  /** Battle music for this chapter (URL or 'none'); missing = the pack's battle track. */
+  bgm?: string;
   seed?: number;
 }
 

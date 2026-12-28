@@ -4,24 +4,28 @@
  * to the 戰棋試玩頁.
  */
 import { type HexTuple, axialToOffset, fromTuple, offsetToAxial, toTuple } from '@battle-forge/hexgrid';
-import type { OfficerSpec } from '@battle-forge/rtk-rules';
+import type { OfficerSpec, TacticSpec } from '@battle-forge/rtk-rules';
 import {
   type ChapterSpec,
   DEFAULT_CLASSES,
+  DEFAULT_ITEMS,
   DEFAULT_LINES,
   DEFAULT_SRPG_RULES,
   DEFAULT_TREASURES,
   type Difficulty,
   type EnemySpec,
+  type ItemSpec,
   type Line,
   type BondSpec,
   type RosterJoin,
+  type SrpgClassSpec,
   type SrpgModules,
   type SrpgRules,
   SRPG_TACTICS,
   SRPG_TERRAINS,
   type SrpgPack,
   type SrpgSave,
+  type TreasureSpec,
   autoPlayBattle,
   createSrpgBattle,
   finishChapter,
@@ -74,6 +78,13 @@ export interface SrpgContent {
   startGold: number;
   chapters: ChapterSpec[];
   lords: string[];
+  /** Music per scene (see shared/assets BGM scenes). */
+  bgm?: Record<string, string>;
+  /** Edits on top of the built-in classes, tactics, treasures and items (same ids replace, new ids add). */
+  classes?: Record<string, SrpgClassSpec>;
+  tactics?: Record<string, TacticSpec>;
+  treasures?: Record<string, TreasureSpec>;
+  items?: Record<string, ItemSpec>;
 }
 
 export interface SrpgProject {
@@ -114,9 +125,11 @@ export function toPack(p: SrpgProject): SrpgPack {
     spirits: c.spirits,
     terrains: SRPG_TERRAINS,
     lines: DEFAULT_LINES,
-    classes: DEFAULT_CLASSES,
-    tactics: SRPG_TACTICS,
-    treasures: DEFAULT_TREASURES,
+    classes: { ...DEFAULT_CLASSES, ...c.classes },
+    tactics: { ...SRPG_TACTICS, ...c.tactics },
+    treasures: { ...DEFAULT_TREASURES, ...c.treasures },
+    items: c.items ? { ...DEFAULT_ITEMS, ...c.items } : undefined,
+    bgm: c.bgm,
     officers: c.officers,
     chapters: c.chapters,
     startRoster: c.startRoster,

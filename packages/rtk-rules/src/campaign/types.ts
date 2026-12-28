@@ -238,6 +238,8 @@ export interface CampaignScenarioSpec {
   }>;
   /** Scripted history: see CAMPAIGN_TRIGGERS and CAMPAIGN_ACTIONS. */
   events?: EventSpec[];
+  /** Music per scene (map, battle, siege, duel, victory, defeat): a URL, or 'none' for silence; missing = default set. */
+  bgm?: Record<string, string>;
   seed?: number;
 }
 
