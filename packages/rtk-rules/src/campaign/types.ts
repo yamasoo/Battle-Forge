@@ -1,0 +1,215 @@
+import type { OfficerStats } from '../types.ts';
+
+export type OfficerStatus = 'serving' | 'free' | 'prisoner' | 'unborn' | 'dead';
+
+export interface CampaignOfficer {
+  id: string;
+  name: string;
+  stats: OfficerStats;
+  status: OfficerStatus;
+  /** Faction served (serving) or holding them (prisoner); null when free. */
+  faction: string | null;
+  city: string;
+  /** 0..100. Rulers are always 100. */
+  loyalty: number;
+  /** 0..149 compatibility; officers close to their ruler's value stay loyal more easily. */
+  affinity: number;
+  born: number;
+  /** Year the officer appears in the world (as a free officer in `city`). */
+  debutYear: number;
+  /** Natural death year (used only when lifespans are on). */
+  deathYear: number;
+  /** Free officers stay hidden until found with 搜索. */
+  hidden: boolean;
+  /** Officer ids of blood relatives (succession prefers them). */
+  kin: string[];
+  /** Has used a command this month. */
+  acted: boolean;
+}
+
+export interface CampaignCity {
+  id: string;
+  name: string;
+  owner: string | null;
+  governor: string | null;
+  adjacent: string[];
+  population: number;
+  agriculture: number;
+  agricultureMax: number;
+  commerce: number;
+  commerceMax: number;
+  /** 治水 0..100: lowers flood and plague chance. */
+  floodControl: number;
+  defense: number;
+  defenseMax: number;
+  gold: number;
+  food: number;
+  troops: number;
+  /** 訓練 0..100: troops start battles with morale 50 + training / 2. */
+  training: number;
+  /** 民忠 0..100. */
+  loyalty: number;
+  /** Commands used this month. */
+  commandsUsed: number;
+}
+
+export interface FactionRelation {
+  /** Months of alliance left (0 = none). */
+  alliance: number;
+  /** Months of truce left (0 = none). */
+  truce: number;
+}
+
+export interface CampaignFaction {
+  id: string;
+  name: string;
+  color: string;
+  ruler: string;
+  alive: boolean;
+  relations: Record<string, FactionRelation>;
+}
+
+export interface CampaignBattleReport {
+  year: number;
+  month: number;
+  from: string;
+  city: string;
+  attacker: string;
+  defender: string | null;
+  winner: string | null;
+  captured: string[];
+  days: number;
+}
+
+export interface CampaignState {
+  year: number;
+  month: number;
+  playerFaction: string;
+  factions: Record<string, CampaignFaction>;
+  cities: Record<string, CampaignCity>;
+  officers: Record<string, CampaignOfficer>;
+  rngState: number;
+  log: string[];
+  battles: CampaignBattleReport[];
+  /** Set when the game is decided. */
+  outcome: { winner: string | null; reason: 'unified' | 'player_destroyed' } | null;
+}
+
+export interface CampaignRules {
+  lifespan: boolean;
+  /** Gold income each January = commerce × population / goldDivisor. */
+  goldDivisor: number;
+  /** Food income each July = agriculture × population / foodDivisor. */
+  foodDivisor: number;
+  /** Monthly food eaten = troops / troopsPerFood. */
+  troopsPerFood: number;
+  /** Monthly gold salary per serving officer. */
+  salary: number;
+  maxCommandsPerCity: number;
+  /** Officers below this loyalty may leave each month. */
+  defectBelow: number;
+}
+
+export const DEFAULT_CAMPAIGN_RULES: CampaignRules = {
+  lifespan: true,
+  goldDivisor: 1000,
+  foodDivisor: 800,
+  troopsPerFood: 50,
+  salary: 10,
+  maxCommandsPerCity: 3,
+  defectBelow: 30,
+};
+
+export type CampaignCommand =
+  // 內政
+  | { kind: 'develop'; city: string; officer: string }
+  | { kind: 'commerce'; city: string; officer: string }
+  | { kind: 'floodControl'; city: string; officer: string }
+  | { kind: 'fortify'; city: string; officer: string }
+  | { kind: 'giveRice'; city: string; officer: string; amount: number }
+  // 軍事
+  | { kind: 'draft'; city: string; officer: string; amount: number }
+  | { kind: 'train'; city: string; officer: string }
+  | { kind: 'march'; city: string; officers: string[]; target: string; troops: number; food: number }
+  | { kind: 'transport'; city: string; officer: string; target: string; gold: number; food: number; troops: number }
+  | { kind: 'moveOfficer'; city: string; officer: string; target: string }
+  // 人事
+  | { kind: 'search'; city: string; officer: string }
+  | { kind: 'recruit'; city: string; officer: string; target: string }
+  | { kind: 'reward'; city: string; officer: string; target: string }
+  | { kind: 'appoint'; city: string; target: string }
+  | { kind: 'release'; city: string; target: string }
+  | { kind: 'execute'; city: string; target: string }
+  // 外交
+  | { kind: 'alliance'; city: string; officer: string; faction: string }
+  | { kind: 'truce'; city: string; officer: string; faction: string }
+  | { kind: 'demandSurrender'; city: string; officer: string; faction: string }
+  // 計略
+  | { kind: 'rumor'; city: string; officer: string; target: string }
+  | { kind: 'sowDiscord'; city: string; officer: string; target: string }
+  | { kind: 'incite'; city: string; officer: string; target: string }
+  | { kind: 'rivalry'; city: string; officer: string; faction: string; against: string }
+  | { kind: 'endMonth' };
+
+export type CampaignCommandKind = CampaignCommand['kind'];
+
+export const COMMAND_GROUPS: Record<'domestic' | 'military' | 'personnel' | 'diplomacy' | 'scheme', CampaignCommandKind[]> = {
+  domestic: ['develop', 'commerce', 'floodControl', 'fortify', 'giveRice'],
+  military: ['draft', 'train', 'march', 'transport', 'moveOfficer'],
+  personnel: ['search', 'recruit', 'reward', 'appoint', 'release', 'execute'],
+  diplomacy: ['alliance', 'truce', 'demandSurrender'],
+  scheme: ['rumor', 'sowDiscord', 'incite', 'rivalry'],
+};
+
+export const COMMAND_NAMES: Record<CampaignCommandKind, string> = {
+  develop: '開發',
+  commerce: '商業',
+  floodControl: '治水',
+  fortify: '築城',
+  giveRice: '施米',
+  draft: '徵兵',
+  train: '訓練',
+  march: '出征',
+  transport: '輸送',
+  moveOfficer: '移動',
+  search: '搜索',
+  recruit: '登用',
+  reward: '褒賞',
+  appoint: '任命太守',
+  release: '釋放',
+  execute: '處斬',
+  alliance: '同盟',
+  truce: '停戰',
+  demandSurrender: '勸降',
+  rumor: '流言',
+  sowDiscord: '離間',
+  incite: '煽動',
+  rivalry: '二虎競食',
+  endMonth: '結束本月',
+};
+
+/** Scenario JSON: what an editor or AI writer produces. */
+export interface CampaignScenarioSpec {
+  id: string;
+  name: string;
+  startYear: number;
+  startMonth: number;
+  playerFaction: string;
+  factions: Array<{ id: string; name: string; color: string; ruler: string; alliances?: string[] }>;
+  cities: Array<
+    Omit<CampaignCity, 'commandsUsed' | 'governor' | 'owner'> & { owner?: string | null; governor?: string | null }
+  >;
+  officers: Array<{
+    id: string;
+    faction?: string | null;
+    city: string;
+    loyalty?: number;
+    affinity?: number;
+    born: number;
+    debutYear?: number;
+    deathYear: number;
+    hidden?: boolean;
+    kin?: string[];
+  }>;
+  seed?: number;
+}

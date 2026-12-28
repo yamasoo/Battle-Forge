@@ -13,6 +13,7 @@ export default defineConfig({
         main: resolve(__dirname, 'index.html'),
         studio: resolve(__dirname, 'studio.html'),
         hexlab: resolve(__dirname, 'hexlab.html'),
+        campaignlab: resolve(__dirname, 'campaignlab.html'),
       },
     },
   },

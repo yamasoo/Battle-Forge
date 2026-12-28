@@ -4,3 +4,6 @@ export * from './combat.ts';
 export * from './duel.ts';
 export * from './field.ts';
 export * from './ai.ts';
+export * from './campaign/types.ts';
+export * from './campaign/battle.ts';
+export * from './campaign/engine.ts';
