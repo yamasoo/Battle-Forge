@@ -31,7 +31,22 @@ import {
 } from '@battle-forge/srpg-rules';
 import type { TacticSpec } from '@battle-forge/rtk-rules';
 import { DEMO_PACK } from '../demo.ts';
-import { type LlmCall, SOURCE_LIMIT, aiDialogue, aiEnemies, aiFromSource, aiOutline, srpgLlm } from './ai.ts';
+import { type LlmCall, SOURCE_LIMIT, aiDialogue, aiEnemies, aiFromSource, aiOutline, aiStoryPlan, srpgLlm } from './ai.ts';
+import {
+  type BfStory,
+  OBJECTIVE_NAMES,
+  ROLE_NAMES,
+  SIDE_NAMES,
+  type StoryBrief,
+  type StoryObjective,
+  TERRAIN_NAMES,
+  TERRAIN_TAGS,
+  parseStoryText,
+  storySummary,
+} from '@battle-forge/storykit';
+import { type CsKbBrief, fetchCsContext, fetchCsKbs } from '../../studio/integrations.ts';
+import { loadServiceEndpoints } from '../../studio/services.ts';
+import { contentToStory, projectFromStory, rebuildFromBrief } from './story.ts';
 import {
   type ChapterSim,
   EXPORT_FORMAT,
@@ -39,6 +54,7 @@ import {
   type Issue,
   SRPG_PLAYTEST_KEY,
   STEPS,
+  THEME_NAMES,
   type SrpgProject,
   type StepId,
   answer,
@@ -199,9 +215,14 @@ function sourceBox() {
 
 function renderInterview() {
   const a = project.answers;
+  const BASE: Record<string, string> = { plan: '寫新故事', import: '匯入故事劇本', demo: '複製示範', blank: '空白' };
   const LABEL: Array<[keyof typeof a, string, (v: unknown) => string]> = [
     ['title', '作品名稱', String],
-    ['base', '起點', (v) => (v === 'demo' ? '複製示範' : '空白')],
+    ['base', '起點', (v) => BASE[String(v)] ?? String(v)],
+    ['theme', '題材', (v) => THEME_NAMES[v as 'romance'] ?? String(v)],
+    ['setting', '時代', String],
+    ['premise', '故事前提', (v) => String(v) || '（交給 AI）'],
+    ['tone', '調性', String],
     ['chapterCount', '章數', String],
     ['story', '劇情範圍', (v) => String(v) || '（未指定）'],
     ['lords', '主角', (v) => (v === 'custom' ? '原創主角' : '劉備三兄弟')],
@@ -221,14 +242,296 @@ function renderInterview() {
   } else if (q) {
     const input =
       q.kind === 'choice'
-        ? `<div class="opts">${q.options!.map((o) => `<button data-answer="${esc(o.value)}">${esc(o.label)}${o.hint ? `<small>${esc(o.hint)}</small>` : ''}</button>`).join('')}</div>`
-        : `<form class="row" data-form="answer"><input name="v" ${q.kind === 'number' ? `type="number" min="${q.min}" max="${q.max}"` : 'type="text" style="flex:1"'} value="${esc(q.suggest ?? '')}" placeholder="${esc(q.placeholder ?? '')}" ${q.kind === 'number' ? 'required' : ''}/><button class="primary">確定</button></form>`;
+        ? `<div class="opts">${q.options!.map((o) => `<button data-answer="${esc(o.value)}">${esc(o.label)}${o.hint ? `<small>${esc(o.hint)}</small>` : ''}</button>`).join('')}</div>${
+            q.allowText ? `<form class="row" data-form="answer" style="margin-top:8px"><input name="v" type="text" style="flex:1" placeholder="或自己輸入…" required /><button>確定</button></form>` : ''
+          }`
+        : `<form class="row" data-form="answer"><input name="v" ${q.kind === 'number' ? `type="number" min="${q.min}" max="${q.max}"` : 'type="text" style="flex:1"'} value="${esc(q.suggest ?? '')}" placeholder="${esc(q.placeholder ?? '')}" ${q.kind === 'number' ? 'required' : ''} autofocus/><button class="primary">確定</button></form>`;
     card = `<div class="box ask"><div class="q">${esc(q.text)}</div>${input}<div class="muted" style="margin-top:10px;font-size:12px">答錯了可以按上方「↶ 復原」</div></div>`;
+  } else if (a.plan) {
+    card = renderPlan(a.plan);
+  } else if (a.base === 'import') {
+    card = renderImport();
+  } else if (a.base === 'plan') {
+    card = `<div class="box ask"><div class="q">問題都回答完了。下一步先寫故事大綱：人物表、每章劇情與戰況簡報。你看過、改好之後，才依大綱展開成地圖、敵軍與對話。</div>
+      ${busy ? `<div class="muted">⏳ ${esc(busy)}</div>` : `<div class="opts">
+        <button class="primary" data-action="plan-ai" ${llm ? '' : 'disabled'}>🤖 請 AI 寫故事大綱<small>${llm ? `用 ${esc(llmName)}，格式不對會自動修正最多 3 次` : '需要從 Battle Forge 伺服器開啟並設定 AI'}</small></button>
+        <button data-action="plan-blank">自己寫大綱<small>先給一份空白大綱表，人物與章節自己填</small></button>
+        <button data-action="build">直接建空白骨架<small>跳過大綱，章節與地圖用範本</small></button></div>`}
+      <label class="muted" style="display:block;margin-top:10px">給 AI 的補充說明（選填）
+        <input id="plan-req" style="width:100%" placeholder="例如：中段要有一次大敗、最後依是否救出某人分成兩個結局" /></label>
+      ${referenceBox()}
+      ${aiError ? `<div class="err" style="margin-top:6px">${esc(aiError)}</div>` : ''}</div>`;
   } else {
     card = `<div class="box ask"><div class="q">問題都回答完了。</div><div class="row"><button class="primary" data-action="build">建立骨架</button></div></div>`;
   }
   return `${stepHeader()}${summary}${card}`;
 }
+
+// ---------------- 故事大綱（bf-story） ----------------
+
+const endpoints = loadServiceEndpoints();
+let csKbs: CsKbBrief[] | null = null;
+let csKb = '';
+let csNote = '';
+let planWarnings: string[] = [];
+let importText = '';
+let importIssues: string[] = [];
+
+/** Reference material for the AI writer: a Chat Studio knowledge base, a local text file, or pasted text. */
+function referenceBox(): string {
+  const kbRow =
+    csKbs === null
+      ? `<button data-action="cs-connect">連線 CS 知識庫</button><span class="muted">從 Chat Studio（${esc(endpoints.csUrl)}）讀資料</span>`
+      : csKbs.length
+        ? `<select id="cs-kb">${opt('', '全部知識庫', csKb)}${csKbs.map((k) => opt(k.id, k.name, csKb)).join('')}</select>
+           <input id="cs-query" placeholder="要查什麼？例如：長坂坡 趙雲" style="flex:1;min-width:160px" />
+           <button data-action="cs-load">載入</button>`
+        : '<span class="muted">CS 知識庫沒有回應或是空的，可以改用本機檔案或直接貼上。</span>';
+  return `<div class="ref"><div class="muted" style="margin-top:12px">參考資料（選填，AI 會優先照這裡寫；最多讀 ${SOURCE_LIMIT} 字）</div>
+    <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px">${kbRow}
+      <button data-action="ref-file">讀本機檔案（.txt／.md）</button><input id="ref-file" type="file" accept=".txt,.md,.markdown,text/plain" hidden /></div>
+    ${csNote ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(csNote)}</div>` : ''}
+    <textarea id="plan-source" rows="5" style="margin-top:6px;width:100%" placeholder="也可以直接貼上史料、演義原文或小說章節">${esc(project.answers.source ?? '')}</textarea></div>`;
+}
+
+function addReference(text: string, from: string) {
+  const box = document.querySelector<HTMLTextAreaElement>('#plan-source');
+  const cur = box?.value.trim() ?? project.answers.source ?? '';
+  const next = `${cur ? `${cur}\n\n` : ''}【${from}】\n${text.trim()}`;
+  project = { ...project, answers: { ...project.answers, source: next } };
+  store.save(project);
+  csNote = `已加入「${from}」（${text.trim().length} 字，合計 ${next.length} 字${next.length > SOURCE_LIMIT ? `，AI 只會讀前 ${SOURCE_LIMIT} 字` : ''}）`;
+  render();
+}
+
+function renderImport(): string {
+  return `<div class="box ask"><div class="q">匯入故事劇本（bf-story）</div>
+    <div class="muted" style="font-size:12px">Novel Studio 或其他寫作工具匯出的 <code>.bf-story.json</code>。只含人物、章節、戰況簡報與對話；讀進來後先在大綱表確認，再展開成戰場。</div>
+    <div class="row" style="margin-top:8px"><button data-action="story-file">選擇檔案…</button><input id="story-file" type="file" accept=".json,application/json" hidden /><span class="muted">或貼上 JSON：</span></div>
+    <textarea id="story-text" rows="8" style="width:100%;margin-top:6px;font-family:monospace;font-size:12px" placeholder='{"format":"bf-story","version":1,"title":"…","characters":[…],"chapters":[…]}'>${esc(importText)}</textarea>
+    <div class="row" style="margin-top:6px"><button class="primary" data-action="story-read">讀取</button></div>
+    ${importIssues.length ? `<ul style="margin:6px 0 0;padding-left:18px">${importIssues.map((t) => `<li class="err">${esc(t)}</li>`).join('')}</ul>` : ''}</div>`;
+}
+
+function readStory(text: string) {
+  importText = text;
+  const r = parseStoryText(text);
+  importIssues = r.issues.filter((i) => i.level === 'error').map((i) => i.text);
+  if (!r.story || importIssues.length) return render();
+  planWarnings = r.issues.filter((i) => i.level === 'warning').map((i) => i.text);
+  importText = '';
+  const s = r.story;
+  edit((p) => {
+    p.answers.plan = s;
+    if (!p.answers.title || p.name === '未命名戰棋作品') {
+      p.answers.title = s.title;
+      p.name = s.title;
+    }
+  }, `已讀取：${storySummary(s)}`);
+}
+
+const planChars = (s: BfStory) => s.characters;
+
+function renderPlan(s: BfStory): string {
+  const chOpts = (sel?: string) => opt('', '一開始', sel ?? '') + s.chapters.map((c) => opt(c.id, c.title, sel ?? '')).join('');
+  const rows = planChars(s)
+    .map(
+      (c, i) => `<tr>
+      <td><input data-pc="${i}:name" value="${esc(c.name)}" style="width:7em"/></td>
+      <td><select data-pc="${i}:side">${(Object.keys(SIDE_NAMES) as Array<keyof typeof SIDE_NAMES>).map((k) => opt(k, SIDE_NAMES[k], c.side)).join('')}</select></td>
+      <td><select data-pc="${i}:role">${opt('', '—', c.role ?? '')}${(Object.keys(ROLE_NAMES) as Array<keyof typeof ROLE_NAMES>).map((k) => opt(k, ROLE_NAMES[k], c.role ?? '')).join('')}</select></td>
+      <td>${c.side === 'player' || c.joins ? `<select data-pc="${i}:joins">${chOpts(c.joins)}</select>` : '<span class="muted">—</span>'}</td>
+      <td><input data-pc="${i}:bio" value="${esc(c.bio ?? c.looks ?? '')}" placeholder="簡介或外觀" style="width:100%"/></td>
+      <td><button class="link" data-pc-del="${i}" title="刪除">✕</button></td></tr>`,
+    )
+    .join('');
+  const foes = planChars(s).filter((c) => c.side !== 'player' && !c.joins);
+  const friends = planChars(s).filter((c) => c.side === 'ally' || c.side === 'neutral');
+  const chapters = s.chapters
+    .map((ch, i) => {
+      const b = ch.battle ?? { objective: 'defeat' as StoryObjective };
+      const lines = (ch.before?.length ?? 0) + (ch.after?.length ?? 0) + (ch.talks ?? []).reduce((n, t) => n + t.lines.length, 0);
+      return `<div class="box plan-ch">
+        <div class="row"><b style="min-width:2em">${i + 1}</b><input data-pch="${i}:title" value="${esc(ch.title)}" style="flex:1"/>
+          <span class="muted" title="張力">張力</span><input data-pch="${i}:tension" type="number" min="1" max="5" value="${ch.tension ?? ''}" style="width:3.5em"/>
+          <button data-plan-move="${i}:-1" ${i ? '' : 'disabled'}>↑</button><button data-plan-move="${i}:1" ${i < s.chapters.length - 1 ? '' : 'disabled'}>↓</button><button class="link" data-plan-chdel="${i}">刪除</button></div>
+        <textarea data-pch="${i}:summary" rows="2" style="width:100%;margin-top:4px" placeholder="這一章發生什麼事">${esc(ch.summary)}</textarea>
+        <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:4px">
+          <label>目標 <select data-pb="${i}:objective">${(Object.keys(OBJECTIVE_NAMES) as StoryObjective[]).map((k) => opt(k, OBJECTIVE_NAMES[k], b.objective)).join('')}</select></label>
+          ${b.objective === 'reach' ? `<input data-pb="${i}:goal" value="${esc(b.goal ?? '')}" placeholder="目的地，例如：南方渡口" style="width:9em"/>` : ''}
+          <label>回合 <input data-pb="${i}:turns" type="number" min="3" max="99" value="${b.turns ?? ''}" placeholder="20" style="width:4em"/></label>
+          <label>難度 <input data-pb="${i}:difficulty" type="number" min="1" max="5" value="${b.difficulty ?? ''}" placeholder="自動" style="width:4em"/></label>
+          <label><input type="checkbox" data-pb="${i}:ambush" ${b.ambush ? 'checked' : ''}/> 伏兵</label></div>
+        <div class="row" style="flex-wrap:wrap;gap:4px;margin-top:4px"><span class="muted">地形</span>${TERRAIN_TAGS.map((t) => `<label class="chip"><input type="checkbox" data-pbt="${i}:${t}" ${b.terrain?.includes(t) ? 'checked' : ''}/>${TERRAIN_NAMES[t]}</label>`).join('')}</div>
+        <div class="row" style="flex-wrap:wrap;gap:4px;margin-top:4px"><span class="muted">敵將</span>${foes.length ? foes.map((c) => `<label class="chip"><input type="checkbox" data-pbl="${i}:${c.id}" ${b.enemyLeaders?.includes(c.id) ? 'checked' : ''}/>${esc(c.name)}</label>`).join('') : '<span class="muted">（人物表裡沒有敵方人物）</span>'}</div>
+        ${friends.length ? `<div class="row" style="flex-wrap:wrap;gap:4px;margin-top:4px"><span class="muted">友軍</span>${friends.map((c) => `<label class="chip"><input type="checkbox" data-pba="${i}:${c.id}" ${b.allies?.includes(c.id) ? 'checked' : ''}/>${esc(c.name)}</label>`).join('')}</div>` : ''}
+        <div class="muted" style="font-size:12px;margin-top:4px">對話 ${lines} 句${ch.next?.length ? `；分支 → ${ch.next.map((n) => s.chapters.find((x) => x.id === n.chapter)?.title ?? n.chapter).join('、')}` : ''}${ch.ending ? '；結局' : ''}（對話與分支建好後在「對話」「章節」步驟改）</div></div>`;
+    })
+    .join('');
+  return `<div class="box ask"><div class="q">📖 故事大綱：${esc(storySummary(s))}</div>
+    <div class="muted" style="font-size:12px">先把故事改到滿意：人物、每章劇情、目標與地形。按「依大綱建立作品」才會產生地圖、敵軍與對話（之後每一章都還能再改）。</div>
+    ${planWarnings.length ? `<details style="margin-top:6px"><summary class="warn">${planWarnings.length} 個提醒</summary><ul style="margin:4px 0;padding-left:18px">${planWarnings.map((w) => `<li class="warn">${esc(w)}</li>`).join('')}</ul></details>` : ''}
+    <label class="muted" style="display:block;margin-top:8px">故事前提<textarea data-plan="premise" rows="2" style="width:100%">${esc(s.premise ?? '')}</textarea></label>
+    <label class="muted">調性 <input data-plan="tone" value="${esc(s.tone ?? '')}" style="width:10em"/></label>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px">
+      <button class="primary" data-action="plan-build" ${busy ? 'disabled' : ''}>依大綱建立作品 →</button>
+      <button data-action="plan-export">下載 bf-story</button>
+      <button class="danger" data-action="plan-drop">捨棄大綱</button></div>
+    ${llm ? `<form class="row" data-form="plan-ai" style="margin-top:8px"><input name="req" style="flex:1" placeholder="請 AI 重寫大綱，例如：加一章夜襲、讓宿敵早點登場" ${busy ? 'disabled' : ''}/><button ${busy ? 'disabled' : ''}>${busy ? '處理中…' : '🤖 重寫'}</button></form>` : ''}
+    ${aiError ? `<div class="err" style="margin-top:6px">${esc(aiError)}</div>` : ''}</div>
+    <div class="box"><h3>人物（${s.characters.length}）<span class="grow"></span><button data-action="plan-addchar">＋ 人物</button></h3>
+      <table class="plan-chars"><thead><tr><th>名字</th><th>陣營</th><th>定位</th><th>加入</th><th>簡介</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <h3 style="margin:12px 0 6px">章節（${s.chapters.length}）</h3>${chapters}
+    <div class="row"><button data-action="plan-addch">＋ 章節</button></div>`;
+}
+
+function editPlan(fn: (s: BfStory) => void, note?: string) {
+  edit((p) => fn(p.answers.plan!), note);
+}
+
+async function runPlanAi(request: string) {
+  if (!llm) return;
+  const src = document.querySelector<HTMLTextAreaElement>('#plan-source')?.value.trim();
+  if (src !== undefined && src !== (project.answers.source ?? '')) project = { ...project, answers: { ...project.answers, source: src } };
+  const base = project.answers.plan ? { ...project, answers: { ...project.answers, premise: project.answers.plan.premise ?? project.answers.premise } } : project;
+  const req = project.answers.plan ? `改寫下面這份大綱：${JSON.stringify({ premise: project.answers.plan.premise, characters: project.answers.plan.characters.map((c) => ({ id: c.id, name: c.name, side: c.side, role: c.role, joins: c.joins })), chapters: project.answers.plan.chapters.map((c) => ({ id: c.id, title: c.title, summary: c.summary, battle: c.battle })) })}\n要求：${request || '整體再精煉'}` : request;
+  busy = 'AI 正在寫故事大綱…';
+  aiError = '';
+  render();
+  try {
+    const r = await aiStoryPlan(base, req, llm);
+    if (r.ok) {
+      planWarnings = r.value!.warnings;
+      const st = r.value!.story;
+      busy = '';
+      return edit((p) => (p.answers.plan = st), `AI 大綱：${r.value!.summary}`);
+    }
+    aiError = `AI 的大綱沒通過檢查（試了 ${r.rounds} 次）：${r.errors.slice(0, 3).join('；')}`;
+  } catch (err) {
+    aiError = err instanceof Error ? err.message : String(err);
+  } finally {
+    busy = '';
+    render();
+  }
+}
+
+/** An empty outline sized by the answers, for writing by hand. */
+function blankPlan(): BfStory {
+  const a = project.answers;
+  const n = a.chapterCount ?? 6;
+  return {
+    format: 'bf-story',
+    version: 1,
+    title: project.name,
+    premise: a.premise || '',
+    tone: a.tone,
+    setting: { theme: a.theme, era: a.setting },
+    characters: [
+      { id: 'hero', name: '主角', side: 'player', role: 'lord' },
+      { id: 'friend', name: '夥伴', side: 'player', role: 'companion' },
+      { id: 'rival', name: '宿敵', side: 'enemy', role: 'rival' },
+    ],
+    chapters: Array.from({ length: n }, (_, i) => ({
+      id: `ch${i + 1}`,
+      title: `第${i + 1}章`,
+      summary: '',
+      tension: Math.min(5, 1 + Math.round((i / Math.max(1, n - 1)) * 4)),
+      battle: { objective: 'defeat' as StoryObjective, enemyLeaders: i === n - 1 ? ['rival'] : [], terrain: ['plain', 'forest'] as StoryBrief['terrain'] },
+    })),
+  };
+}
+
+function planChange(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): boolean {
+  const d = el.dataset;
+  const val = el.value;
+  const checked = (el as HTMLInputElement).checked;
+  if (d.plan) return editPlan((s) => ((s as unknown as Record<string, string>)[d.plan!] = val)), true;
+  if (d.pc) {
+    const [i, k] = d.pc.split(':');
+    editPlan((s) => {
+      const c = s.characters[Number(i)];
+      if (k === 'name') c.name = val.trim() || c.name;
+      else if (k === 'side') c.side = val as typeof c.side;
+      else if (k === 'role') c.role = (val || undefined) as typeof c.role;
+      else if (k === 'joins') c.joins = val || undefined;
+      else if (k === 'bio') c.bio = val.trim() || undefined;
+      if (c.role === undefined) delete c.role;
+      if (c.joins === undefined) delete c.joins;
+      if (c.bio === undefined) delete c.bio;
+    });
+    return true;
+  }
+  if (d.pch) {
+    const [i, k] = d.pch.split(':');
+    editPlan((s) => {
+      const ch = s.chapters[Number(i)];
+      if (k === 'tension') ch.tension = Math.max(1, Math.min(5, Math.round(Number(val)))) || undefined;
+      else (ch as unknown as Record<string, string>)[k] = val;
+    });
+    return true;
+  }
+  const brief = (i: string, s: BfStory) => (s.chapters[Number(i)].battle ??= { objective: 'defeat' });
+  if (d.pb) {
+    const [i, k] = d.pb.split(':');
+    editPlan((s) => {
+      const b = brief(i, s);
+      if (k === 'objective') b.objective = val as StoryObjective;
+      else if (k === 'goal') b.goal = val.trim() || undefined;
+      else if (k === 'ambush') b.ambush = checked || undefined;
+      else if (k === 'turns') b.turns = Math.round(Number(val)) >= 3 ? Math.round(Number(val)) : undefined;
+      else if (k === 'difficulty') b.difficulty = Math.round(Number(val)) >= 1 ? Math.min(5, Math.round(Number(val))) : undefined;
+      for (const key of Object.keys(b) as Array<keyof StoryBrief>) if (b[key] === undefined) delete b[key];
+    });
+    return true;
+  }
+  for (const [attr, field] of [['pbt', 'terrain'], ['pbl', 'enemyLeaders'], ['pba', 'allies']] as const) {
+    const v = d[attr];
+    if (!v) continue;
+    const [i, id] = v.split(':');
+    editPlan((s) => {
+      const b = brief(i, s);
+      const list = new Set<string>((b[field] as string[] | undefined) ?? []);
+      if (checked) list.add(id);
+      else list.delete(id);
+      (b as unknown as Record<string, string[] | undefined>)[field] = list.size ? [...list] : undefined;
+      if (!list.size) delete b[field];
+    });
+    return true;
+  }
+  return false;
+}
+
+function planClick(d: DOMStringMap): boolean {
+  if (d.pcDel !== undefined) {
+    const i = Number(d.pcDel);
+    const c = project.answers.plan!.characters[i];
+    if (c.role === 'lord' && project.answers.plan!.characters.filter((x) => x.role === 'lord').length <= 1) return toast('至少要有一名主角'), true;
+    editPlan((s) => {
+      s.characters.splice(i, 1);
+      for (const ch of s.chapters) {
+        for (const k of ['enemyLeaders', 'allies'] as const) if (ch.battle?.[k]) ch.battle[k] = ch.battle[k]!.filter((x) => x !== c.id);
+        for (const ls of [ch.before, ch.after, ...(ch.talks ?? []).map((t) => t.lines)]) for (const l of ls ?? []) if (l.speaker === c.id) l.speaker = '';
+      }
+    });
+    return true;
+  }
+  if (d.planMove) {
+    const [i, dir] = d.planMove.split(':').map(Number);
+    editPlan((s) => ([s.chapters[i], s.chapters[i + dir]] = [s.chapters[i + dir], s.chapters[i]]));
+    return true;
+  }
+  if (d.planChdel !== undefined) {
+    if (project.answers.plan!.chapters.length <= 1) return toast('至少要有一章'), true;
+    editPlan((s) => {
+      const [gone] = s.chapters.splice(Number(d.planChdel), 1);
+      for (const ch of s.chapters) ch.next = ch.next?.filter((n) => n.chapter !== gone.id);
+      for (const c of s.characters) if (c.joins === gone.id) delete c.joins;
+    });
+    return true;
+  }
+  return false;
+}
+
 
 function renderRoster() {
   const c = C();
@@ -493,6 +796,26 @@ function findEnemy(c: ChapterSpec, id: string): { e: EnemySpec; turn: number } |
   return null;
 }
 
+let briefVariant = 0;
+/** The chapter's battle brief from the story outline, with a button to lay the field out again from it. */
+function briefBox(c: ChapterSpec): string {
+  const b = C().story?.briefs?.[c.id];
+  if (!b) return '';
+  const name = (id: string) => C().officers[id]?.name ?? id;
+  const bits = [
+    OBJECTIVE_NAMES[b.objective] + (b.goal ? `（${b.goal}）` : ''),
+    b.turns ? `${b.turns} 回合` : '',
+    b.enemyLeaders?.length ? `敵將 ${b.enemyLeaders.map(name).join('、')}` : '',
+    b.allies?.length ? `友軍 ${b.allies.map(name).join('、')}` : '',
+    b.terrain?.length ? `地形 ${b.terrain.map((t) => TERRAIN_NAMES[t]).join('、')}` : '',
+    b.difficulty ? `難度 ${b.difficulty}` : '',
+    b.ambush ? '有伏兵' : '',
+  ].filter(Boolean);
+  return `<div class="box"><h3>📋 戰況簡報<span class="grow"></span><button data-action="brief-rebuild">依簡報重排戰場</button></h3>
+    <div>${esc(bits.join('；'))}</div>${b.terrainNote ? `<div class="muted" style="font-size:12px">${esc(b.terrainNote)}</div>` : ''}
+    <div class="muted" style="font-size:12px;margin-top:4px">重排會換掉這章的地圖、起點、敵軍與勝敗條件（每按一次換一種配置），對話、獎勵與分支保留；可以按「↶ 復原」。</div></div>`;
+}
+
 function renderMap() {
   const c = ch();
   const toolBtn = (id: string, label: string, sw?: string) => `<button data-tool="${id}" class="${tool === id ? 'on' : ''}">${sw ? `<span class="sw" style="background:${sw}"></span>` : ''}${label}</button>`;
@@ -502,7 +825,7 @@ function renderMap() {
   const enemyRows = [...c.enemies.map((e) => ({ e, turn: 0 })), ...(c.reinforcements ?? []).flatMap((r) => r.units.map((e) => ({ e, turn: r.turn })))]
     .map(({ e, turn }) => `<tr data-select-enemy="${e.id}" class="${e.id === selEnemy ? 'sel' : ''}"><td>${esc(offName(e.officerId))}</td><td>${esc(CLS()[e.classId]?.name ?? e.classId)}</td><td class="num">${e.level}</td><td>${BEHAVIOUR[e.behaviour ?? 'aggressive']}</td><td>${turn ? `第 ${turn} 回合援軍` : '開場'}</td><td>${e.drop ? esc(TRS()[e.drop]?.name ?? e.drop) : ''}</td></tr>`)
     .join('');
-  return `${stepHeader(chapterPicker())}${aiBox(['依大綱重新配置敵軍', '加兩隊騎兵從側翼包抄', '讓敵將守在城裡，城門外放步兵'], '請 AI 配置敵軍')}
+  return `${stepHeader(chapterPicker())}${briefBox(c)}${aiBox(['依大綱重新配置敵軍', '加兩隊騎兵從側翼包抄', '讓敵將守在城裡，城門外放步兵'], '請 AI 配置敵軍')}
     <div class="box"><h3>工具<span class="grow"></span><span class="muted" style="font-weight:400">地圖 ${c.map.cols}×${c.map.rows}</span>
       <input type="number" id="map-cols" min="6" max="40" value="${c.map.cols}" style="width:60px"/>×<input type="number" id="map-rows" min="6" max="30" value="${c.map.rows}" style="width:60px"/><button data-action="resize">改大小</button></h3>
       <div class="tools">${TERRAIN_LIST.map(([id, l, color]) => toolBtn(`terrain:${id}`, l, color)).join('')}</div>
@@ -871,6 +1194,7 @@ function renderCheck(issues: Issue[]) {
       <button class="primary" data-action="playtest" ${errs.length ? 'disabled' : ''}>▶ 在戰棋試玩頁開啟</button>
       <button data-action="export-html" ${errs.length || exporting ? 'disabled' : ''}>${exporting ? '匯出中…' : '匯出單檔遊戲 HTML'}</button>
       <button data-action="export" ${errs.length ? 'disabled' : ''}>匯出作品 JSON</button>
+      <button data-action="export-story" title="人物、章節、戰況簡報、對話與分支，給 Novel Studio 等寫作工具接著寫">匯出故事劇本（bf-story）</button>
       <button data-action="mark-done">標記完成</button></div>
       <div class="muted" style="font-size:12px;margin-top:6px">試玩頁的進度與內建示範分開保存。單檔 HTML 可以直接雙擊開啟、傳給別人玩，不需要伺服器；存檔留在玩家自己的瀏覽器。</div></div>`;
 }
@@ -1023,7 +1347,7 @@ function answerCurrent(raw: string) {
   }
   let next = answer(project, q.id, v);
   next.chat.push({ who: 'ai', text: q.text, at: now() }, { who: 'user', text: String(v), at: now() });
-  if (!nextQuestion(next)) {
+  if (!nextQuestion(next) && (next.answers.base === 'blank' || next.answers.base === 'demo')) {
     next = buildSkeleton(next);
     toast('骨架已建立');
   }
@@ -1073,7 +1397,7 @@ function download(name: string, text: string) {
 
 function onClick(ev: MouseEvent) {
   const t = (ev.target as HTMLElement).closest<HTMLElement>(
-    '[data-step],[data-answer],[data-action],[data-example],[data-select-officer],[data-select-chapter],[data-select-enemy],[data-move],[data-tool],[data-unjoin],[data-line-add],[data-line-del],[data-line-move],[data-talk-del],[data-goto],[data-bond-del],[data-ev-del],[data-wf-del],[data-br-del],[data-datatab],[data-datasel]',
+    '[data-step],[data-answer],[data-action],[data-example],[data-select-officer],[data-select-chapter],[data-select-enemy],[data-move],[data-tool],[data-unjoin],[data-line-add],[data-line-del],[data-line-move],[data-talk-del],[data-goto],[data-bond-del],[data-ev-del],[data-wf-del],[data-br-del],[data-datatab],[data-datasel],[data-pc-del],[data-plan-move],[data-plan-chdel]',
   );
   if (!t) return;
   const d = t.dataset;
@@ -1084,6 +1408,7 @@ function onClick(ev: MouseEvent) {
     return goStep(s as StepId);
   }
   if (d.answer !== undefined) return answerCurrent(d.answer);
+  if (project.answers.plan && !project.content && planClick(d)) return;
   if (d.example) {
     const input = document.querySelector<HTMLInputElement>('form[data-form="ai"] input');
     if (input) (input.value = d.example), input.focus();
@@ -1133,6 +1458,78 @@ function onClick(ev: MouseEvent) {
   switch (d.action) {
     case 'build':
       return commit(buildSkeleton(project), '骨架已建立');
+    case 'plan-ai':
+      return void runPlanAi(document.querySelector<HTMLInputElement>('#plan-req')?.value.trim() ?? '');
+    case 'plan-blank':
+      planWarnings = [];
+      return edit((p) => (p.answers.plan = blankPlan()), '已建立空白大綱');
+    case 'plan-build': {
+      const plan = project.answers.plan!;
+      const r = parseStoryText(JSON.stringify(plan));
+      const errs = r.issues.filter((i) => i.level === 'error');
+      if (!r.story || errs.length) return toast(`大綱還有問題：${errs.map((i) => i.text).slice(0, 2).join('；')}`);
+      planWarnings = [];
+      const next = projectFromStory(project, r.story, { deployCap: project.answers.deployCap });
+      delete next.answers.plan;
+      step = 'chapters';
+      if (!next.visited.includes('chapters')) next.visited.push('chapters');
+      return commit(next, `已依大綱建立：${storySummary(r.story)}`);
+    }
+    case 'plan-export':
+      return download(`${project.name.replace(/[\\/:*?"<>|]/g, '_')}.bf-story.json`, JSON.stringify(project.answers.plan, null, 2));
+    case 'plan-drop':
+      if (!confirm('捨棄這份大綱？（可以用「復原」找回）')) return;
+      planWarnings = [];
+      return edit((p) => delete p.answers.plan);
+    case 'plan-addchar':
+      return editPlan((s) => {
+        const id = uniqueId('char', s.characters.map((c) => c.id));
+        s.characters.push({ id, name: '新人物', side: 'enemy', role: 'boss' });
+      });
+    case 'plan-addch':
+      return editPlan((s) => {
+        const id = uniqueId('ch', s.chapters.map((c) => c.id));
+        s.chapters.push({ id, title: `第${s.chapters.length + 1}章`, summary: '', battle: { objective: 'defeat', terrain: ['plain'] } });
+      });
+    case 'story-file':
+      return void document.querySelector<HTMLInputElement>('#story-file')?.click();
+    case 'story-read':
+      return readStory(document.querySelector<HTMLTextAreaElement>('#story-text')?.value ?? '');
+    case 'export-story':
+      return download(`${project.name.replace(/[\\/:*?"<>|]/g, '_')}.bf-story.json`, JSON.stringify(contentToStory(project), null, 2));
+    case 'brief-rebuild': {
+      const b = C().story?.briefs?.[ch().id];
+      if (!b) return;
+      briefVariant++;
+      selEnemy = '';
+      return commit(rebuildFromBrief(project, chapterIdx, b, briefVariant), '已依簡報重排戰場');
+    }
+    case 'cs-connect':
+      csNote = '連線中…';
+      render();
+      void fetchCsKbs(endpoints.csUrl).then((r) => {
+        csKbs = r.online ? r.kbs : [];
+        csNote = r.online ? `已連線，${r.kbs.length} 個知識庫` : `CS 沒有回應${r.error ? `：${r.error}` : ''}`;
+        render();
+      });
+      return;
+    case 'cs-load': {
+      csKb = document.querySelector<HTMLSelectElement>('#cs-kb')?.value ?? '';
+      const q = document.querySelector<HTMLInputElement>('#cs-query')?.value.trim() ?? '';
+      const kbName = csKbs?.find((k) => k.id === csKb)?.name ?? '全部知識庫';
+      csNote = '讀取中…';
+      render();
+      void fetchCsContext(endpoints.csUrl, q || project.answers.premise || project.answers.setting || project.name, csKb).then((r) => {
+        if (!r.ok || !r.context.trim()) {
+          csNote = `沒有讀到內容${r.error ? `：${r.error}` : ''}`;
+          return render();
+        }
+        addReference(r.context, `CS 知識庫・${kbName}${q ? `：${q}` : ''}`);
+      });
+      return;
+    }
+    case 'ref-file':
+      return void document.querySelector<HTMLInputElement>('#ref-file')?.click();
     case 'reinterview':
       if (!confirm('重新問答會清掉目前的作品內容（可以用「復原」找回）。確定？')) return;
       return edit((p) => {
@@ -1314,6 +1711,18 @@ function onChange(ev: Event) {
   const d = el.dataset;
   const num = () => Math.round(Number(el.value));
   if (el.id === 'chapter-pick') return (chapterIdx = Number(el.value)), (selEnemy = ''), render();
+  if (el.id === 'ref-file' || el.id === 'story-file') {
+    const f = (el as HTMLInputElement).files?.[0];
+    (el as HTMLInputElement).value = '';
+    if (!f) return;
+    if (el.id === 'story-file') return void f.text().then(readStory);
+    return void f.text().then((t) => addReference(t.slice(0, SOURCE_LIMIT * 2), `本機檔案・${f.name}`));
+  }
+  if (el.id === 'plan-source') {
+    project = { ...project, answers: { ...project.answers, source: el.value } };
+    return store.save(project);
+  }
+  if (project.answers.plan && !project.content && planChange(el)) return;
   if (d.tmpl) {
     (enemyTmpl as unknown as Record<string, unknown>)[d.tmpl] = d.tmpl === 'level' ? Math.max(1, num()) : el.value;
     return;
@@ -1552,6 +1961,7 @@ function onSubmit(ev: SubmitEvent) {
   ev.preventDefault();
   const form = ev.target as HTMLFormElement;
   if (form.dataset.form === 'answer') answerCurrent((form.elements.namedItem('v') as HTMLInputElement).value.trim());
+  else if (form.dataset.form === 'plan-ai') void runPlanAi((form.elements.namedItem('req') as HTMLInputElement).value.trim());
   else if (form.dataset.form === 'source') {
     sourceText = (form.elements.namedItem('src') as HTMLTextAreaElement).value;
     void runAi((form.elements.namedItem('req') as HTMLInputElement).value, sourceText);
@@ -1574,7 +1984,18 @@ function openProject(p: SrpgProject) {
 
 async function importFile(file: File) {
   try {
-    const b = JSON.parse(await file.text()) as ReturnType<typeof exportBundle>;
+    const text = await file.text();
+    const b = JSON.parse(text) as ReturnType<typeof exportBundle>;
+    if ((b as { format?: string }).format === 'bf-story') {
+      const r = parseStoryText(text);
+      if (!r.story) throw new Error(r.issues.map((i) => i.text).slice(0, 2).join('；'));
+      const p = store.create(r.story.title);
+      p.answers = { title: r.story.title, base: 'import', plan: r.story };
+      planWarnings = r.issues.map((i) => i.text);
+      store.save(p);
+      openProject(p);
+      return toast(`已讀取故事劇本：${storySummary(r.story)}，確認大綱後建立作品`);
+    }
     if (b.format !== EXPORT_FORMAT || !b.content) throw new Error('不是戰棋工坊匯出的作品檔');
     const p = store.create(b.name);
     p.content = b.content;

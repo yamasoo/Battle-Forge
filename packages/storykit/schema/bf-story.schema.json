@@ -1,0 +1,357 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yamasoo/Battle-Forge/packages/storykit/schema/bf-story.schema.json",
+  "title": "bf-story",
+  "description": "Story script exchanged between writing tools (Novel Studio) and Battle Forge workshops: characters, chapters, battle briefs, dialogue and branches. No grid coordinates or unit numbers.",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "title",
+    "characters",
+    "chapters"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "bf-story"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "premise": {
+      "type": "string"
+    },
+    "tone": {
+      "type": "string"
+    },
+    "setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "theme": {
+          "enum": [
+            "romance",
+            "history",
+            "original"
+          ]
+        },
+        "era": {
+          "type": "string"
+        },
+        "period": {
+          "type": "string"
+        }
+      }
+    },
+    "characters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/character"
+      }
+    },
+    "chapters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/chapter"
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "line": {
+      "type": "object",
+      "required": [
+        "speaker",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "speaker": {
+          "type": "string",
+          "description": "Character id, or empty for narration."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mood": {
+          "type": "string"
+        }
+      }
+    },
+    "character": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "side"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "side": {
+          "enum": [
+            "player",
+            "enemy",
+            "ally",
+            "neutral"
+          ]
+        },
+        "role": {
+          "enum": [
+            "lord",
+            "companion",
+            "advisor",
+            "rival",
+            "boss",
+            "other"
+          ]
+        },
+        "joins": {
+          "$ref": "#/$defs/id",
+          "description": "Chapter id from which the character fights for the player."
+        },
+        "stats": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lead": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "war": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "int": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "pol": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "cha": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        },
+        "looks": {
+          "type": "string"
+        },
+        "bio": {
+          "type": "string"
+        },
+        "deathQuote": {
+          "type": "string"
+        }
+      }
+    },
+    "brief": {
+      "type": "object",
+      "required": [
+        "objective"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "objective": {
+          "enum": [
+            "rout",
+            "defeat",
+            "reach",
+            "survive"
+          ]
+        },
+        "objectiveText": {
+          "type": "string"
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 3
+        },
+        "enemyLeaders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "allies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "terrain": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "plain",
+              "grass",
+              "forest",
+              "mountain",
+              "river",
+              "village",
+              "castle",
+              "pass"
+            ]
+          }
+        },
+        "terrainNote": {
+          "type": "string"
+        },
+        "difficulty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "ambush": {
+          "type": "boolean"
+        },
+        "goal": {
+          "type": "string"
+        }
+      }
+    },
+    "chapter": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "summary"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "tension": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "battle": {
+          "$ref": "#/$defs/brief"
+        },
+        "before": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/line"
+          }
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/line"
+          }
+        },
+        "talks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "turn",
+              "lines"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "turn": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "lines": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/line"
+                }
+              }
+            }
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "flag"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "flag": {
+                "$ref": "#/$defs/id"
+              },
+              "when": {
+                "type": "string"
+              },
+              "withinTurns": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "survives": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          }
+        },
+        "next": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "chapter"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "chapter": {
+                "$ref": "#/$defs/id"
+              },
+              "ifFlag": {
+                "type": "string"
+              },
+              "unlessFlag": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "ending": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

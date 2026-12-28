@@ -4,6 +4,7 @@
  */
 import type { ChapterSpec, EnemySpec, Line } from '@battle-forge/srpg-rules';
 import { DEFAULT_CLASSES } from '@battle-forge/srpg-rules';
+import { type BfStory, STORY_FORMAT, STORY_GUIDE, parseStory, storySummary } from '@battle-forge/storykit';
 import { type LlmCall, MAX_REPAIR_ROUNDS, SOURCE_LIMIT, extractJson, serverLlm, sourceExcerpt } from '../../rtk/studio/ai.ts';
 
 export { SOURCE_LIMIT };
@@ -64,7 +65,7 @@ function cast(p: SrpgProject) {
 export function outlinePrompt(p: SrpgProject, request: string): string {
   const c = p.content!;
   return [
-    `作品：「${p.name}」；劇情範圍：${p.answers.story || '未指定'}`,
+    `作品：「${p.name}」；劇情範圍：${p.answers.story || p.answers.premise || '未指定'}`,
     `目前章節：${JSON.stringify(c.chapters.map((ch) => ({ id: ch.id, title: ch.title, summary: ch.summary, objective: ch.objectiveText })))}`,
     `人物：${cast(p)}`,
     `使用者要求：${request}`,
@@ -228,7 +229,7 @@ export function sourcePrompt(p: SrpgProject, source: string, request: string): s
   const src = sourceExcerpt(source);
   const c = p.content!;
   return [
-    `作品：「${p.name}」；劇情範圍：${p.answers.story || '依原文'}`,
+    `作品：「${p.name}」；劇情範圍：${p.answers.story || p.answers.premise || '依原文'}`,
     `目前章節：${JSON.stringify(c.chapters.map((ch) => ({ id: ch.id, title: ch.title })))}`,
     `已有人物（id=名字）：${cast(p)}`,
     `使用者要求：${request || '依原文把劇情分成幾章戰役，寫每章的標題、大綱、勝敗說明與開戰、結束對話'}`,
@@ -293,4 +294,67 @@ export async function aiFromSource(p: SrpgProject, source: string, request: stri
     },
     (np) => blocking(np),
   );
+}
+
+// ---------------- story outline (bf-story) ----------------
+
+/**
+ * The first AI step for a new story: premise, cast and a chapter outline with a battle brief
+ * per chapter, as a bf-story script. Plan first, write later (Re3 / DOC / Dramatron style):
+ * the user reviews and edits this outline before any map or dialogue is built from it.
+ */
+export function storyPlanPrompt(p: SrpgProject, request: string): string {
+  const a = p.answers;
+  const theme = a.theme ?? 'romance';
+  const n = a.chapterCount ?? 6;
+  const world =
+    theme === 'romance'
+      ? '題材：《三國演義》，用演義的真實人名、地名與事件。'
+      : theme === 'history'
+        ? `題材：真實歷史「${a.setting ?? '未指定'}」。人名、地名、勢力、事件都用真實歷史，不要改名或虛構替代名稱；細節可以戲劇化，但不要違背大事。`
+        : '題材：原創世界，自創國名、地名與人名（取名要好念、有風格）。';
+  const src = a.source?.trim() ? sourceExcerpt(a.source) : null;
+  return [
+    `作品：「${p.name}」`,
+    world,
+    `故事前提：${a.premise || '請自行構思一個適合戰棋的主線'}；調性：${a.tone ?? '英雄史詩'}；共 ${n} 章；每章最多出擊 ${a.deployCap ?? 5} 人。`,
+    request ? `使用者補充：${request}` : '',
+    src ? `參考資料${src.cut ? '（節錄開頭）' : ''}，優先依照這裡寫：\n<<<參考\n${src.text}\n參考>>>` : '',
+    '規劃方式：先定一句故事前提，再定人物，最後排章節。',
+    `- 張力 tension 依調性排出起伏：開頭 1～2，中段逐步升高，第 ${Math.max(1, n - 1)}～${n} 章是高潮（4～5）；悲劇可以在中後段有一次大挫敗。難度 difficulty 大致跟著張力。`,
+    '- 人物 6～14 名：我方主角 1 名（role "lord"），夥伴與軍師 2～5 名（部分用 joins 在後面的章節加入），每章至少一名有名有姓的敵將（role "boss" 或 "rival"）。stats 依形象估計（1～100）。',
+    '- 每章一場戰鬥，battle 寫清楚勝利條件、敵將、地形詞（只能用 plain grass forest mountain river village castle pass）、回合限制；目標要有變化（擊破敵將、全滅、抵達、堅守）。',
+    '- 每章 before 3～5 句、after 2～3 句；可以有 1 段 talks。對話用繁體中文，每句 40 字以內，speaker 用人物 id，旁白用空字串。',
+    '- 如果故事有抉擇或隱藏條件，用 flags（例如 withinTurns）和 next 做分支，分支的結局章加 "ending": true；沒有就不要硬加。',
+    'id 一律小寫英文、數字、底線。只輸出下面格式的一個 JSON 物件：',
+    STORY_GUIDE,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export async function aiStoryPlan(p: SrpgProject, request: string, call: LlmCall): Promise<AiResult<{ story: BfStory; summary: string; warnings: string[] }>> {
+  const want = p.answers.chapterCount ?? 6;
+  let errors: string[] = [];
+  for (let round = 1; round <= MAX_REPAIR_ROUNDS; round++) {
+    try {
+      const raw = extractJson(await call(storyPlanPrompt(p, request), errors, round)) as Record<string, unknown>;
+      raw.title ||= p.name;
+      raw.format = STORY_FORMAT;
+      const r = parseStory(raw);
+      errors = r.issues.filter((i) => i.level === 'error').map((i) => i.text);
+      if (r.story && r.story.chapters.length < Math.max(1, Math.ceil(want / 2))) errors.push(`只有 ${r.story.chapters.length} 章，要 ${want} 章左右`);
+      if (r.story && !errors.length) {
+        const s = r.story;
+        s.title = p.name;
+        s.setting = { ...s.setting, theme: p.answers.theme, ...(p.answers.setting ? { era: p.answers.setting } : {}) };
+        if (p.answers.tone && !s.tone) s.tone = p.answers.tone;
+        const warnings = r.issues.filter((i) => i.level === 'warning').map((i) => i.text);
+        return { ok: true, value: { story: s, summary: storySummary(s), warnings }, rounds: round, errors: [] };
+      }
+    } catch (err) {
+      errors = [err instanceof Error ? err.message : String(err)];
+    }
+  }
+  return { ok: false, value: null, rounds: MAX_REPAIR_ROUNDS, errors };
 }

@@ -33,12 +33,13 @@ import {
   suggestDeployment,
   validatePack,
 } from '@battle-forge/srpg-rules';
+import type { BfStory, StoryBrief, StoryCharacter } from '@battle-forge/storykit';
 import { DEMO_PACK } from '../demo.ts';
 
 export type StepId = 'interview' | 'roster' | 'chapters' | 'map' | 'dialogue' | 'rules' | 'data' | 'assets' | 'check';
 
 export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
-  { id: 'interview', title: '起手問答', hint: '先決定作品名稱、章數與主角' },
+  { id: 'interview', title: '起手問答', hint: '題材、故事大綱、章數與出擊人數' },
   { id: 'roster', title: '武將名冊', hint: '能力、起始成員、途中加入' },
   { id: 'chapters', title: '章節', hint: '順序、目標、獎勵、商店' },
   { id: 'map', title: '地圖與配置', hint: '畫地形、放起點、敵軍、村莊' },
@@ -51,7 +52,18 @@ export const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
 
 export interface SrpgAnswers {
   title?: string;
-  base?: 'demo' | 'blank';
+  /** plan = write a new story (theme, premise, tone → AI outline); import = read a bf-story file; blank = empty skeleton (older works). */
+  base?: 'plan' | 'demo' | 'import' | 'blank';
+  theme?: 'romance' | 'history' | 'original';
+  /** theme 'history': which era (free text allowed). */
+  setting?: string;
+  /** Whose story, from which event to which (given to the AI writer). */
+  premise?: string;
+  tone?: string;
+  /** Reference text for the AI writer (knowledge base, local file, pasted 演義 or novel). */
+  source?: string;
+  /** Story outline under review, before the work is built from it. */
+  plan?: BfStory;
   chapterCount?: number;
   /** Story range, e.g. 「赤壁之戰」, given to the AI writer. */
   story?: string;
@@ -89,6 +101,18 @@ export interface SrpgContent {
   tactics?: Record<string, TacticSpec>;
   treasures?: Record<string, TreasureSpec>;
   items?: Record<string, ItemSpec>;
+  /** Story layer kept from a bf-story script (premise, briefs, character notes) so it can be exported again. */
+  story?: SrpgStoryMeta;
+}
+
+export interface SrpgStoryMeta {
+  premise?: string;
+  tone?: string;
+  setting?: BfStory['setting'];
+  source?: Record<string, string>;
+  /** Battle brief per chapter id. */
+  briefs?: Record<string, StoryBrief>;
+  people?: Record<string, { side?: StoryCharacter['side']; role?: StoryCharacter['role']; looks?: string; bio?: string; joins?: string }>;
 }
 
 export interface SrpgProject {
@@ -152,6 +176,56 @@ export interface Question {
   max?: number;
   placeholder?: string;
   suggest?: string | number;
+  /** A choice question that also takes typed text. */
+  allowText?: boolean;
+}
+
+export const SRPG_HISTORY_SETTINGS: Array<{ value: string; label: string; hint: string }> = [
+  { value: '日本戰國時代', label: '日本戰國', hint: '織田信長、武田信玄、上杉謙信…' },
+  { value: '春秋戰國', label: '春秋戰國', hint: '七雄爭霸' },
+  { value: '楚漢相爭', label: '楚漢相爭', hint: '項羽、劉邦、韓信' },
+  { value: '隋末唐初群雄', label: '隋末唐初', hint: '李世民、瓦崗寨' },
+  { value: '南宋抗金', label: '南宋抗金', hint: '岳飛、韓世忠' },
+  { value: '明末清初', label: '明末清初', hint: '袁崇煥、李自成' },
+  { value: '英格蘭玫瑰戰爭', label: '玫瑰戰爭', hint: '約克與蘭開斯特' },
+  { value: '亞瑟王傳說', label: '亞瑟王', hint: '圓桌騎士（傳說）' },
+];
+
+export const TONES: Array<{ value: string; label: string; hint: string }> = [
+  { value: '英雄史詩', label: '英雄史詩', hint: '從無名到天下，越打越強' },
+  { value: '悲劇', label: '悲劇', hint: '明知會敗仍要一戰，夥伴會離開' },
+  { value: '群像', label: '群像', hint: '多條線、多位主角輪流登場' },
+  { value: '輕鬆冒險', label: '輕鬆冒險', hint: '詼諧、節奏明快' },
+];
+
+export const THEME_NAMES: Record<NonNullable<SrpgAnswers['theme']>, string> = { romance: '三國演義', history: '其他歷史', original: '原創世界' };
+
+/** Questions for a new story; the last card then offers 「AI 寫故事大綱」 or an empty skeleton. */
+function planQuestion(a: SrpgAnswers): Question | null {
+  if (!a.theme)
+    return {
+      id: 'theme',
+      text: '故事的題材？',
+      kind: 'choice',
+      options: [
+        { value: 'romance', label: '三國演義', hint: '演義人物與戰役' },
+        { value: 'history', label: '其他歷史', hint: '日本戰國、楚漢、玫瑰戰爭…真實人名地名' },
+        { value: 'original', label: '原創世界', hint: '自己的國家與人物' },
+      ],
+    };
+  if (a.theme === 'history' && !a.setting) return { id: 'setting', text: '哪個時代？', kind: 'choice', options: SRPG_HISTORY_SETTINGS, allowText: true };
+  if (a.premise === undefined)
+    return {
+      id: 'premise',
+      text: '故事跟著誰？從哪裡打到哪裡？（一兩句就好，可留空交給 AI）',
+      kind: 'text',
+      placeholder: a.theme === 'romance' ? '例如：趙雲的視角，從長坂坡打到漢中' : a.theme === 'history' ? '例如：織田信長從桶狹間到上洛' : '例如：被滅國的王子帶著殘部復國',
+      suggest: '',
+    };
+  if (!a.tone) return { id: 'tone', text: '調性？', kind: 'choice', options: TONES, allowText: true };
+  if (!a.chapterCount) return { id: 'chapterCount', text: '預計幾章？（1～12，之後可以再加）', kind: 'number', min: 1, max: 12, suggest: 6 };
+  if (!a.deployCap) return { id: 'deployCap', text: '每章最多出擊幾人？（3～8）', kind: 'number', min: 3, max: 8, suggest: 5 };
+  return null;
 }
 
 export function nextQuestion(p: SrpgProject): Question | null {
@@ -164,11 +238,13 @@ export function nextQuestion(p: SrpgProject): Question | null {
       text: '要從哪裡開始？',
       kind: 'choice',
       options: [
+        { value: 'plan', label: '寫新故事', hint: '選題材、主角與調性，AI 先寫大綱給你改，再展開成戰場' },
+        { value: 'import', label: '匯入故事劇本', hint: '讀 bf-story 檔（例如 Novel Studio 匯出的）' },
         { value: 'demo', label: '複製「桃園英傑傳」示範', hint: '5 章完整內容（大興山到虎牢關），在上面改' },
-        { value: 'blank', label: '從空白開始', hint: '依章數產生空白章節與範本地圖' },
       ],
     };
-  if (a.base === 'demo') return null;
+  if (a.base === 'demo' || a.base === 'import') return null;
+  if (a.base === 'plan') return planQuestion(a);
   if (!a.chapterCount) return { id: 'chapterCount', text: '預計幾章？（1～12，之後可以再加）', kind: 'number', min: 1, max: 12, suggest: 5 };
   if (a.story === undefined) return { id: 'story', text: '劇情範圍是什麼？（給 AI 寫大綱和對話用，可留空）', kind: 'text', placeholder: '例如：赤壁之戰前後、原創架空戰記', suggest: '' };
   if (!a.lords)
@@ -280,7 +356,8 @@ export function buildSkeleton(p: SrpgProject): SrpgProject {
     const officers: Record<string, OfficerSpec> = { ...structuredClone(GENERIC) };
     let roster: RosterJoin[];
     let lords: string[];
-    if (a.lords === 'custom') {
+    const custom = a.base === 'plan' ? a.theme !== 'romance' : a.lords === 'custom';
+    if (custom) {
       officers.hero = { id: 'hero', name: '主角', stats: { lead: 72, war: 70, int: 68, pol: 60, cha: 90 } };
       officers.ally_1 = { id: 'ally_1', name: '夥伴甲', stats: { lead: 78, war: 84, int: 40, pol: 30, cha: 50 } };
       officers.ally_2 = { id: 'ally_2', name: '夥伴乙', stats: { lead: 50, war: 40, int: 82, pol: 70, cha: 60 } };
