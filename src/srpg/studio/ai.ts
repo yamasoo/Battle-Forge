@@ -333,10 +333,17 @@ export function storyPlanPrompt(p: SrpgProject, request: string): string {
     .join('\n');
 }
 
-export async function aiStoryPlan(p: SrpgProject, request: string, call: LlmCall): Promise<AiResult<{ story: BfStory; summary: string; warnings: string[] }>> {
+export async function aiStoryPlan(
+  p: SrpgProject,
+  request: string,
+  call: LlmCall,
+  /** Called before each try: 1, then 2 and 3 when the previous answer had to be fixed. */
+  onRound?: (round: number, errors: string[]) => void,
+): Promise<AiResult<{ story: BfStory; summary: string; warnings: string[] }>> {
   const want = p.answers.chapterCount ?? 6;
   let errors: string[] = [];
   for (let round = 1; round <= MAX_REPAIR_ROUNDS; round++) {
+    onRound?.(round, errors);
     try {
       const raw = extractJson(await call(storyPlanPrompt(p, request), errors, round)) as Record<string, unknown>;
       raw.title ||= p.name;

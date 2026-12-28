@@ -98,6 +98,43 @@ export function writeSpeed(id: string) {
     /* storage blocked */
   }
 }
+/** Turn helpers: wait automatically after a move with nothing left to do; end the turn once every unit has acted. */
+export interface AutoTurn {
+  wait: boolean;
+  end: boolean;
+}
+const AUTO_KEY = 'bf.battle.auto';
+export function readAuto(): AutoTurn {
+  try {
+    const v = JSON.parse(localStorage.getItem(AUTO_KEY) ?? '{}') as Partial<AutoTurn>;
+    return { wait: v.wait !== false, end: v.end !== false };
+  } catch {
+    return { wait: true, end: true };
+  }
+}
+export function writeAuto(a: AutoTurn) {
+  try {
+    localStorage.setItem(AUTO_KEY, JSON.stringify(a));
+  } catch {
+    /* storage blocked */
+  }
+}
+/** Two checkboxes for the toolbar; `data-auto` is wait / end. */
+export function autoToggles(a: AutoTurn): string {
+  return `<label class="speed" title="移動後沒有可攻擊、計策、道具等目標時自動待機"><input type="checkbox" data-auto="wait" ${a.wait ? 'checked' : ''}/>自動待機</label>
+    <label class="speed" title="我軍全部行動完自動結束回合"><input type="checkbox" data-auto="end" ${a.end ? 'checked' : ''}/>自動結束回合</label>`;
+}
+/** Hook the toggles up; `set` receives the new settings. */
+export function bindAutoToggles(root: ParentNode, set: (a: AutoTurn) => void) {
+  for (const el of root.querySelectorAll<HTMLInputElement>('input[data-auto]'))
+    el.addEventListener('change', () => {
+      const a = readAuto();
+      a[el.dataset.auto as keyof AutoTurn] = el.checked;
+      writeAuto(a);
+      set(a);
+    });
+}
+
 /** Units of `side` that can still act, in a stable order, for Tab cycling. */
 export function nextReady<T extends { id: string; side: string; acted: boolean }>(units: T[], side: string, current: string | null, active: (u: T) => boolean): T | undefined {
   const ready = units.filter((u) => u.side === side && !u.acted && active(u)).sort((a, b) => a.id.localeCompare(b.id));
@@ -165,6 +202,7 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
         <button data-b="danger">危險範圍 <kbd>D</kbd></button>
         <button data-b="end">結束回合 <kbd>E</kbd></button>
         <label class="speed">敵方速度 <select data-b="speed">${SPEEDS.map((o) => `<option value="${o.id}">${o.name}</option>`).join('')}</select></label>
+        ${autoToggles(readAuto())}
         ${(opts.extraButtons ?? []).map((b) => `<button data-x="${b.id}">${b.label}</button>`).join('')}
       </div>
       <div class="card muted">選取我軍 → 點藍色格移動 → 在上方選行動、點目標。紅色 = 可攻擊，紫色 = 計策目標，黃色 = 可一騎討。虛線格是撤退點。右鍵或 Esc 取消、撤回移動。<kbd>Tab</kbd> 下一支未行動部隊，按住 <kbd>Space</kbd> 加快敵方回合。</div>
@@ -438,13 +476,36 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
     logEl.scrollTop = logEl.scrollHeight;
   }
 
+  let auto = readAuto();
+  /** Anything left for this unit after moving (attack, tactic, duel, gate, retreat). */
+  function hasAction(u: FieldUnit): boolean {
+    const s = state();
+    const low = u.morale < ctx().cfg.moraleFloor;
+    if (!low && attackTargets(ctx(), s, u).length) return true;
+    if (!low && tacticOptions(ctx(), s, u).some((o) => o.targets.length)) return true;
+    if (!low && s.units.some((o) => canDuel(s, u, o))) return true;
+    if (gateTargets(ctx(), s, u).length) return true;
+    return (state().extra.retreatHexes[u.side] ?? []).includes(u.pos);
+  }
+  let autoEndTimer: ReturnType<typeof setTimeout> | null = null;
+  function maybeAutoEnd() {
+    if (!auto.end || busy || state().outcome || engine().activeSide !== human) return;
+    if (nextReady(state().units, human, null, isActive)) return;
+    if (autoEndTimer) clearTimeout(autoEndTimer);
+    autoEndTimer = setTimeout(() => {
+      autoEndTimer = null;
+      if (!destroyed && !nextReady(state().units, human, null, isActive)) endTurn();
+    }, 350);
+  }
   function act(cmd: Command) {
     const r = engine().dispatch(cmd);
-    if (r.ok && cmd.kind !== 'move' && cmd.kind !== 'undoMove') {
+    const done = r.ok && cmd.kind !== 'move' && cmd.kind !== 'undoMove';
+    if (done) {
       selected = null;
       mode = { kind: 'attack' };
     }
     draw();
+    if (done) maybeAutoEnd();
     return r.ok;
   }
 
@@ -464,6 +525,8 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
       const moved = s.pendingMove?.unitId === u.id;
       if (!moved && !clicked && engine().dispatch({ kind: 'move', unitId: u.id, to: k }).ok) {
         mode = { kind: 'attack' };
+        const mu = engine().unit(u.id);
+        if (auto.wait && mu && canControl(mu) && !hasAction(mu)) return void act({ kind: 'wait', unitId: u.id });
         return draw();
       }
     }
@@ -650,6 +713,7 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
     writeSpeed(speedSel.value);
     speed = readSpeed();
   });
+  bindAutoToggles(root, (a) => (auto = a));
   q('[data-b="end"]').addEventListener('click', endTurn);
   q('[data-b="danger"]').addEventListener('click', toggleDanger);
   for (const b of opts.extraButtons ?? []) q(`[data-x="${b.id}"]`).addEventListener('click', b.onClick);
