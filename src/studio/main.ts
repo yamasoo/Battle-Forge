@@ -524,6 +524,16 @@ function bootstrapStudio(): void {
         },
         '🏯 三國工坊（三國戰略劇本）→',
       ),
+      h(
+        'a',
+        {
+          href: './srpg.html',
+          className: 'btn btn-sm',
+          style: { display: 'block', marginTop: '6px', textAlign: 'center', textDecoration: 'none' },
+          title: '戰棋線（英傑傳式）示範：等級、兵種升階、寶物、關卡推進',
+        },
+        '⚔ 戰棋試玩（桃園英傑傳）→',
+      ),
     ),
     navGroups,
     navFoot,

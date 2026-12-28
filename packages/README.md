@@ -8,6 +8,7 @@
 | [`turnkit`](turnkit) | 固定種子亂數與 2RN、陣營回合引擎、可重播的指令紀錄 |
 | [`eventkit`](eventkit) | 觸發條件 + 動作的事件系統與匯出前檢查 |
 | [`rtk-rules`](rtk-rules) | 三國野戰規則（兵種相剋、兵力即血量、計策、天候與火、攻城、一騎討、野戰 AI），以及 `campaign/` 戰役規則（每月流程、五類指令、武將生態、出征自動結算） |
+| [`srpg-rules`](srpg-rules) | 戰棋線（英傑傳式）：等級與經驗、兵種三階升級、策略點、寶物三格、休閒／鐵人陣亡、關卡目標、援軍、村莊、名冊跨關、商店與裝備；戰鬥直接用 `rtk-rules`（關掉兵力加成） |
 
 ## 座標慣例
 
@@ -22,6 +23,7 @@ import { HexGrid, movementRange } from '@battle-forge/hexgrid';
 import { TurnEngine } from '@battle-forge/turnkit';
 import { EventRunner } from '@battle-forge/eventkit';
 import { createFieldBattle, runAiPhase } from '@battle-forge/rtk-rules';
+import { createSrpgBattle, finishChapter, newSave } from '@battle-forge/srpg-rules';
 ```
 
 ## 給其他語言的專案（SLG Studio）

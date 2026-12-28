@@ -246,6 +246,14 @@ function applyTactic(ctx: FieldContext, s: FieldState, u: FieldUnit, tactic: Tac
       say(s, `${target.name}陷入混亂！`);
       break;
     }
+    case 'heal': {
+      if (!target) return;
+      const amount = Math.max(1, Math.round(tactic.power * (u.stats.int / 70)));
+      const before = target.troops;
+      target.troops = Math.min(target.maxTroops, target.troops + amount);
+      say(s, `${u.name}施展${tactic.name}，${target.name}兵力回復 ${target.troops - before}。`);
+      break;
+    }
     case 'morale': {
       if (!target) return;
       adjustMorale(target, tactic.power);

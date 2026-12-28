@@ -1,0 +1,17 @@
+{
+  "name": "@battle-forge/srpg-rules",
+  "version": "0.1.0",
+  "description": "戰棋線（英傑傳式）rules: levels and experience, three-tier unit classes, strategy points, treasures, casual/iron-man casualties, chapter objectives and chapter-to-chapter progression. Battles reuse @battle-forge/rtk-rules.",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@battle-forge/hexgrid": "0.1.0",
+    "@battle-forge/rtk-rules": "0.1.0",
+    "@battle-forge/turnkit": "0.1.0"
+  }
+}

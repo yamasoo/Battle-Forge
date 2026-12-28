@@ -89,6 +89,11 @@ export function chooseAction(ctx: FieldContext, s: FieldState, u: FieldUnit): Ai
             value = (tacticSuccess(t, u, victim) / 100) * tacticDamage(t, u, ctx.grid.terrainAt(parseHexKey(target)), ctx.cfg);
           } else if (t.kind === 'confuse' && victim) {
             value = (tacticSuccess(t, u, victim) / 100) * Math.min(250, victim.troops / 6) * t.power;
+          } else if (t.kind === 'heal' && (victim || target === to)) {
+            const who = target === to ? u : victim!;
+            const missing = who.maxTroops - who.troops;
+            if (missing < who.maxTroops * 0.3) continue;
+            value = (tacticSuccess(t, u, null) / 100) * Math.min(missing, t.power * (u.stats.int / 70)) * 1.2;
           } else if (t.kind === 'morale' && (victim || target === to)) {
             const who = target === to ? u : victim!;
             if (who.morale >= 50) continue;

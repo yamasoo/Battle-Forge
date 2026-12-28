@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "sim:rtk194": "vitest run -c vitest.sim.config.ts --silent=false"
+    "sim:rtk194": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/rtk194-balance.sim.ts",
+    "sim:srpg": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/srpg-demo.sim.ts"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.2.9",

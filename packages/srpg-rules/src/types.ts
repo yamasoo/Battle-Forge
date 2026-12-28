@@ -1,0 +1,177 @@
+import type { HexMapSpec, HexTerrainSpec, HexTuple } from '@battle-forge/hexgrid';
+import type { Behaviour, FieldConfig, OfficerSpec, OfficerStats, TacticSpec, UnitTypeSpec } from '@battle-forge/rtk-rules';
+
+/** Class line: counters and stat growth are per line, so they stay the same through upgrades. */
+export interface SrpgLineSpec {
+  id: string;
+  name: string;
+  /** Stat gained per level (fractions accumulate: 0.5 = +1 every two levels). */
+  growth: Partial<Record<keyof OfficerStats, number>>;
+  /** Damage multiplier against other lines. */
+  counters?: Record<string, number>;
+}
+
+/** One tier of a class (輕騎兵 → 重騎兵 → 虎豹騎). Battle stats come from UnitTypeSpec. */
+export interface SrpgClassSpec extends Omit<UnitTypeSpec, 'counters' | 'tactics'> {
+  line: string;
+  /** 1, 2 or 3. */
+  tier: number;
+  /** Next tier, reached automatically at `upgradeLevel`. */
+  upgradesTo?: string;
+  upgradeLevel?: number;
+  /** Troops at level 1 with this class. */
+  troopsBase: number;
+  troopsPerLevel: number;
+  /** Tactics learned by level; a later tier keeps what the earlier tiers taught. */
+  learn?: Array<{ tactic: string; level: number }>;
+}
+
+export type TreasureSlot = 'weapon' | 'horse' | 'book';
+
+export interface TreasureSpec {
+  id: string;
+  name: string;
+  slot: TreasureSlot;
+  /** Flat bonus to the five abilities. */
+  stats?: Partial<OfficerStats>;
+  move?: number;
+  troops?: number;
+  /** Extra tactics while equipped (兵書). */
+  tactics?: string[];
+  price?: number;
+  description?: string;
+}
+
+export type CasualtyMode = 'casual' | 'ironman';
+
+export interface SrpgRules {
+  levelCap: number;
+  expPerLevel: number;
+  /** Players whose knock-out ends the chapter in defeat (劉備). */
+  lords: string[];
+  /** Field-battle config used for every chapter (troopScaling is always off). */
+  field: Partial<FieldConfig>;
+  /** Experience: attack, tactic, kill, counter. */
+  exp: { attack: number; tactic: number; support: number; kill: number; commanderKill: number; counter: number };
+  /** Gold for selling a treasure = price × sellRate. */
+  sellRate: number;
+}
+
+export interface SrpgPack {
+  id: string;
+  name: string;
+  rules: SrpgRules;
+  terrains: Record<string, HexTerrainSpec>;
+  lines: Record<string, SrpgLineSpec>;
+  classes: Record<string, SrpgClassSpec>;
+  tactics: Record<string, TacticSpec>;
+  treasures: Record<string, TreasureSpec>;
+  officers: Record<string, OfficerSpec>;
+  chapters: ChapterSpec[];
+  /** Roster at the start of chapter 1. */
+  startRoster: RosterJoin[];
+  startGold: number;
+}
+
+export interface RosterJoin {
+  officerId: string;
+  classId: string;
+  level: number;
+  treasures?: Partial<Record<TreasureSlot, string>>;
+  /** Quote shown if this officer dies in an iron-man chapter. */
+  deathQuote?: string;
+}
+
+/** An officer in the player's army, kept between chapters. */
+export interface RosterOfficer {
+  officerId: string;
+  classId: string;
+  level: number;
+  exp: number;
+  treasures: Partial<Record<TreasureSlot, string>>;
+  status: 'ok' | 'dead';
+  deathQuote?: string;
+}
+
+export interface Line {
+  /** Officer id, or '' for narration. */
+  speaker: string;
+  text: string;
+}
+
+export type Objective =
+  | { kind: 'rout' }
+  /** Knock out these enemy units (unit ids). */
+  | { kind: 'defeat'; units: string[] }
+  /** Any of `units` (default: any player unit) reaches `hex`. */
+  | { kind: 'reach'; hex: HexTuple; units?: string[] }
+  /** Hold out until the time limit; routing the enemy also wins. */
+  | { kind: 'survive' };
+
+export interface EnemySpec {
+  /** Unit id inside the battle; generic soldiers share an officer but need their own id. */
+  id: string;
+  officerId: string;
+  classId: string;
+  level: number;
+  side?: string;
+  pos: HexTuple;
+  behaviour?: Behaviour;
+  guardPos?: HexTuple;
+  treasures?: Partial<Record<TreasureSlot, string>>;
+  /** Treasure dropped when this unit is knocked out. */
+  drop?: string;
+  glyph?: string;
+}
+
+export interface Reinforcement {
+  turn: number;
+  units: EnemySpec[];
+  lines?: Line[];
+}
+
+export interface ChapterSpec {
+  id: string;
+  title: string;
+  /** Short synopsis for the chapter list. */
+  summary: string;
+  map: HexMapSpec;
+  /** How many officers the player may deploy. */
+  deployCap: number;
+  /** Player start hexes, in order. */
+  starts: HexTuple[];
+  /** Officers that must be deployed (the lords). */
+  forced: string[];
+  enemies: EnemySpec[];
+  /** Friendly computer units (side 'ally'). */
+  allies?: EnemySpec[];
+  reinforcements?: Reinforcement[];
+  objective: Objective;
+  objectiveText: string;
+  maxDays: number;
+  ironman?: boolean;
+  before: Line[];
+  after: Line[];
+  /** Lines shown at the start of a given turn. */
+  talks?: Array<{ turn: number; lines: Line[] }>;
+  /** Villages: visiting (ending a move on) the hex gives the treasure once. */
+  villages?: Array<{ hex: HexTuple; treasure?: string; gold?: number; text: string }>;
+  rewards: { gold: number; treasures?: string[]; joins?: RosterJoin[] };
+  /** Treasures on sale in the shop before this chapter. */
+  shop?: string[];
+  seed?: number;
+}
+
+export interface SrpgSave {
+  packId: string;
+  /** Index of the next chapter to play; === chapters.length when finished. */
+  chapter: number;
+  roster: RosterOfficer[];
+  gold: number;
+  /** Unequipped treasures (the 輸送隊). */
+  inventory: string[];
+  ironman: boolean;
+  /** Villages already visited, "chapterId:q,r". */
+  visited: string[];
+  history: Array<{ chapter: string; result: 'win' | 'lose'; turns: number }>;
+}

@@ -1,0 +1,746 @@
+/**
+ * 戰棋線試玩頁：章節選單 → 出擊準備（編成／裝備／商店）→ 開戰對話 → 戰鬥 → 戰果與結束對話。
+ */
+import { type Hex, fromTuple, hexCorners, hexKey, hexToPixel, parseHexKey, pixelToHex, threatRange } from '@battle-forge/hexgrid';
+import {
+  DUEL_COMMANDS,
+  DUEL_COMMAND_NAMES,
+  type DuelCommand,
+  DuelSession,
+  type FieldUnit,
+  attackTargets,
+  canDuel,
+  duelSeed,
+  forecast,
+  isActive,
+  moveOptions,
+  occupantFor,
+  runAiPhase,
+  tacticOptions,
+  unitTypeOf,
+} from '@battle-forge/rtk-rules';
+import {
+  type ChapterReport,
+  type Line,
+  SLOTS,
+  type SrpgBattle,
+  type SrpgSave,
+  type TreasureSlot,
+  buy,
+  canVisit,
+  className,
+  createSrpgBattle,
+  currentChapter,
+  effectiveStats,
+  equip,
+  finishChapter,
+  maxSp,
+  maxTroops,
+  moveOf,
+  newSave,
+  sell,
+  shopStock,
+  srpgOf,
+  suggestDeployment,
+  validateDeployment,
+} from '@battle-forge/srpg-rules';
+import type { Command } from '@battle-forge/turnkit';
+import { DEMO_PACK } from '../demo.ts';
+
+const pack = DEMO_PACK;
+const SAVE_KEY = 'bf.srpg.save.v1';
+const SIZE = 26;
+const PAD = 30;
+const FILL: Record<string, string> = {
+  plain: '#d9d2a6', grass: '#b8cf8a', forest: '#6f9a5b', mountain: '#9a8a74', river: '#6fa3c9',
+  village: '#d6a77a', wall: '#55565c', gate: '#8a5a32', town: '#cfc6b0', castle: '#e3c66b',
+};
+const WEATHER = { sunny: '晴', cloudy: '陰', rain: '雨' } as const;
+const WIND = ['東', '東北', '西北', '西', '西南', '東南'];
+const REASON: Record<string, string> = { rout: '敵軍潰散', defeat: '擊破敵將', reach: '抵達目標', timeout: '時間到', lord_down: '劉備撤退' };
+const SLOT_NAME: Record<TreasureSlot, string> = { weapon: '武器', horse: '坐騎', book: '書' };
+
+const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
+const esc = (v: unknown) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const offName = (id: string) => pack.officers[id]?.name ?? id;
+const trName = (id: string) => pack.treasures[id]?.name ?? id;
+
+let save: SrpgSave | null = loadSave();
+let deploy: string[] = [];
+let prepTab: 'deploy' | 'equip' | 'shop' = 'deploy';
+let equipFor = '';
+let battle: SrpgBattle | null = null;
+let selected: string | null = null;
+type Mode = { kind: 'attack' } | { kind: 'tactic'; tactic: string } | { kind: 'duel' };
+let mode: Mode = { kind: 'attack' };
+let hover: Hex | null = null;
+let showDanger = false;
+let busy = false;
+let scriptShown = 0;
+let lastReport: { report: ChapterReport; lines: Line[] } | null = null;
+
+function loadSave(): SrpgSave | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as SrpgSave | null;
+    return s && s.packId === pack.id ? s : null;
+  } catch {
+    return null;
+  }
+}
+function storeSave() {
+  try {
+    if (save) localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+  } catch {
+    /* storage full or blocked: the run still works in memory */
+  }
+}
+
+function show(id: 'title' | 'prep' | 'battle' | 'result') {
+  for (const s of ['title', 'prep', 'battle', 'result']) $(`#${s}-screen`).hidden = s !== id;
+  if (id !== 'battle') {
+    $('#status').textContent = '';
+    $('#hud').textContent = save ? `金 ${save.gold}${save.ironman ? '　鐵人模式' : ''}` : '';
+  }
+}
+
+// ---------------- dialogue ----------------
+
+let talkQueue: Line[] = [];
+let talkDone: (() => void) | null = null;
+function talk(lines: Line[], done?: () => void) {
+  talkQueue = [...lines];
+  talkDone = done ?? null;
+  nextLine();
+}
+function nextLine() {
+  const box = $('#talk');
+  const line = talkQueue.shift();
+  if (!line) {
+    box.hidden = true;
+    const d = talkDone;
+    talkDone = null;
+    d?.();
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = `<div class="talk-box"><div class="who">${line.speaker ? esc(offName(line.speaker)) : '&nbsp;'}</div><div class="text">${esc(line.text)}</div><div class="next">點一下或按 Enter 繼續 ▸（Esc 全部略過）</div></div>`;
+}
+$('#talk').addEventListener('click', nextLine);
+
+// ---------------- title ----------------
+
+function renderTitle() {
+  show('title');
+  const ch = save ? currentChapter(pack, save) : null;
+  $('#title-screen').innerHTML = `
+    <div class="card"><p class="big">${esc(pack.name)}</p>
+      <p class="muted">英傑傳式戰棋：武將帶兵、兵力即血量、等級與兵種三階升級、計策耗策略點、寶物三格。三國線的六角格、兵種相剋、火計與一騎討直接沿用。</p></div>
+    <div class="card"><h2>開始</h2>
+      ${save ? `<p>目前進度：${ch ? esc(ch.title) : '<span class="good">已全部通關</span>'}　金 ${save.gold}${save.ironman ? '　<span class="warn">鐵人模式</span>' : ''}</p>
+        <div class="buttons"><button class="primary" data-go="continue" ${ch ? '' : 'disabled'}>繼續</button></div><hr style="border-color:#3a3d47">` : ''}
+      <div class="buttons">
+        <button data-go="new-casual" ${save ? '' : 'class="primary"'}>新遊戲・休閒</button>
+        <button data-go="new-ironman">新遊戲・鐵人</button>
+      </div>
+      <p class="muted" style="font-size:13px">休閒：兵力歸零的武將撤退，下一章回來。鐵人：兵力歸零就永久陣亡（劉備撤退一律敗北）。${save ? '開新遊戲會覆蓋目前進度。' : ''}</p></div>
+    <div class="card"><h2>章節</h2><ul class="chapters">${pack.chapters
+      .map((c, i) => {
+        const won = save?.history.some((h) => h.chapter === c.id && h.result === 'win');
+        return `<li><span class="t">${esc(c.title)}</span><span class="muted">${esc(c.summary)}</span><span>${won ? '<span class="good">✓</span>' : save && i === save.chapter ? '<span class="warn">▶</span>' : ''}</span></li>`;
+      })
+      .join('')}</ul></div>`;
+}
+
+$('#title-screen').addEventListener('click', (e) => {
+  const go = (e.target as HTMLElement).closest<HTMLElement>('[data-go]')?.dataset.go;
+  if (!go) return;
+  if (go.startsWith('new')) {
+    if (save && !confirm('開始新遊戲會覆蓋目前進度，確定？')) return;
+    save = newSave(pack, { ironman: go === 'new-ironman' });
+    storeSave();
+  }
+  openPrep();
+});
+
+// ---------------- prep: deploy / equip / shop ----------------
+
+function openPrep() {
+  if (!save) return renderTitle();
+  const ch = currentChapter(pack, save);
+  if (!ch) return renderTitle();
+  deploy = suggestDeployment(save, ch);
+  equipFor = save.roster.find((r) => r.status === 'ok')?.officerId ?? '';
+  prepTab = 'deploy';
+  renderPrep();
+}
+
+function statLine(r: SrpgSave['roster'][number]) {
+  const st = effectiveStats(pack, r);
+  return { st, troops: maxTroops(pack, r), sp: maxSp(pack, r), move: moveOf(pack, r) };
+}
+
+function renderPrep() {
+  show('prep');
+  const s = save!;
+  const ch = currentChapter(pack, s)!;
+  const errs = validateDeployment(pack, s, ch, deploy);
+  const cap = Math.min(ch.deployCap, ch.starts.length);
+  const left = `<div class="card"><h2>${esc(ch.title)}</h2><p class="muted">${esc(ch.summary)}</p>
+      <p class="warn">${esc(ch.objectiveText)}</p>
+      <p>出擊上限 ${cap} 人・時限 ${ch.maxDays} 回合${ch.ironman || s.ironman ? '・<span class="bad">鐵人</span>' : ''}</p>
+      <p>金 ${s.gold}　輸送隊 ${s.inventory.length} 件</p>
+      ${errs.length ? `<p class="bad">${errs.map(esc).join('<br>')}</p>` : ''}
+      <div class="buttons"><button class="primary" data-prep="start" ${errs.length ? 'disabled' : ''}>出陣 ▶</button><button data-prep="title">章節選單</button></div></div>`;
+  let body = '';
+  if (prepTab === 'deploy') {
+    body = `<p class="muted">勾選出擊武將（${deploy.length}／${cap}）。劉備必須出擊。</p>
+      <table><thead><tr><th></th><th>武將</th><th>兵種</th><th class="num">Lv</th><th>EXP</th><th class="num">兵力</th><th class="num">統</th><th class="num">武</th><th class="num">智</th><th class="num">策略</th><th class="num">移動</th></tr></thead><tbody>${s.roster
+        .map((r) => {
+          const x = statLine(r);
+          const dead = r.status === 'dead';
+          const forced = ch.forced.includes(r.officerId);
+          return `<tr class="${dead ? 'dead' : ''}"><td><input type="checkbox" data-deploy="${r.officerId}" ${deploy.includes(r.officerId) ? 'checked' : ''} ${dead || forced ? 'disabled' : ''}></td>
+            <td>${esc(offName(r.officerId))}${forced ? ' <span class="warn">必</span>' : ''}${dead ? '（陣亡）' : ''}</td><td>${esc(className(pack, r.classId))}</td>
+            <td class="num">${r.level}</td><td><span class="bar"><span style="width:${r.exp}%"></span></span></td>
+            <td class="num">${x.troops}</td><td class="num">${x.st.lead}</td><td class="num">${x.st.war}</td><td class="num">${x.st.int}</td><td class="num">${x.sp}</td><td class="num">${x.move}</td></tr>`;
+        })
+        .join('')}</tbody></table>`;
+  } else if (prepTab === 'equip') {
+    const r = s.roster.find((x) => x.officerId === equipFor);
+    body = `<div class="buttons" style="margin-bottom:8px">${s.roster
+      .filter((x) => x.status === 'ok')
+      .map((x) => `<button data-equipfor="${x.officerId}" class="${x.officerId === equipFor ? 'on' : ''}">${esc(offName(x.officerId))}</button>`)
+      .join('')}</div>${
+      r
+        ? `<table><thead><tr><th>格</th><th>裝備中</th><th>換成（輸送隊）</th></tr></thead><tbody>${SLOTS.map((slot) => {
+            const cur = r.treasures[slot];
+            const opts = [...new Set(s.inventory.filter((id) => pack.treasures[id]?.slot === slot))];
+            return `<tr><td>${SLOT_NAME[slot]}</td><td>${cur ? `${esc(trName(cur))} <span class="muted">${esc(pack.treasures[cur]?.description ?? '')}</span>` : '<span class="muted">—</span>'}</td>
+              <td><select data-equip="${slot}"><option value="">（不換）</option>${cur ? '<option value="-">卸下</option>' : ''}${opts.map((id) => `<option value="${id}">${esc(trName(id))}：${esc(pack.treasures[id].description ?? '')}</option>`).join('')}</select></td></tr>`;
+          }).join('')}</tbody></table>
+          <p class="muted">換裝備後能力會立即反映在出擊表。</p>`
+        : ''
+    }`;
+  } else {
+    const stock = shopStock(pack, s);
+    const inv = [...new Set(s.inventory)];
+    body = `<h3>軍需商店</h3>${
+      stock.length
+        ? `<table><tbody>${stock.map((id) => `<tr><td>${esc(trName(id))}</td><td class="muted">${esc(pack.treasures[id].description ?? '')}</td><td class="num">${pack.treasures[id].price} 金</td><td><button data-buy="${id}" ${s.gold < (pack.treasures[id].price ?? 0) ? 'disabled' : ''}>買</button></td></tr>`).join('')}</tbody></table>`
+        : '<p class="muted">這一章之前沒有商人。</p>'
+    }<h3 style="margin-top:12px">輸送隊</h3>${
+      inv.length
+        ? `<table><tbody>${inv.map((id) => `<tr><td>${esc(trName(id))} ×${s.inventory.filter((x) => x === id).length}</td><td class="muted">${esc(pack.treasures[id]?.description ?? '')}</td><td class="num">${Math.floor((pack.treasures[id]?.price ?? 0) * pack.rules.sellRate)} 金</td><td><button data-sell="${id}">賣</button></td></tr>`).join('')}</tbody></table>`
+        : '<p class="muted">空的。</p>'
+    }`;
+  }
+  $('#prep-screen').innerHTML = `${left}<div class="card"><div class="tabs">${(
+    [
+      ['deploy', '出擊編成'],
+      ['equip', '寶物裝備'],
+      ['shop', '商店・輸送隊'],
+    ] as const
+  )
+    .map(([id, l]) => `<button data-tab="${id}" class="${prepTab === id ? 'on' : ''}">${l}</button>`)
+    .join('')}</div>${body}</div>`;
+}
+
+$('#prep-screen').addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  const el = t.closest<HTMLElement>('[data-tab],[data-prep],[data-equipfor],[data-buy],[data-sell]');
+  if (!el) return;
+  try {
+    if (el.dataset.tab) prepTab = el.dataset.tab as typeof prepTab;
+    else if (el.dataset.equipfor) equipFor = el.dataset.equipfor;
+    else if (el.dataset.buy) (save = buy(pack, save!, el.dataset.buy)), storeSave();
+    else if (el.dataset.sell) (save = sell(pack, save!, el.dataset.sell)), storeSave();
+    else if (el.dataset.prep === 'title') return renderTitle();
+    else if (el.dataset.prep === 'start') return startBattle();
+  } catch (err) {
+    alert(err instanceof Error ? err.message : String(err));
+  }
+  renderPrep();
+});
+$('#prep-screen').addEventListener('change', (e) => {
+  const el = e.target as HTMLInputElement | HTMLSelectElement;
+  if (el.dataset.deploy) {
+    const id = el.dataset.deploy;
+    deploy = (el as HTMLInputElement).checked ? [...deploy, id] : deploy.filter((x) => x !== id);
+  } else if (el.dataset.equip && el.value) {
+    try {
+      save = equip(pack, save!, equipFor, el.dataset.equip as TreasureSlot, el.value === '-' ? null : el.value);
+      storeSave();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    }
+  }
+  renderPrep();
+});
+
+// ---------------- battle ----------------
+
+const canvas = $<HTMLCanvasElement>('#map');
+const g = canvas.getContext('2d')!;
+let origin = { x: 0, y: 0 };
+const B = () => battle!;
+const S = () => B().engine.state;
+const C = () => B().ctx;
+
+function startBattle() {
+  const ch = currentChapter(pack, save!)!;
+  battle = createSrpgBattle(pack, save!, ch, deploy, ch.seed);
+  selected = null;
+  mode = { kind: 'attack' };
+  busy = false;
+  scriptShown = 0;
+  layout();
+  show('battle');
+  draw();
+  talk(ch.before, () => flushScript());
+}
+
+function layout() {
+  const all = C().grid.allHexes().map((h) => hexToPixel(h, SIZE));
+  const minX = Math.min(...all.map((p) => p.x));
+  const minY = Math.min(...all.map((p) => p.y));
+  canvas.width = Math.ceil(Math.max(...all.map((p) => p.x)) - minX + SIZE * 2 + PAD * 2);
+  canvas.height = Math.ceil(Math.max(...all.map((p) => p.y)) - minY + SIZE * 2 + PAD * 2);
+  origin = { x: PAD + SIZE - minX, y: PAD + SIZE - minY };
+}
+const toScreen = (h: Hex) => {
+  const p = hexToPixel(h, SIZE);
+  return { x: p.x + origin.x, y: p.y + origin.y };
+};
+function hexPath(h: Hex, inset = 0) {
+  const c = hexToPixel(h, SIZE);
+  const inner = hexToPixel(h, SIZE - inset);
+  g.beginPath();
+  hexCorners(h, SIZE - inset).forEach((p, i) => {
+    const x = p.x - inner.x + c.x + origin.x;
+    const y = p.y - inner.y + c.y + origin.y;
+    if (i) g.lineTo(x, y);
+    else g.moveTo(x, y);
+  });
+  g.closePath();
+}
+function fillHex(h: Hex, color: string) {
+  hexPath(h);
+  g.fillStyle = color;
+  g.fill();
+}
+function text(t: string, x: number, y: number, color: string, font: string) {
+  g.fillStyle = color;
+  g.font = font;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(t, x, y);
+}
+
+const sel = () => (selected ? B().engine.unit(selected) : undefined);
+function canControl(u: FieldUnit | undefined): u is FieldUnit {
+  return !!u && isActive(u) && u.side === 'player' && !u.acted && B().engine.activeSide === 'player' && !S().outcome && !busy;
+}
+function targets(u: FieldUnit): Set<string> {
+  const s = S();
+  if (mode.kind === 'attack') return u.morale < C().cfg.moraleFloor ? new Set() : new Set(attackTargets(C(), s, u).map((t) => t.pos));
+  if (mode.kind === 'duel') return new Set(s.units.filter((t) => canDuel(s, u, t)).map((t) => t.pos));
+  const id = mode.tactic;
+  return new Set(tacticOptions(C(), s, u).find((o) => o.tactic.id === id)?.targets ?? []);
+}
+
+function villagesLeft(): string[] {
+  const ch = B().chapter;
+  const x = srpgOf(S());
+  return (ch.villages ?? []).map((v) => hexKey(fromTuple(v.hex))).filter((k) => !x.visited.includes(k) && !save!.visited.includes(`${ch.id}:${k}`));
+}
+
+function draw() {
+  if (!battle) return;
+  const s = S();
+  const grid = C().grid;
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  for (const h of grid.allHexes()) {
+    hexPath(h);
+    g.fillStyle = FILL[grid.terrainIdAt(h) ?? 'plain'];
+    g.fill();
+    g.strokeStyle = 'rgba(0,0,0,0.18)';
+    g.lineWidth = 1;
+    g.stroke();
+  }
+  for (const k of villagesLeft()) {
+    hexPath(parseHexKey(k), 3);
+    g.strokeStyle = '#e3b22b';
+    g.lineWidth = 3;
+    g.stroke();
+  }
+  const o = B().chapter.objective;
+  if (o.kind === 'reach') {
+    hexPath(fromTuple(o.hex), 4);
+    g.setLineDash([4, 3]);
+    g.strokeStyle = '#ffd24a';
+    g.lineWidth = 2;
+    g.stroke();
+    g.setLineDash([]);
+  }
+  for (const k of Object.keys(s.extra.fires)) fillHex(parseHexKey(k), 'rgba(255,110,20,0.55)');
+  if (showDanger) {
+    const foes = s.units.filter((u) => isActive(u) && u.side !== 'player');
+    const zone = threatRange(
+      grid,
+      foes.map((u) => {
+        const t = unitTypeOf(C(), u);
+        return { pos: parseHexKey(u.pos), move: t.move, moveType: t.moveType, minRange: t.minRange, maxRange: t.maxRange, unit: u };
+      }),
+      (t) => occupantFor(s, t.unit.side, t.unit.id),
+    );
+    for (const k of zone) {
+      hexPath(parseHexKey(k), 3);
+      g.strokeStyle = 'rgba(200,30,60,0.75)';
+      g.lineWidth = 2;
+      g.stroke();
+    }
+  }
+  const u = sel();
+  if (canControl(u)) {
+    if (s.pendingMove?.unitId !== u.id) for (const h of moveOptions(C(), s, u).destinations) fillHex(h, 'rgba(40,90,220,0.30)');
+    const color = mode.kind === 'tactic' ? 'rgba(150,60,200,0.45)' : mode.kind === 'duel' ? 'rgba(255,200,40,0.55)' : 'rgba(220,40,40,0.45)';
+    for (const k of targets(u)) fillHex(parseHexKey(k), color);
+  }
+  if (hover && grid.inBounds(hover)) {
+    hexPath(hover);
+    g.strokeStyle = '#fff';
+    g.lineWidth = 2.5;
+    g.stroke();
+  }
+  for (const k of Object.keys(s.extra.fires)) {
+    const p = toScreen(parseHexKey(k));
+    text('火', p.x, p.y - SIZE * 0.5, '#fff3c4', 'bold 12px sans-serif');
+  }
+  const x = srpgOf(s);
+  for (const unit of s.units) {
+    if (!isActive(unit)) continue;
+    const p = toScreen(parseHexKey(unit.pos));
+    g.beginPath();
+    g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
+    g.fillStyle = unit.acted && unit.side === B().engine.activeSide ? '#7a7a7a' : unit.side === 'player' ? '#2f5fb3' : '#b33a2f';
+    g.fill();
+    g.lineWidth = unit.id === selected ? 3 : unit.commander ? 2.5 : 1.5;
+    g.strokeStyle = unit.id === selected ? '#ffd24a' : unit.commander ? '#f3e2a0' : '#1b1b1b';
+    g.stroke();
+    text(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
+    text(String(x.levels[unit.id] ?? ''), p.x - SIZE * 0.58, p.y - SIZE * 0.55, '#fff', 'bold 10px sans-serif');
+    if (unit.confused > 0) text('亂', p.x + SIZE * 0.55, p.y - SIZE * 0.55, '#ffd24a', 'bold 11px sans-serif');
+    const w = SIZE * 1.2;
+    g.fillStyle = 'rgba(0,0,0,0.55)';
+    g.fillRect(p.x - w / 2, p.y + SIZE * 0.55, w, 4);
+    g.fillStyle = '#7fe07f';
+    g.fillRect(p.x - w / 2, p.y + SIZE * 0.55, (w * unit.troops) / unit.maxTroops, 4);
+  }
+  g.textBaseline = 'alphabetic';
+  panels();
+}
+
+function unitCard(u: FieldUnit) {
+  const x = srpgOf(S());
+  const t = unitTypeOf(C(), u);
+  const exp = x.exp[u.id];
+  return `<div><b>${esc(u.name)}</b>　Lv ${x.levels[u.id]}　${esc(t.name)}${u.commander ? '・<span class="warn">目標</span>' : ''}</div>
+    ${exp !== undefined ? `<div>EXP <span class="bar"><span style="width:${exp}%"></span></span> ${exp}/100</div>` : ''}
+    <div>兵力 ${u.troops} / ${u.maxTroops}　士氣 ${u.morale}　策略 ${u.sp}</div>
+    <div>統 ${u.stats.lead}　武 ${u.stats.war}　智 ${u.stats.int}　移動 ${t.move}　射程 ${t.minRange === t.maxRange ? t.maxRange : `${t.minRange}～${t.maxRange}`}</div>
+    ${(t.tactics ?? []).length ? `<div class="muted">計策：${(t.tactics ?? []).map((id) => pack.tactics[id]?.name ?? id).join('、')}</div>` : ''}
+    ${u.confused ? '<div class="warn">混亂中</div>' : ''}`;
+}
+
+function panels() {
+  const s = S();
+  const x = s.extra;
+  const ch = B().chapter;
+  $('#status').textContent = s.outcome ? `${s.outcome.winner === 'player' ? '勝利' : '敗北'}：${REASON[s.outcome.reason] ?? s.outcome.reason}` : `${B().engine.activeSide === 'player' ? '我軍' : '敵軍'}行動中`;
+  $('#hud').textContent = `第 ${s.turn} / ${ch.maxDays} 回合　${WEATHER[x.weather]}　風向 ${WIND[x.wind]}`;
+  const foes = s.units.filter((u) => u.side === 'enemy' && isActive(u)).length;
+  $('#objective').innerHTML = `<b>${esc(ch.title)}</b><div class="warn">${esc(ch.objectiveText)}</div><div class="muted">敵軍剩 ${foes}・村莊 ${villagesLeft().length}</div>`;
+  const u = sel();
+  const grid = C().grid;
+  const terr = hover && grid.inBounds(hover) ? grid.terrainAt(hover) : undefined;
+  const hk = hover ? hexKey(hover) : '';
+  const hoverUnit = hover ? s.units.find((o) => isActive(o) && o.pos === hk) : undefined;
+  let fc = '';
+  if (canControl(u) && hoverUnit && hoverUnit.side !== u.side && mode.kind === 'attack' && targets(u).has(hoverUnit.pos)) {
+    const f = forecast(C(), s, u, hoverUnit);
+    fc = `<div class="forecast">攻擊：命中 ${f.hit}%・損兵約 ${f.damage}・會心 ${f.crit}%<br>${f.counter ? `反擊：命中 ${f.counter.hit}%・損兵約 ${f.counter.damage}` : '對方無法反擊'}</div>`;
+  }
+  const showU = hoverUnit ?? u;
+  $('#info').innerHTML = `<div class="muted">${terr ? `${terr.name}　防禦 +${Math.round((terr.defenseBonus ?? 0) * 100)}%` : '&nbsp;'}</div>${showU ? unitCard(showU) : '<div class="muted">點選我軍部隊</div>'}${fc}`;
+  const actions = $('#actions');
+  if (canControl(u)) {
+    const opts = tacticOptions(C(), s, u);
+    const low = u.morale < C().cfg.moraleFloor;
+    const btn = (id: string, label: string, on: boolean, active = false) => `<button data-act="${id}" ${on ? '' : 'disabled'} class="${active ? 'on' : ''}">${label}</button>`;
+    actions.innerHTML = [
+      btn('attack', '攻擊', !low, mode.kind === 'attack'),
+      ...opts.map((o) => btn(`tactic:${o.tactic.id}`, `${o.tactic.name}（${o.tactic.cost}）`, !low, mode.kind === 'tactic' && mode.tactic === o.tactic.id)),
+      btn('duel', '一騎討', !low && s.units.some((o) => canDuel(s, u, o)), mode.kind === 'duel'),
+      btn('visit', '拜訪村莊', canVisit(B(), u.id)),
+      btn('wait', '待機 W', true),
+      btn('undo', '撤回 Esc', s.pendingMove?.unitId === u.id),
+    ].join('');
+  } else if (s.outcome) {
+    actions.innerHTML = `<button class="primary" data-act="finish">${s.outcome.winner === 'player' ? '查看戰果 ▶' : '查看結果 ▶'}</button>`;
+  } else actions.innerHTML = '<span class="muted">選取部隊後在這裡選行動</span>';
+  const log = $('#log');
+  log.innerHTML = x.messages.slice(-50).map((m) => `<li class="${/升到|升階|得到/.test(m) ? 'lv' : ''}">${esc(m)}</li>`).join('');
+  log.scrollTop = log.scrollHeight;
+}
+
+/** Show story lines the battle queued (turn talk, reinforcements). */
+function flushScript(then?: () => void) {
+  const x = srpgOf(S());
+  if (x.script.length > scriptShown) {
+    const lines = x.script.slice(scriptShown);
+    scriptShown = x.script.length;
+    talk(lines, then);
+  } else then?.();
+}
+
+function act(cmd: Command) {
+  const r = B().engine.dispatch(cmd);
+  if (r.ok && cmd.kind !== 'move' && cmd.kind !== 'undoMove') {
+    selected = null;
+    mode = { kind: 'attack' };
+  }
+  draw();
+  if (S().outcome) setTimeout(finishBattle, 600);
+  return r.ok;
+}
+
+function pointer(e: MouseEvent) {
+  const r = canvas.getBoundingClientRect();
+  const px = ((e.clientX - r.left) * canvas.width) / r.width;
+  const py = ((e.clientY - r.top) * canvas.height) / r.height;
+  return pixelToHex(px - origin.x, py - origin.y, SIZE);
+}
+
+canvas.addEventListener('mousemove', (e) => {
+  hover = pointer(e);
+  draw();
+});
+canvas.addEventListener('mouseleave', () => {
+  hover = null;
+  draw();
+});
+canvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  undoOrCancel();
+});
+canvas.addEventListener('click', (e) => {
+  if (!battle || busy || !$('#talk').hidden) return;
+  const h = pointer(e);
+  const s = S();
+  const k = hexKey(h);
+  const clicked = s.units.find((o) => isActive(o) && o.pos === k);
+  const u = sel();
+  if (canControl(u)) {
+    if (targets(u).has(k)) {
+      if (mode.kind === 'attack' && clicked) return void act({ kind: 'act', unitId: u.id, action: 'attack', target: clicked.id });
+      if (mode.kind === 'tactic') return void act({ kind: 'act', unitId: u.id, action: 'tactic', target: k, data: { tactic: mode.tactic } });
+      if (mode.kind === 'duel' && clicked) return openDuel(u, clicked);
+    }
+    if (s.pendingMove?.unitId !== u.id && !clicked && B().engine.dispatch({ kind: 'move', unitId: u.id, to: k }).ok) {
+      mode = { kind: 'attack' };
+      return draw();
+    }
+  }
+  if (clicked && canControl(clicked) && (!s.pendingMove || s.pendingMove.unitId === clicked.id)) {
+    selected = clicked.id;
+    mode = { kind: 'attack' };
+  }
+  draw();
+});
+
+function undoOrCancel() {
+  const u = sel();
+  if (mode.kind !== 'attack') mode = { kind: 'attack' };
+  else if (u && S().pendingMove?.unitId === u.id) B().engine.dispatch({ kind: 'undoMove', unitId: u.id });
+  else if (!S().pendingMove) selected = null;
+  draw();
+}
+
+$('#actions').addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
+  if (!el || el.disabled) return;
+  const a = el.dataset.act!;
+  if (a === 'finish') return finishBattle();
+  const u = sel();
+  if (!canControl(u)) return;
+  if (a === 'wait') return void act({ kind: 'wait', unitId: u.id });
+  if (a === 'undo') return undoOrCancel();
+  if (a === 'visit') return void act({ kind: 'act', unitId: u.id, action: 'visit' });
+  if (a.startsWith('tactic:')) mode = { kind: 'tactic', tactic: a.slice(7) };
+  else mode = { kind: a as 'attack' | 'duel' };
+  draw();
+});
+
+function enemyTurn() {
+  if (!battle || S().outcome || B().engine.activeSide === 'player') return;
+  busy = true;
+  setTimeout(() => {
+    runAiPhase(C(), B().engine);
+    busy = false;
+    draw();
+    if (S().outcome) return void setTimeout(finishBattle, 600);
+    if (B().engine.activeSide !== 'player') return enemyTurn();
+    flushScript();
+  }, 350);
+}
+
+function endTurn() {
+  if (!battle || busy || S().outcome || B().engine.activeSide !== 'player' || !$('#talk').hidden) return;
+  selected = null;
+  mode = { kind: 'attack' };
+  B().engine.dispatch({ kind: 'endPhase' });
+  draw();
+  enemyTurn();
+}
+
+let finishing = false;
+function finishBattle() {
+  if (!battle || !S().outcome || finishing) return;
+  finishing = true;
+  const ch = B().chapter;
+  const r = finishChapter(pack, save!, B());
+  const won = r.report.result === 'win';
+  if (won) save = r.save;
+  else save = { ...save!, history: r.save.history };
+  storeSave();
+  const lines = won ? ch.after : [{ speaker: '', text: r.report.reason === 'lord_down' ? '劉備撤退，我軍敗北……' : '我軍敗北……' }];
+  lastReport = { report: r.report, lines };
+  battle = null;
+  finishing = false;
+  renderResult();
+  talk(lines);
+}
+
+function renderResult() {
+  show('result');
+  const { report } = lastReport!;
+  const won = report.result === 'win';
+  $('#result-screen').innerHTML = `
+    <div class="card"><h2 class="${won ? 'good' : 'bad'}">${won ? '勝利' : '敗北'}：${esc(REASON[report.reason] ?? report.reason)}（${report.turns} 回合）</h2>
+      ${won ? '' : '<p class="muted">敗北不會扣經驗或寶物，可以調整編成再挑戰。</p>'}</div>
+    <div class="card"><h2>武將</h2><table><thead><tr><th>武將</th><th class="num">獲得 EXP</th><th>等級</th><th>兵種</th><th>狀態</th></tr></thead><tbody>${report.officers
+      .map(
+        (o) => `<tr><td>${esc(o.name)}</td><td class="num">${won ? o.expGained : '—'}</td>
+          <td>${o.levelBefore}${o.levelAfter > o.levelBefore ? ` → <span class="warn">${o.levelAfter}</span>` : ''}</td>
+          <td>${esc(className(pack, o.classBefore))}${o.classAfter !== o.classBefore ? ` → <span class="warn">${esc(className(pack, o.classAfter))}</span>` : ''}</td>
+          <td>${o.fate === 'dead' ? `<span class="bad">陣亡</span>${o.deathQuote ? `<div class="muted">「${esc(o.deathQuote)}」</div>` : ''}` : o.fate === 'retreated' ? '撤退' : '健在'}</td></tr>`,
+      )
+      .join('')}</tbody></table></div>
+    ${won ? `<div class="card"><h2>戰利品</h2><p>金 +${report.gold}${report.treasures.length ? `　寶物：${report.treasures.map((t) => esc(trName(t))).join('、')}` : ''}${report.joined.length ? `<br><span class="good">加入：${report.joined.map((id) => esc(offName(id))).join('、')}</span>` : ''}</p></div>` : ''}
+    <div class="card buttons"><button class="primary" data-res="next">${won ? (currentChapter(pack, save!) ? '前往下一章 ▶' : '回到章節選單') : '重新挑戰'}</button><button data-res="title">章節選單</button></div>`;
+}
+$('#result-screen').addEventListener('click', (e) => {
+  const r = (e.target as HTMLElement).closest<HTMLElement>('[data-res]')?.dataset.res;
+  if (!r) return;
+  if (r === 'title' || !currentChapter(pack, save!)) renderTitle();
+  else openPrep();
+});
+
+// ---------------- duel window (same seed as the engine) ----------------
+function openDuel(a: FieldUnit, b: FieldUnit) {
+  const duelBox = $('#duel');
+  const session = new DuelSession(duelSeed(S()), { id: a.id, name: a.name, war: a.stats.war }, { id: b.id, name: b.name, war: b.stats.war });
+  const commands: DuelCommand[] = [];
+  const finish = () => {
+    duelBox.hidden = true;
+    act({ kind: 'act', unitId: a.id, action: 'duel', target: b.id, data: { commands } });
+  };
+  const render = () => {
+    const bar = (hp: number, max: number) => `<div class="bar"><span style="width:${(100 * hp) / max}%"></span></div>`;
+    const r = session.result;
+    duelBox.innerHTML = `<div class="duel-card"><h2>一騎討</h2>
+      <div class="duelists"><div><b>${esc(a.name)}</b>（武 ${a.stats.war}）${bar(session.hpA, session.maxA)}${session.hpA} / ${session.maxA}</div>
+      <div><b>${esc(b.name)}</b>（武 ${b.stats.war}）${bar(session.hpB, session.maxB)}${session.hpB} / ${session.maxB}</div></div>
+      <ol class="rounds">${session.rounds.map((x) => `<li>${esc(x.text)}</li>`).join('')}</ol>
+      ${
+        !session.accepted
+          ? `<p>${esc(b.name)}拒絕應戰，士氣下降。</p><button id="duel-close">返回戰場</button>`
+          : r
+            ? `<p>${r.winner ? `${esc(r.winner === 'a' ? a.name : b.name)}獲勝` : '不分勝負'}</p><button id="duel-close">返回戰場</button>`
+            : `<div class="cmds">${DUEL_COMMANDS.map((c) => `<button data-cmd="${c}">${DUEL_COMMAND_NAMES[c]}</button>`).join('')}</div><p class="muted">防守擋全力一擊，虛招破防守，攻擊與全力一擊克虛招。</p>`
+      }</div>`;
+    duelBox.querySelectorAll<HTMLButtonElement>('[data-cmd]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const c = el.dataset.cmd as DuelCommand;
+        commands.push(c);
+        session.step(c);
+        render();
+      }),
+    );
+    duelBox.querySelector('#duel-close')?.addEventListener('click', finish);
+  };
+  duelBox.hidden = false;
+  render();
+}
+
+// ---------------- wiring ----------------
+window.addEventListener('keydown', (e) => {
+  if (!$('#talk').hidden) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      nextLine();
+    } else if (e.key === 'Escape') {
+      talkQueue = [];
+      nextLine();
+    }
+    return;
+  }
+  if (!battle || !$('#duel').hidden) return;
+  if (e.key === 'Escape') undoOrCancel();
+  else if (e.key === 'w' || e.key === 'W') {
+    const u = sel();
+    if (canControl(u)) act({ kind: 'wait', unitId: u.id });
+  } else if (e.key === 'e' || e.key === 'E') endTurn();
+  else if (e.key === 'd' || e.key === 'D') {
+    showDanger = !showDanger;
+    draw();
+  }
+});
+$('#btn-end').addEventListener('click', endTurn);
+$('#btn-danger').addEventListener('click', () => {
+  showDanger = !showDanger;
+  draw();
+});
+$('#btn-retry').addEventListener('click', () => {
+  if (battle && confirm('放棄這一戰，回到出擊準備？')) {
+    battle = null;
+    openPrep();
+  }
+});
+$('#btn-title').addEventListener('click', () => {
+  if (battle && !confirm('放棄這一戰並回到章節選單？')) return;
+  battle = null;
+  $('#talk').hidden = true;
+  renderTitle();
+});
+
+renderTitle();
+
+if (import.meta.env.DEV) {
+  (window as unknown as { __srpg: unknown }).__srpg = {
+    get battle() {
+      return battle;
+    },
+    get save() {
+      return save;
+    },
+    autoPlayerPhase: () => {
+      if (battle && B().engine.activeSide === 'player') {
+        runAiPhase(C(), B().engine);
+        draw();
+        if (S().outcome) finishBattle();
+        else enemyTurn();
+      }
+    },
+  };
+}

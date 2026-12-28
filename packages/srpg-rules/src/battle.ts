@@ -1,0 +1,451 @@
+/**
+ * A chapter battle: the 三國線 field rules (troops = HP, counters, tactics,
+ * fire, duels) with 戰棋線 additions layered on top — levels and experience
+ * during the fight, class upgrades, villages, treasure drops, reinforcements,
+ * scripted talk and chapter objectives.
+ */
+import { type HexTuple, fromTuple, hexDistance, hexKey, hexNeighbors, parseHexKey } from '@battle-forge/hexgrid';
+import {
+  DEFAULT_FIELD_CONFIG,
+  type FieldContext,
+  type FieldExtra,
+  type FieldScenarioSpec,
+  type FieldState,
+  type FieldUnit,
+  type OfficerSpec,
+  type RtkData,
+  type UnitTypeSpec,
+  createFieldBattle,
+  isActive,
+} from '@battle-forge/rtk-rules';
+import { type TurnRules, TurnEngine } from '@battle-forge/turnkit';
+import { type Growable, classOf, effectiveStats, gainExp, knownTactics, maxSp, maxTroops, moveOf } from './growth.ts';
+import type { ChapterSpec, EnemySpec, Line, RosterOfficer, SrpgPack, SrpgSave } from './types.ts';
+
+export const PLAYER = 'player';
+export const ENEMY = 'enemy';
+
+/** 戰棋線 bookkeeping kept inside the battle state, so undo and replay carry it. */
+export interface SrpgExtra {
+  /** Unit id -> level / experience / class (players change during the fight). */
+  levels: Record<string, number>;
+  exp: Record<string, number>;
+  classes: Record<string, string>;
+  /** Experience earned this chapter, for the result screen. */
+  gained: Record<string, number>;
+  levelUps: Array<{ unit: string; level: number; classId: string; upgraded: boolean }>;
+  /** Unit id -> officer id (generic soldiers share an officer). */
+  officerOf: Record<string, string>;
+  drops: Record<string, string>;
+  /** Treasures picked up (drops and villages). */
+  found: string[];
+  gold: number;
+  /** Village hex keys visited in this battle. */
+  visited: string[];
+  /** Turns whose reinforcements / talk already ran. */
+  reinforced: number[];
+  talked: number[];
+  /** Story lines waiting for the UI to show (speaker, text). */
+  script: Line[];
+}
+
+export type SrpgFieldExtra = FieldExtra & { srpg: SrpgExtra };
+export type SrpgState = FieldState & { extra: SrpgFieldExtra };
+
+export interface SrpgBattle {
+  pack: SrpgPack;
+  chapter: ChapterSpec;
+  ctx: FieldContext;
+  rules: TurnRules<FieldUnit, FieldExtra>;
+  initial: FieldState;
+  engine: TurnEngine<FieldUnit, FieldExtra>;
+  seed: number;
+  /** Deployed roster officers, in start-hex order. */
+  deployed: string[];
+}
+
+export const srpgOf = (s: FieldState): SrpgExtra => (s.extra as SrpgFieldExtra).srpg;
+
+/** Unit types are per unit (class + move bonus + learned tactics), registered on demand. */
+function typeId(unitId: string, classId: string, level: number) {
+  return `${classId}@${unitId}@${level}`;
+}
+
+function ensureType(pack: SrpgPack, data: RtkData, lineOf: Map<string, string>, unitId: string, g: Growable): string {
+  const id = typeId(unitId, g.classId, g.level);
+  if (data.unitTypes[id]) return id;
+  const c = classOf(pack, g.classId);
+  const t: UnitTypeSpec = {
+    id,
+    name: c.name,
+    move: moveOf(pack, g),
+    moveType: c.moveType,
+    minRange: c.minRange,
+    maxRange: c.maxRange,
+    attack: c.attack,
+    defense: c.defense,
+    siege: c.siege,
+    spriteAssetId: c.spriteAssetId,
+    tactics: knownTactics(pack, g),
+    counters: {},
+  };
+  data.unitTypes[id] = t;
+  lineOf.set(id, c.line);
+  // Counters are per line; fill both directions against every type already registered.
+  const lines = pack.lines;
+  for (const [otherId, otherLine] of lineOf) {
+    const other = data.unitTypes[otherId];
+    const mine = lines[c.line]?.counters?.[otherLine];
+    const theirs = lines[otherLine]?.counters?.[c.line];
+    if (mine !== undefined) t.counters![otherId] = mine;
+    if (theirs !== undefined) other.counters![id] = theirs;
+  }
+  return id;
+}
+
+interface BattleUnitPlan {
+  id: string;
+  side: string;
+  growable: Growable;
+  pos: HexTuple;
+  name: string;
+  glyph?: string;
+  behaviour?: EnemySpec['behaviour'];
+  guardPos?: HexTuple;
+  commander: boolean;
+}
+
+function enemyPlan(pack: SrpgPack, e: EnemySpec, commanders: Set<string>): BattleUnitPlan {
+  const off = pack.officers[e.officerId];
+  if (!off) throw new Error(`unknown officer ${e.officerId}`);
+  return {
+    id: e.id,
+    side: e.side ?? ENEMY,
+    growable: { officerId: e.officerId, classId: e.classId, level: e.level, treasures: e.treasures },
+    pos: e.pos,
+    name: off.name,
+    glyph: e.glyph,
+    behaviour: e.behaviour,
+    guardPos: e.guardPos,
+    commander: commanders.has(e.id),
+  };
+}
+
+/** Free hex at or nearest to `want` (breadth-first, deterministic). */
+function freeHexNear(s: FieldState, ctx: FieldContext, want: HexTuple): string | null {
+  const start = fromTuple(want);
+  const taken = new Set(s.units.filter(isActive).map((u) => u.pos));
+  const seen = new Set([hexKey(start)]);
+  const queue = [start];
+  while (queue.length) {
+    const h = queue.shift()!;
+    const k = hexKey(h);
+    if (ctx.grid.inBounds(h) && !taken.has(k) && !(ctx.grid.terrainAt(h)?.water) && Object.keys(ctx.grid.terrainAt(h)?.moveCost ?? {}).length) return k;
+    for (const n of hexNeighbors(h)) {
+      const nk = hexKey(n);
+      if (!seen.has(nk) && ctx.grid.inBounds(n)) {
+        seen.add(nk);
+        queue.push(n);
+      }
+    }
+  }
+  return null;
+}
+
+function makeFieldUnit(pack: SrpgPack, ctx: FieldContext, lineOf: Map<string, string>, p: BattleUnitPlan, pos: string, cfgMorale: number): FieldUnit {
+  const stats = effectiveStats(pack, p.growable);
+  const troops = maxTroops(pack, p.growable);
+  return {
+    id: p.id,
+    officerId: p.id,
+    name: p.name,
+    glyph: p.glyph ?? p.name.slice(0, 1),
+    stats,
+    side: p.side,
+    unitType: ensureType(pack, ctx.data, lineOf, p.id, p.growable),
+    pos,
+    troops,
+    maxTroops: troops,
+    morale: cfgMorale,
+    sp: maxSp(pack, p.growable),
+    commander: p.commander,
+    confused: 0,
+    fate: 'active',
+    behaviour: p.behaviour ?? 'aggressive',
+    guardPos: p.guardPos ? hexKey(fromTuple(p.guardPos)) : undefined,
+    acted: false,
+    alive: true,
+  };
+}
+
+export function deployableOfficers(save: SrpgSave): RosterOfficer[] {
+  return save.roster.filter((r) => r.status === 'ok');
+}
+
+/** Check a deployment before the battle: forced officers in, cap respected, everyone alive. */
+export function validateDeployment(pack: SrpgPack, save: SrpgSave, chapter: ChapterSpec, deploy: string[]): string[] {
+  const errs: string[] = [];
+  const ok = new Set(deployableOfficers(save).map((r) => r.officerId));
+  if (new Set(deploy).size !== deploy.length) errs.push('同一名武將不能出擊兩次');
+  for (const id of deploy) if (!ok.has(id)) errs.push(`${pack.officers[id]?.name ?? id}不能出擊`);
+  for (const id of chapter.forced) if (ok.has(id) && !deploy.includes(id)) errs.push(`${pack.officers[id]?.name ?? id}必須出擊`);
+  const cap = Math.min(chapter.deployCap, chapter.starts.length);
+  if (deploy.length > cap) errs.push(`最多出擊 ${cap} 人`);
+  if (!deploy.length) errs.push('至少要出擊 1 人');
+  return errs;
+}
+
+/** Default deployment: forced officers, then the highest levels, up to the cap. */
+export function suggestDeployment(save: SrpgSave, chapter: ChapterSpec): string[] {
+  const cap = Math.min(chapter.deployCap, chapter.starts.length);
+  const ok = deployableOfficers(save);
+  const out = chapter.forced.filter((id) => ok.some((r) => r.officerId === id));
+  for (const r of [...ok].sort((a, b) => b.level - a.level || a.officerId.localeCompare(b.officerId))) {
+    if (out.length >= cap) break;
+    if (!out.includes(r.officerId)) out.push(r.officerId);
+  }
+  return out;
+}
+
+function commanderIds(chapter: ChapterSpec): Set<string> {
+  return new Set(chapter.objective.kind === 'defeat' ? chapter.objective.units : []);
+}
+
+export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: ChapterSpec, deploy: string[], seed = chapter.seed ?? 1): SrpgBattle {
+  const errs = validateDeployment(pack, save, chapter, deploy);
+  if (errs.length) throw new Error(errs.join('；'));
+  const cfg = { ...DEFAULT_FIELD_CONFIG, ...pack.rules.field, troopScaling: false, maxDays: chapter.maxDays };
+  const commanders = commanderIds(chapter);
+  const plans: BattleUnitPlan[] = [
+    ...deploy.map((id, i): BattleUnitPlan => {
+      const r = save.roster.find((x) => x.officerId === id)!;
+      return { id, side: PLAYER, growable: r, pos: chapter.starts[i], name: pack.officers[id].name, commander: false };
+    }),
+    ...chapter.enemies.map((e) => enemyPlan(pack, e, commanders)),
+  ];
+  const ids = new Set<string>();
+  for (const p of plans) {
+    if (ids.has(p.id)) throw new Error(`duplicate unit id ${p.id}`);
+    ids.add(p.id);
+  }
+  // Placeholder data for createFieldBattle; the real per-unit types and officers are filled below.
+  const data: RtkData = { terrains: pack.terrains, unitTypes: {}, tactics: pack.tactics, officers: {} };
+  const lineOf = new Map<string, string>();
+  const officers: Record<string, OfficerSpec> = {};
+  for (const p of plans) {
+    officers[p.id] = { id: p.id, name: p.name, stats: effectiveStats(pack, p.growable) };
+    ensureType(pack, data, lineOf, p.id, p.growable);
+  }
+  data.officers = officers;
+  const scenario: FieldScenarioSpec = {
+    id: chapter.id,
+    name: chapter.title,
+    map: chapter.map,
+    attacker: PLAYER,
+    defender: ENEMY,
+    sides: [PLAYER, ENEMY],
+    units: plans.map((p) => ({
+      officerId: p.id,
+      unitType: typeId(p.id, p.growable.classId, p.growable.level),
+      troops: maxTroops(pack, p.growable),
+      side: p.side,
+      pos: p.pos,
+      commander: p.commander,
+      behaviour: p.behaviour,
+      guardPos: p.guardPos,
+      glyph: p.glyph,
+    })),
+    // 戰棋線 has no rations.
+    supplies: { [PLAYER]: 1e9, [ENEMY]: 1e9 },
+    maxDays: chapter.maxDays,
+    seed,
+  };
+  const base = createFieldBattle(scenario, data, cfg, seed);
+  const ctx = base.ctx;
+  const initial = structuredClone(base.initial);
+  for (const u of initial.units) {
+    const p = plans.find((x) => x.id === u.id)!;
+    u.sp = maxSp(pack, p.growable);
+  }
+  const srpg: SrpgExtra = {
+    levels: Object.fromEntries(plans.map((p) => [p.id, p.growable.level])),
+    exp: Object.fromEntries(plans.filter((p) => p.side === PLAYER).map((p) => [p.id, save.roster.find((r) => r.officerId === p.id)!.exp])),
+    classes: Object.fromEntries(plans.map((p) => [p.id, p.growable.classId])),
+    gained: {},
+    levelUps: [],
+    officerOf: Object.fromEntries(plans.map((p) => [p.id, p.growable.officerId])),
+    drops: Object.fromEntries(chapter.enemies.filter((e) => e.drop).map((e) => [e.id, e.drop!])),
+    found: [],
+    gold: 0,
+    visited: [],
+    reinforced: [],
+    talked: [],
+    script: [],
+  };
+  (initial.extra as SrpgFieldExtra).srpg = srpg;
+  initial.extra.messages = [];
+
+  const treasuresOfUnit = (id: string) => (save.roster.find((r) => r.officerId === id)?.treasures ?? {});
+  const villageAt = (key: string) =>
+    (chapter.villages ?? []).find((v) => hexKey(fromTuple(v.hex)) === key && !save.visited.includes(`${chapter.id}:${key}`));
+
+  const rules: TurnRules<FieldUnit, FieldExtra> = {
+    ...base.rules,
+    canAct: (s, u, action, target, d) => {
+      if (action === 'visit') return u.side === PLAYER && !!villageAt(u.pos) && !srpgOf(s).visited.includes(u.pos);
+      if (action === 'retreat') return false;
+      return base.rules.canAct!(s, u, action, target, d);
+    },
+    applyAction: (s, u, action, target, d, rng) => {
+      const x = srpgOf(s);
+      if (action === 'visit') {
+        const v = villageAt(u.pos)!;
+        x.visited.push(u.pos);
+        if (v.treasure) x.found.push(v.treasure);
+        if (v.gold) x.gold += v.gold;
+        s.extra.messages.push(`${u.name}拜訪村莊：${v.text}`);
+        award(s, u, pack.rules.exp.support);
+        return;
+      }
+      const before = new Map(s.units.map((o) => [o.id, { troops: o.troops, active: isActive(o), morale: o.morale, confused: o.confused }]));
+      base.rules.applyAction(s, u, action, target, d, rng);
+      let enemyLoss = 0;
+      let kills = 0;
+      let bossKills = 0;
+      let support = 0;
+      let targetLevel = x.levels[u.id];
+      const victim = s.units.find((o) => o.id === target) ?? s.units.find((o) => o.pos === target && o.id !== u.id);
+      if (victim) targetLevel = x.levels[victim.id] ?? targetLevel;
+      for (const o of s.units) {
+        const b = before.get(o.id);
+        if (!b) continue;
+        if (o.side !== u.side) {
+          enemyLoss += Math.max(0, b.troops - o.troops);
+          if (b.confused < o.confused) support += 1;
+          if (b.active && !isActive(o)) {
+            kills += 1;
+            if (o.commander) bossKills += 1;
+            if (u.side === PLAYER && x.drops[o.id]) {
+              x.found.push(x.drops[o.id]);
+              s.extra.messages.push(`${u.name}得到了${pack.treasures[x.drops[o.id]]?.name ?? x.drops[o.id]}！`);
+            }
+          }
+        } else if (o.troops > b.troops || o.morale > b.morale) support += 1;
+      }
+      const ex = pack.rules.exp;
+      const factor = Math.max(0.25, Math.min(2.5, 1 + (targetLevel - x.levels[u.id]) * 0.1));
+      if (u.side === PLAYER) {
+        let gain = 0;
+        if (action === 'attack' || action === 'duel') gain = ex.attack;
+        else if (action === 'tactic') gain = enemyLoss > 0 || support > 0 ? ex.tactic : 1;
+        if (support && !enemyLoss) gain = Math.max(gain, ex.support);
+        if (victim && enemyLoss) gain += Math.round((20 * enemyLoss) / Math.max(1, victim.maxTroops));
+        gain += kills * ex.kill + bossKills * ex.commanderKill;
+        award(s, u, Math.round(gain * factor));
+      }
+      // The defender earns a little for striking back.
+      if (victim && victim.side === PLAYER && isActive(victim) && action === 'attack') {
+        const dealt = before.get(u.id)!.troops - u.troops;
+        if (dealt > 0) award(s, victim, Math.round(ex.counter * Math.max(0.25, Math.min(2.5, 1 + (x.levels[u.id] - x.levels[victim.id]) * 0.1))) + (isActive(u) ? 0 : ex.kill));
+      }
+    },
+    onPhaseStart: (s, side, rng) => {
+      base.rules.onPhaseStart?.(s, side, rng);
+      if (side !== PLAYER) return;
+      const x = srpgOf(s);
+      for (const t of chapter.talks ?? []) {
+        if (t.turn === s.turn && !x.talked.includes(t.turn)) {
+          x.talked.push(t.turn);
+          x.script.push(...t.lines);
+        }
+      }
+      for (const r of chapter.reinforcements ?? []) {
+        if (r.turn !== s.turn || x.reinforced.includes(r.turn)) continue;
+        x.reinforced.push(r.turn);
+        if (r.lines) x.script.push(...r.lines);
+        for (const e of r.units) {
+          const at = freeHexNear(s, ctx, e.pos);
+          if (!at) continue;
+          const p = enemyPlan(pack, e, commanders);
+          ctx.data.officers[p.id] = { id: p.id, name: p.name, stats: effectiveStats(pack, p.growable) };
+          const fu = makeFieldUnit(pack, ctx, lineOf, p, at, cfg.startMorale);
+          fu.acted = side !== fu.side;
+          s.units.push(fu);
+          x.levels[p.id] = p.growable.level;
+          x.classes[p.id] = p.growable.classId;
+          x.officerOf[p.id] = p.growable.officerId;
+          if (e.drop) x.drops[p.id] = e.drop;
+          s.extra.messages.push(`${p.name}的援軍出現了！`);
+        }
+      }
+    },
+    checkOver: (s) => {
+      const players = s.units.filter((u) => u.side === PLAYER);
+      for (const u of players) if (pack.rules.lords.includes(u.id) && !isActive(u)) return { winner: ENEMY, reason: 'lord_down' };
+      if (!players.some(isActive)) return { winner: ENEMY, reason: 'rout' };
+      const foes = s.units.filter((u) => u.side === ENEMY);
+      if (!foes.some(isActive) && !(chapter.reinforcements ?? []).some((r) => r.turn > s.turn)) return { winner: PLAYER, reason: 'rout' };
+      const o = chapter.objective;
+      if (o.kind === 'defeat' && o.units.every((id) => { const t = s.units.find((u) => u.id === id); return t && !isActive(t); }))
+        return { winner: PLAYER, reason: 'defeat' };
+      if (o.kind === 'reach') {
+        const k = hexKey(fromTuple(o.hex));
+        if (players.some((u) => isActive(u) && u.pos === k && (!o.units || o.units.includes(u.id)))) return { winner: PLAYER, reason: 'reach' };
+      }
+      return null;
+    },
+    maxTurns: chapter.maxDays,
+    timeoutWinner: chapter.objective.kind === 'survive' ? PLAYER : ENEMY,
+  };
+
+  /** Add experience to a player unit and apply any level-ups at once. */
+  function award(s: FieldState, u: FieldUnit, amount: number) {
+    if (u.side !== PLAYER || amount <= 0) return;
+    const x = srpgOf(s);
+    x.gained[u.id] = (x.gained[u.id] ?? 0) + amount;
+    const r = gainExp(pack, { level: x.levels[u.id], exp: x.exp[u.id] ?? 0, classId: x.classes[u.id] }, amount);
+    x.exp[u.id] = r.exp;
+    if (!r.levelsGained) return;
+    const g: Growable = { officerId: x.officerOf[u.id], classId: r.classId, level: r.level, treasures: treasuresOfUnit(u.id) };
+    const oldG: Growable = { officerId: x.officerOf[u.id], classId: x.classes[u.id], level: x.levels[u.id], treasures: treasuresOfUnit(u.id) };
+    const troopGain = maxTroops(pack, g) - maxTroops(pack, oldG);
+    const spGain = maxSp(pack, g) - maxSp(pack, oldG);
+    x.levels[u.id] = r.level;
+    x.classes[u.id] = r.classId;
+    u.stats = effectiveStats(pack, g);
+    u.maxTroops += troopGain;
+    if (isActive(u)) u.troops = Math.min(u.maxTroops, u.troops + Math.max(0, troopGain));
+    u.sp += Math.max(0, spGain);
+    u.unitType = ensureType(pack, ctx.data, lineOf, u.id, g);
+    x.levelUps.push({ unit: u.id, level: r.level, classId: r.classId, upgraded: r.upgradedTo.length > 0 });
+    s.extra.messages.push(`${u.name}升到 Lv.${r.level}！`);
+    for (const c of r.upgradedTo) s.extra.messages.push(`${u.name}升階為${classOf(pack, c).name}！`);
+  }
+
+  const engine = new TurnEngine(initial, rules, seed);
+  return { pack, chapter, ctx, rules, initial, engine, seed, deployed: deploy };
+}
+
+/** Rebuild a battle from its command log (for loading a save made mid-battle). */
+export function replaySrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: ChapterSpec, deploy: string[], seed: number, log: Parameters<TurnEngine['dispatch']>[0][]): SrpgBattle {
+  const b = createSrpgBattle(pack, save, chapter, deploy, seed);
+  for (const cmd of log) {
+    const r = b.engine.dispatch(cmd);
+    if (!r.ok) throw new Error(`replay failed at ${JSON.stringify(cmd)}: ${r.reason}`);
+  }
+  return b;
+}
+
+/** Villages a unit standing at `key` could visit now. */
+export function canVisit(b: SrpgBattle, unitId: string): boolean {
+  const u = b.engine.unit(unitId);
+  return !!u && b.rules.canAct!(b.engine.state, u, 'visit', undefined, undefined);
+}
+
+/** Distance helper for the UI (objective arrows). */
+export function distanceToObjective(b: SrpgBattle, unitId: string): number | null {
+  const o = b.chapter.objective;
+  const u = b.engine.unit(unitId);
+  if (!u || o.kind !== 'reach') return null;
+  return hexDistance(parseHexKey(u.pos), fromTuple(o.hex));
+}

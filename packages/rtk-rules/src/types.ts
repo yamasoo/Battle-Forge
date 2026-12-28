@@ -42,7 +42,8 @@ export interface UnitTypeSpec {
   spriteAssetId?: string;
 }
 
-export type TacticKind = 'fire' | 'damage' | 'confuse' | 'morale';
+/** heal restores troops to a friendly unit (戰棋線 回復). */
+export type TacticKind = 'fire' | 'damage' | 'confuse' | 'morale' | 'heal';
 
 export interface TacticSpec {
   id: string;

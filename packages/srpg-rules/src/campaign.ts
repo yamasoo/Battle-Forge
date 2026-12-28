@@ -1,0 +1,209 @@
+/** Between chapters: the roster and 輸送隊 carry over; results, shop and equipment. */
+import { isActive } from '@battle-forge/rtk-rules';
+import { PLAYER, type SrpgBattle, srpgOf } from './battle.ts';
+import { SLOTS, classForLevel, classOf } from './growth.ts';
+import type { RosterJoin, RosterOfficer, SrpgPack, SrpgSave, TreasureSlot } from './types.ts';
+
+function joinToRoster(pack: SrpgPack, j: RosterJoin): RosterOfficer {
+  if (!pack.officers[j.officerId]) throw new Error(`unknown officer ${j.officerId}`);
+  return {
+    officerId: j.officerId,
+    classId: classForLevel(pack, j.classId, j.level),
+    level: j.level,
+    exp: 0,
+    treasures: { ...j.treasures },
+    status: 'ok',
+    deathQuote: j.deathQuote,
+  };
+}
+
+export function newSave(pack: SrpgPack, opts: { ironman?: boolean } = {}): SrpgSave {
+  return {
+    packId: pack.id,
+    chapter: 0,
+    roster: pack.startRoster.map((j) => joinToRoster(pack, j)),
+    gold: pack.startGold,
+    inventory: [],
+    ironman: !!opts.ironman,
+    visited: [],
+    history: [],
+  };
+}
+
+export interface ChapterReport {
+  result: 'win' | 'lose';
+  reason: string;
+  turns: number;
+  /** Per deployed officer. */
+  officers: Array<{
+    officerId: string;
+    name: string;
+    expGained: number;
+    levelBefore: number;
+    levelAfter: number;
+    classBefore: string;
+    classAfter: string;
+    /** 'ok' = stayed, 'retreated' = knocked out (casual), 'dead' = iron-man death. */
+    fate: 'ok' | 'retreated' | 'dead';
+    deathQuote?: string;
+  }>;
+  gold: number;
+  treasures: string[];
+  joined: string[];
+}
+
+/**
+ * Close a finished battle. A win applies experience, rewards and new officers and
+ * moves to the next chapter; a loss keeps the save where it was (retry the chapter).
+ */
+export function finishChapter(pack: SrpgPack, save: SrpgSave, b: SrpgBattle): { save: SrpgSave; report: ChapterReport } {
+  const s = b.engine.state;
+  if (!s.outcome) throw new Error('battle is not over');
+  const x = srpgOf(s);
+  const win = s.outcome.winner === PLAYER;
+  const ironman = save.ironman || !!b.chapter.ironman;
+  const next = structuredClone(save);
+  const report: ChapterReport = { result: win ? 'win' : 'lose', reason: s.outcome.reason, turns: s.turn, officers: [], gold: 0, treasures: [], joined: [] };
+  for (const id of b.deployed) {
+    const u = s.units.find((o) => o.id === id)!;
+    const r = next.roster.find((o) => o.officerId === id)!;
+    const down = !isActive(u);
+    const dead = win && ironman && down && !pack.rules.lords.includes(id);
+    report.officers.push({
+      officerId: id,
+      name: pack.officers[id].name,
+      expGained: x.gained[id] ?? 0,
+      levelBefore: r.level,
+      levelAfter: win ? x.levels[id] : r.level,
+      classBefore: r.classId,
+      classAfter: win ? x.classes[id] : r.classId,
+      fate: dead ? 'dead' : down ? 'retreated' : 'ok',
+      deathQuote: dead ? r.deathQuote : undefined,
+    });
+    if (!win) continue;
+    r.level = x.levels[id];
+    r.exp = x.exp[id] ?? r.exp;
+    r.classId = x.classes[id];
+    if (dead) {
+      r.status = 'dead';
+      // An iron-man death returns equipment to the 輸送隊.
+      for (const slot of SLOTS) {
+        const t = r.treasures[slot];
+        if (t) next.inventory.push(t);
+      }
+      r.treasures = {};
+    }
+  }
+  if (win) {
+    report.gold = b.chapter.rewards.gold + x.gold;
+    report.treasures = [...x.found, ...(b.chapter.rewards.treasures ?? [])];
+    next.gold += report.gold;
+    next.inventory.push(...report.treasures);
+    for (const key of x.visited) next.visited.push(`${b.chapter.id}:${key}`);
+    for (const j of b.chapter.rewards.joins ?? []) {
+      if (next.roster.some((r) => r.officerId === j.officerId)) continue;
+      next.roster.push(joinToRoster(pack, j));
+      report.joined.push(j.officerId);
+    }
+    next.chapter = Math.min(pack.chapters.length, next.chapter + 1);
+  }
+  next.history.push({ chapter: b.chapter.id, result: win ? 'win' : 'lose', turns: s.turn });
+  return { save: next, report };
+}
+
+export function currentChapter(pack: SrpgPack, save: SrpgSave) {
+  return pack.chapters[save.chapter] ?? null;
+}
+
+/** Shop stock before the current chapter. */
+export function shopStock(pack: SrpgPack, save: SrpgSave): string[] {
+  return (currentChapter(pack, save)?.shop ?? []).filter((id) => pack.treasures[id]?.price !== undefined);
+}
+
+export function buy(pack: SrpgPack, save: SrpgSave, treasureId: string): SrpgSave {
+  const t = pack.treasures[treasureId];
+  if (!t || t.price === undefined || !shopStock(pack, save).includes(treasureId)) throw new Error('這個商品現在買不到');
+  if (save.gold < t.price) throw new Error('金錢不足');
+  const next = structuredClone(save);
+  next.gold -= t.price;
+  next.inventory.push(treasureId);
+  return next;
+}
+
+export function sell(pack: SrpgPack, save: SrpgSave, treasureId: string): SrpgSave {
+  const at = save.inventory.indexOf(treasureId);
+  if (at < 0) throw new Error('輸送隊沒有這個寶物');
+  const t = pack.treasures[treasureId];
+  const next = structuredClone(save);
+  next.inventory.splice(at, 1);
+  next.gold += Math.floor((t?.price ?? 0) * pack.rules.sellRate);
+  return next;
+}
+
+/** Equip from the 輸送隊 (the old item goes back), or pass null to unequip. */
+export function equip(pack: SrpgPack, save: SrpgSave, officerId: string, slot: TreasureSlot, treasureId: string | null): SrpgSave {
+  const next = structuredClone(save);
+  const r = next.roster.find((o) => o.officerId === officerId);
+  if (!r || r.status !== 'ok') throw new Error('沒有這名武將');
+  if (treasureId) {
+    const t = pack.treasures[treasureId];
+    if (!t) throw new Error('沒有這個寶物');
+    if (t.slot !== slot) throw new Error(`${t.name}不能裝在這一格`);
+    const at = next.inventory.indexOf(treasureId);
+    if (at < 0) throw new Error('輸送隊沒有這個寶物');
+    next.inventory.splice(at, 1);
+  }
+  const old = r.treasures[slot];
+  if (old) next.inventory.push(old);
+  if (treasureId) r.treasures[slot] = treasureId;
+  else delete r.treasures[slot];
+  return next;
+}
+
+/** Validate a pack: every reference resolves and every chapter can start. */
+export function validatePack(pack: SrpgPack): string[] {
+  const errs: string[] = [];
+  for (const c of Object.values(pack.classes)) {
+    if (!pack.lines[c.line]) errs.push(`兵種 ${c.id} 的系統 ${c.line} 不存在`);
+    if (c.upgradesTo && !pack.classes[c.upgradesTo]) errs.push(`兵種 ${c.id} 升階到不存在的 ${c.upgradesTo}`);
+    if (c.upgradesTo && c.upgradeLevel === undefined) errs.push(`兵種 ${c.id} 缺少升階等級`);
+    for (const l of c.learn ?? []) if (!pack.tactics[l.tactic]) errs.push(`兵種 ${c.id} 學到不存在的計策 ${l.tactic}`);
+  }
+  for (const t of Object.values(pack.treasures)) for (const id of t.tactics ?? []) if (!pack.tactics[id]) errs.push(`寶物 ${t.id} 給了不存在的計策 ${id}`);
+  const known = new Set(pack.startRoster.map((j) => j.officerId));
+  for (const j of pack.startRoster) {
+    if (!pack.officers[j.officerId]) errs.push(`起始武將 ${j.officerId} 不存在`);
+    if (!pack.classes[j.classId]) errs.push(`起始武將 ${j.officerId} 的兵種 ${j.classId} 不存在`);
+  }
+  for (const id of pack.rules.lords) if (!known.has(id)) errs.push(`主角 ${id} 不在起始名單`);
+  for (const ch of pack.chapters) {
+    const ids = new Set<string>();
+    for (const e of [...ch.enemies, ...(ch.reinforcements ?? []).flatMap((r) => r.units)]) {
+      if (ids.has(e.id)) errs.push(`${ch.title}：敵軍 id ${e.id} 重複`);
+      ids.add(e.id);
+      if (!pack.officers[e.officerId]) errs.push(`${ch.title}：敵將 ${e.officerId} 不存在`);
+      if (!pack.classes[e.classId]) errs.push(`${ch.title}：兵種 ${e.classId} 不存在`);
+      if (e.drop && !pack.treasures[e.drop]) errs.push(`${ch.title}：掉落寶物 ${e.drop} 不存在`);
+      if (known.has(e.id)) errs.push(`${ch.title}：敵軍 id ${e.id} 和我方武將相同`);
+    }
+    for (const id of ch.forced) if (!known.has(id)) errs.push(`${ch.title}：必出擊的 ${id} 這時還沒加入`);
+    if (ch.objective.kind === 'defeat') for (const id of ch.objective.units) if (!ids.has(id)) errs.push(`${ch.title}：目標 ${id} 不在敵軍裡`);
+    if (ch.starts.length < Math.min(ch.deployCap, 1)) errs.push(`${ch.title}：沒有出擊位置`);
+    if (ch.map.tiles.length !== ch.map.cols * ch.map.rows) errs.push(`${ch.title}：地圖格數不對`);
+    for (const t of ch.map.tiles) if (!pack.terrains[t]) {
+      errs.push(`${ch.title}：未知地形 ${t}`);
+      break;
+    }
+    for (const id of [...(ch.rewards.treasures ?? []), ...(ch.shop ?? []), ...(ch.villages ?? []).flatMap((v) => (v.treasure ? [v.treasure] : []))])
+      if (!pack.treasures[id]) errs.push(`${ch.title}：寶物 ${id} 不存在`);
+    for (const j of ch.rewards.joins ?? []) {
+      if (!pack.officers[j.officerId]) errs.push(`${ch.title}：加入的 ${j.officerId} 不存在`);
+      known.add(j.officerId);
+    }
+  }
+  return errs;
+}
+
+export function className(pack: SrpgPack, id: string): string {
+  return classOf(pack, id).name;
+}
