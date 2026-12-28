@@ -2,7 +2,7 @@
 import { isActive } from '@battle-forge/rtk-rules';
 import { PLAYER, type SrpgBattle, srpgOf } from './battle.ts';
 import { SLOTS, classForLevel, classOf } from './growth.ts';
-import type { RosterJoin, RosterOfficer, SrpgPack, SrpgSave, TreasureSlot } from './types.ts';
+import type { Difficulty, RosterJoin, RosterOfficer, SrpgPack, SrpgSave, TreasureSlot } from './types.ts';
 
 function joinToRoster(pack: SrpgPack, j: RosterJoin): RosterOfficer {
   if (!pack.officers[j.officerId]) throw new Error(`unknown officer ${j.officerId}`);
@@ -17,9 +17,10 @@ function joinToRoster(pack: SrpgPack, j: RosterJoin): RosterOfficer {
   };
 }
 
-export function newSave(pack: SrpgPack, opts: { ironman?: boolean } = {}): SrpgSave {
+export function newSave(pack: SrpgPack, opts: { ironman?: boolean; difficulty?: Difficulty } = {}): SrpgSave {
   return {
     packId: pack.id,
+    difficulty: opts.difficulty ?? 'normal',
     chapter: 0,
     roster: pack.startRoster.map((j) => joinToRoster(pack, j)),
     gold: pack.startGold,
@@ -186,8 +187,10 @@ export function validatePack(pack: SrpgPack): string[] {
       if (e.drop && !pack.treasures[e.drop]) errs.push(`${ch.title}：掉落寶物 ${e.drop} 不存在`);
       if (known.has(e.id)) errs.push(`${ch.title}：敵軍 id ${e.id} 和我方武將相同`);
     }
+    for (const g of ch.gates ?? []) if (g.hp <= 0) errs.push(`${ch.title}：城門耐久要大於 0`);
     for (const id of ch.forced) if (!known.has(id)) errs.push(`${ch.title}：必出擊的 ${id} 這時還沒加入`);
-    if (ch.objective.kind === 'defeat') for (const id of ch.objective.units) if (!ids.has(id)) errs.push(`${ch.title}：目標 ${id} 不在敵軍裡`);
+    const goal = ch.objective.kind === 'defeat' ? ch.objective.units : ch.objective.kind === 'survive' ? (ch.objective.orDefeat ?? []) : [];
+    for (const id of goal) if (!ids.has(id)) errs.push(`${ch.title}：目標 ${id} 不在敵軍裡`);
     if (ch.starts.length < Math.min(ch.deployCap, 1)) errs.push(`${ch.title}：沒有出擊位置`);
     if (ch.map.tiles.length !== ch.map.cols * ch.map.rows) errs.push(`${ch.title}：地圖格數不對`);
     for (const t of ch.map.tiles) if (!pack.terrains[t]) {

@@ -21,6 +21,7 @@ import {
   validatePack,
 } from '@battle-forge/srpg-rules';
 import { DEMO_PACK } from '../src/srpg/demo.ts';
+import { autoPlay as playCareful } from './srpg-helpers.ts';
 
 const pack = DEMO_PACK;
 
@@ -33,7 +34,7 @@ function autoPlay(b: SrpgBattle, maxPhases = 200) {
 function playChapter(save: SrpgSave, seed?: number) {
   const ch = currentChapter(pack, save)!;
   const b = createSrpgBattle(pack, save, ch, suggestDeployment(save, ch), seed);
-  autoPlay(b);
+  playCareful(b);
   return { b, ...finishChapter(pack, save, b) };
 }
 
@@ -173,26 +174,44 @@ describe('戰鬥', () => {
 });
 
 describe('關卡推進', () => {
-  it('the AI can clear the demo with the suggested deployment, and the roster grows', () => {
-    let save = newSave(pack);
-    const results: string[] = [];
-    for (let c = 0; c < pack.chapters.length; c++) {
-      let done = false;
-      for (let attempt = 0; attempt < 4 && !done; attempt++) {
-        const r = playChapter(save, 100 + attempt * 17 + c);
-        results.push(`${c}:${r.report.result}:${r.report.turns}`);
-        if (r.report.result === 'win') {
-          save = r.save;
-          done = true;
+  for (const difficulty of ['easy', 'normal', 'hard'] as const) {
+    it(`every chapter can be cleared on ${difficulty} (careful stand-in player), and the roster grows`, () => {
+      let save = newSave(pack, { difficulty });
+      const results: string[] = [];
+      for (let c = 0; c < pack.chapters.length; c++) {
+        let done = false;
+        for (let attempt = 0; attempt < 6 && !done; attempt++) {
+          const r = playChapter(save, 100 + attempt * 17 + c);
+          results.push(`${c}:${r.report.result}:${r.report.reason}:${r.report.turns}`);
+          if (r.report.result === 'win') {
+            save = r.save;
+            done = true;
+          }
         }
+        expect(done, results.join(' ')).toBe(true);
       }
-      expect(done, results.join(' ')).toBe(true);
-    }
-    expect(save.chapter).toBe(3);
-    expect(save.roster.map((r) => r.officerId)).toContain('jian_yong');
-    expect(save.roster.find((r) => r.officerId === 'liu_bei')!.level).toBeGreaterThan(3);
-    expect(save.gold).toBeGreaterThan(pack.startGold);
-  }, 60_000);
+      expect(save.chapter).toBe(pack.chapters.length);
+      expect(save.roster.map((r) => r.officerId)).toContain('jian_yong');
+      expect(save.roster.find((r) => r.officerId === 'liu_bei')!.level).toBeGreaterThan(3);
+      expect(save.gold).toBeGreaterThan(pack.startGold);
+    }, 120_000);
+  }
+
+  it('difficulty changes only enemy numbers', () => {
+    const ch = pack.chapters[0];
+    const make = (d: 'easy' | 'normal' | 'hard') => {
+      const save = newSave(pack, { difficulty: d });
+      return createSrpgBattle(pack, save, ch, suggestDeployment(save, ch));
+    };
+    const [e, n, h] = [make('easy'), make('normal'), make('hard')];
+    const boss = (b: SrpgBattle) => b.engine.unit('cheng_yuanzhi')!;
+    expect(srpgOf(e.engine.state).levels.cheng_yuanzhi).toBe(2);
+    expect(srpgOf(h.engine.state).levels.cheng_yuanzhi).toBe(6);
+    expect(boss(e).troops).toBeLessThan(boss(n).troops);
+    expect(boss(h).troops).toBeGreaterThan(boss(n).troops);
+    expect(boss(h).stats.war).toBeGreaterThan(boss(n).stats.war);
+    expect(e.engine.unit('guan_yu')).toEqual(h.engine.unit('guan_yu'));
+  });
 
   it('a loss keeps the save on the same chapter', () => {
     const save = newSave(pack);

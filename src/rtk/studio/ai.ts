@@ -19,12 +19,12 @@ const SYSTEM = [
 ].join('\n');
 
 /** Ask the Studio server's configured LLM. Throws on network or provider errors. */
-export function serverLlm(fetchImpl: typeof fetch = fetch): LlmCall {
+export function serverLlm(fetchImpl: typeof fetch = fetch, systemPrompt = SYSTEM): LlmCall {
   return async (prompt, previousErrors) => {
     const res = await fetchImpl('./api/ai/llm-complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, systemPrompt: SYSTEM, previousErrors }),
+      body: JSON.stringify({ prompt, systemPrompt, previousErrors }),
     });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; content?: string; error?: string };
     if (!res.ok || !data.ok) throw new Error(data.error || `AI 服務回應 ${res.status}`);

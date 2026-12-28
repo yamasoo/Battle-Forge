@@ -1,5 +1,11 @@
 import { DEFAULT_TACTICS, DEFAULT_TERRAINS, type TacticSpec } from '@battle-forge/rtk-rules';
-import type { SrpgClassSpec, SrpgLineSpec, SrpgRules, TreasureSpec } from './types.ts';
+import type { Difficulty, DifficultySpec, SrpgClassSpec, SrpgLineSpec, SrpgRules, TreasureSpec } from './types.ts';
+
+export const DIFFICULTIES: Record<Difficulty, DifficultySpec> = {
+  easy: { name: '簡單', enemyLevel: -2, enemyStats: -4, enemyTroops: 0.85 },
+  normal: { name: '普通', enemyLevel: 0, enemyStats: 0, enemyTroops: 1 },
+  hard: { name: '困難', enemyLevel: 2, enemyStats: 4, enemyTroops: 1.15 },
+};
 
 export const DEFAULT_SRPG_RULES: SrpgRules = {
   levelCap: 50,
@@ -7,7 +13,7 @@ export const DEFAULT_SRPG_RULES: SrpgRules = {
   lords: ['liu_bei'],
   // Troop count does not scale damage in 戰棋線; k is tuned so a fresh unit falls in about 5–7 hits.
   field: { k: 2, counterRatio: 0.6, critMultiplier: 1.5, zoc: true, moraleFloor: 15, startMorale: 70 },
-  exp: { attack: 10, tactic: 12, support: 10, kill: 30, commanderKill: 30, counter: 5 },
+  exp: { attack: 14, tactic: 16, support: 14, kill: 40, commanderKill: 40, counter: 6 },
   sellRate: 0.5,
 };
 
@@ -67,6 +73,8 @@ export const DEFAULT_TREASURES: Record<string, TreasureSpec> = Object.fromEntrie
       { id: 'leather_armor', name: '皮甲', slot: 'horse', troops: 60, price: 400, description: '兵力上限 +60（裝在坐騎格）' },
       { id: 'war_manual', name: '兵法書', slot: 'book', stats: { int: 4 }, tactics: ['rally'], price: 500, description: '智力 +4、可用激勵' },
       { id: 'sunzi', name: '孫子兵法', slot: 'book', stats: { int: 8, lead: 4 }, tactics: ['confuse'], description: '智力 +8、統率 +4、可用混亂' },
+      { id: 'red_hare', name: '赤兔馬', slot: 'horse', move: 2, stats: { war: 3 }, description: '移動 +2、武力 +3' },
+      { id: 'halberd', name: '方天畫戟', slot: 'weapon', stats: { war: 10 }, description: '武力 +10' },
       { id: 'taiping', name: '太平要術', slot: 'book', stats: { int: 10 }, tactics: ['fire', 'heal'], description: '智力 +10、可用火計與回復' },
     ] satisfies TreasureSpec[]
   ).map((t) => [t.id, t]),

@@ -16,6 +16,7 @@ export default defineConfig({
         campaignlab: resolve(__dirname, 'campaignlab.html'),
         rtkStudio: resolve(__dirname, 'rtk-studio.html'),
         srpg: resolve(__dirname, 'srpg.html'),
+        srpgStudio: resolve(__dirname, 'srpg-studio.html'),
       },
     },
   },

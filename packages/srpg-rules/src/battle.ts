@@ -19,6 +19,7 @@ import {
   isActive,
 } from '@battle-forge/rtk-rules';
 import { type TurnRules, TurnEngine } from '@battle-forge/turnkit';
+import { DIFFICULTIES } from './defaults.ts';
 import { type Growable, classOf, effectiveStats, gainExp, knownTactics, maxSp, maxTroops, moveOf } from './growth.ts';
 import type { ChapterSpec, EnemySpec, Line, RosterOfficer, SrpgPack, SrpgSave } from './types.ts';
 
@@ -115,13 +116,14 @@ interface BattleUnitPlan {
   commander: boolean;
 }
 
-function enemyPlan(pack: SrpgPack, e: EnemySpec, commanders: Set<string>): BattleUnitPlan {
+function enemyPlan(pack: SrpgPack, e: EnemySpec, commanders: Set<string>, levelOffset = 0): BattleUnitPlan {
   const off = pack.officers[e.officerId];
   if (!off) throw new Error(`unknown officer ${e.officerId}`);
+  const level = Math.max(1, Math.min(pack.rules.levelCap, e.level + levelOffset));
   return {
     id: e.id,
     side: e.side ?? ENEMY,
-    growable: { officerId: e.officerId, classId: e.classId, level: e.level, treasures: e.treasures },
+    growable: { officerId: e.officerId, classId: e.classId, level, treasures: e.treasures },
     pos: e.pos,
     name: off.name,
     glyph: e.glyph,
@@ -208,7 +210,8 @@ export function suggestDeployment(save: SrpgSave, chapter: ChapterSpec): string[
 }
 
 function commanderIds(chapter: ChapterSpec): Set<string> {
-  return new Set(chapter.objective.kind === 'defeat' ? chapter.objective.units : []);
+  const o = chapter.objective;
+  return new Set(o.kind === 'defeat' ? o.units : o.kind === 'survive' ? (o.orDefeat ?? []) : []);
 }
 
 export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: ChapterSpec, deploy: string[], seed = chapter.seed ?? 1): SrpgBattle {
@@ -216,12 +219,20 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
   if (errs.length) throw new Error(errs.join('；'));
   const cfg = { ...DEFAULT_FIELD_CONFIG, ...pack.rules.field, troopScaling: false, maxDays: chapter.maxDays };
   const commanders = commanderIds(chapter);
+  const diff = DIFFICULTIES[save.difficulty ?? 'normal'];
+  /** Enemy stats and troops after the difficulty adjustment. */
+  const statsFor = (p: BattleUnitPlan) => {
+    const st = effectiveStats(pack, p.growable);
+    if (p.side === PLAYER) return st;
+    return { ...st, lead: Math.max(1, st.lead + diff.enemyStats), war: Math.max(1, st.war + diff.enemyStats), int: Math.max(1, st.int + diff.enemyStats) };
+  };
+  const troopsFor = (p: BattleUnitPlan) => (p.side === PLAYER ? maxTroops(pack, p.growable) : Math.max(1, Math.round(maxTroops(pack, p.growable) * diff.enemyTroops)));
   const plans: BattleUnitPlan[] = [
     ...deploy.map((id, i): BattleUnitPlan => {
       const r = save.roster.find((x) => x.officerId === id)!;
       return { id, side: PLAYER, growable: r, pos: chapter.starts[i], name: pack.officers[id].name, commander: false };
     }),
-    ...chapter.enemies.map((e) => enemyPlan(pack, e, commanders)),
+    ...chapter.enemies.map((e) => enemyPlan(pack, e, commanders, diff.enemyLevel)),
   ];
   const ids = new Set<string>();
   for (const p of plans) {
@@ -233,7 +244,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
   const lineOf = new Map<string, string>();
   const officers: Record<string, OfficerSpec> = {};
   for (const p of plans) {
-    officers[p.id] = { id: p.id, name: p.name, stats: effectiveStats(pack, p.growable) };
+    officers[p.id] = { id: p.id, name: p.name, stats: statsFor(p) };
     ensureType(pack, data, lineOf, p.id, p.growable);
   }
   data.officers = officers;
@@ -247,7 +258,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
     units: plans.map((p) => ({
       officerId: p.id,
       unitType: typeId(p.id, p.growable.classId, p.growable.level),
-      troops: maxTroops(pack, p.growable),
+      troops: troopsFor(p),
       side: p.side,
       pos: p.pos,
       commander: p.commander,
@@ -257,6 +268,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
     })),
     // 戰棋線 has no rations.
     supplies: { [PLAYER]: 1e9, [ENEMY]: 1e9 },
+    gates: chapter.gates,
     maxDays: chapter.maxDays,
     seed,
   };
@@ -337,6 +349,7 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
       if (u.side === PLAYER) {
         let gain = 0;
         if (action === 'attack' || action === 'duel') gain = ex.attack;
+        else if (action === 'gate') gain = Math.round(ex.attack / 2);
         else if (action === 'tactic') gain = enemyLoss > 0 || support > 0 ? ex.tactic : 1;
         if (support && !enemyLoss) gain = Math.max(gain, ex.support);
         if (victim && enemyLoss) gain += Math.round((20 * enemyLoss) / Math.max(1, victim.maxTroops));
@@ -366,9 +379,11 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
         for (const e of r.units) {
           const at = freeHexNear(s, ctx, e.pos);
           if (!at) continue;
-          const p = enemyPlan(pack, e, commanders);
-          ctx.data.officers[p.id] = { id: p.id, name: p.name, stats: effectiveStats(pack, p.growable) };
+          const p = enemyPlan(pack, e, commanders, diff.enemyLevel);
+          ctx.data.officers[p.id] = { id: p.id, name: p.name, stats: statsFor(p) };
           const fu = makeFieldUnit(pack, ctx, lineOf, p, at, cfg.startMorale);
+          fu.stats = statsFor(p);
+          fu.troops = fu.maxTroops = troopsFor(p);
           fu.acted = side !== fu.side;
           s.units.push(fu);
           x.levels[p.id] = p.growable.level;
@@ -387,6 +402,8 @@ export function createSrpgBattle(pack: SrpgPack, save: SrpgSave, chapter: Chapte
       if (!foes.some(isActive) && !(chapter.reinforcements ?? []).some((r) => r.turn > s.turn)) return { winner: PLAYER, reason: 'rout' };
       const o = chapter.objective;
       if (o.kind === 'defeat' && o.units.every((id) => { const t = s.units.find((u) => u.id === id); return t && !isActive(t); }))
+        return { winner: PLAYER, reason: 'defeat' };
+      if (o.kind === 'survive' && o.orDefeat?.length && o.orDefeat.every((id) => { const t = s.units.find((u) => u.id === id); return t && !isActive(t); }))
         return { winner: PLAYER, reason: 'defeat' };
       if (o.kind === 'reach') {
         const k = hexKey(fromTuple(o.hex));

@@ -4,6 +4,7 @@
 import { type Hex, fromTuple, hexCorners, hexKey, hexToPixel, parseHexKey, pixelToHex, threatRange } from '@battle-forge/hexgrid';
 import {
   DUEL_COMMANDS,
+  gateTargets,
   DUEL_COMMAND_NAMES,
   type DuelCommand,
   DuelSession,
@@ -21,6 +22,8 @@ import {
 } from '@battle-forge/rtk-rules';
 import {
   type ChapterReport,
+  DIFFICULTIES,
+  type Difficulty,
   type Line,
   SLOTS,
   type SrpgBattle,
@@ -46,9 +49,12 @@ import {
 } from '@battle-forge/srpg-rules';
 import type { Command } from '@battle-forge/turnkit';
 import { DEMO_PACK } from '../demo.ts';
+import { SRPG_PLAYTEST_KEY, loadPlaytestPack } from '../studio/model.ts';
 
-const pack = DEMO_PACK;
-const SAVE_KEY = 'bf.srpg.save.v1';
+/** ?custom=1 plays the pack handed over by 戰棋工坊; otherwise the built-in demo. */
+const custom = new URLSearchParams(location.search).has('custom') ? loadPlaytestPack(localStorage.getItem(SRPG_PLAYTEST_KEY)) : null;
+const pack = custom ?? DEMO_PACK;
+const SAVE_KEY = custom ? `bf.srpg.save.v1.${pack.id}` : 'bf.srpg.save.v1';
 const SIZE = 26;
 const PAD = 30;
 const FILL: Record<string, string> = {
@@ -71,13 +77,14 @@ let prepTab: 'deploy' | 'equip' | 'shop' = 'deploy';
 let equipFor = '';
 let battle: SrpgBattle | null = null;
 let selected: string | null = null;
-type Mode = { kind: 'attack' } | { kind: 'tactic'; tactic: string } | { kind: 'duel' };
+type Mode = { kind: 'attack' } | { kind: 'tactic'; tactic: string } | { kind: 'duel' } | { kind: 'gate' };
 let mode: Mode = { kind: 'attack' };
 let hover: Hex | null = null;
 let showDanger = false;
 let busy = false;
 let scriptShown = 0;
 let lastReport: { report: ChapterReport; lines: Line[] } | null = null;
+let pickedDifficulty: Difficulty = 'normal';
 
 function loadSave(): SrpgSave | null {
   try {
@@ -99,7 +106,7 @@ function show(id: 'title' | 'prep' | 'battle' | 'result') {
   for (const s of ['title', 'prep', 'battle', 'result']) $(`#${s}-screen`).hidden = s !== id;
   if (id !== 'battle') {
     $('#status').textContent = '';
-    $('#hud').textContent = save ? `金 ${save.gold}${save.ironman ? '　鐵人模式' : ''}` : '';
+    $('#hud').textContent = save ? `金 ${save.gold}　${DIFFICULTIES[save.difficulty ?? 'normal'].name}${save.ironman ? '　鐵人模式' : ''}` : '';
   }
 }
 
@@ -133,11 +140,15 @@ function renderTitle() {
   show('title');
   const ch = save ? currentChapter(pack, save) : null;
   $('#title-screen').innerHTML = `
-    <div class="card"><p class="big">${esc(pack.name)}</p>
+    <div class="card"><p class="big">${esc(pack.name)}</p>${custom ? '<p class="warn">戰棋工坊試玩中（進度與示範分開保存）</p>' : ''}
       <p class="muted">英傑傳式戰棋：武將帶兵、兵力即血量、等級與兵種三階升級、計策耗策略點、寶物三格。三國線的六角格、兵種相剋、火計與一騎討直接沿用。</p></div>
     <div class="card"><h2>開始</h2>
-      ${save ? `<p>目前進度：${ch ? esc(ch.title) : '<span class="good">已全部通關</span>'}　金 ${save.gold}${save.ironman ? '　<span class="warn">鐵人模式</span>' : ''}</p>
+      ${save ? `<p>目前進度：${ch ? esc(ch.title) : '<span class="good">已全部通關</span>'}　金 ${save.gold}　${DIFFICULTIES[save.difficulty ?? 'normal'].name}${save.ironman ? '　<span class="warn">鐵人模式</span>' : ''}</p>
         <div class="buttons"><button class="primary" data-go="continue" ${ch ? '' : 'disabled'}>繼續</button></div><hr style="border-color:#3a3d47">` : ''}
+      <div class="row-choice">難易度：${(Object.keys(DIFFICULTIES) as Difficulty[])
+        .map((d) => `<label><input type="radio" name="difficulty" value="${d}" ${d === pickedDifficulty ? 'checked' : ''}> ${DIFFICULTIES[d].name}</label>`)
+        .join('　')}</div>
+      <p class="muted" style="font-size:13px">每一章在任何難易度都打得過；難易度只改敵軍的等級（±2）、統率／武力／智力（±4）與兵力（簡單 85%、困難 115%）。</p>
       <div class="buttons">
         <button data-go="new-casual" ${save ? '' : 'class="primary"'}>新遊戲・休閒</button>
         <button data-go="new-ironman">新遊戲・鐵人</button>
@@ -151,12 +162,16 @@ function renderTitle() {
       .join('')}</ul></div>`;
 }
 
+$('#title-screen').addEventListener('change', (e) => {
+  const el = e.target as HTMLInputElement;
+  if (el.name === 'difficulty') pickedDifficulty = el.value as Difficulty;
+});
 $('#title-screen').addEventListener('click', (e) => {
   const go = (e.target as HTMLElement).closest<HTMLElement>('[data-go]')?.dataset.go;
   if (!go) return;
   if (go.startsWith('new')) {
     if (save && !confirm('開始新遊戲會覆蓋目前進度，確定？')) return;
-    save = newSave(pack, { ironman: go === 'new-ironman' });
+    save = newSave(pack, { ironman: go === 'new-ironman', difficulty: pickedDifficulty });
     storeSave();
   }
   openPrep();
@@ -344,6 +359,7 @@ function targets(u: FieldUnit): Set<string> {
   const s = S();
   if (mode.kind === 'attack') return u.morale < C().cfg.moraleFloor ? new Set() : new Set(attackTargets(C(), s, u).map((t) => t.pos));
   if (mode.kind === 'duel') return new Set(s.units.filter((t) => canDuel(s, u, t)).map((t) => t.pos));
+  if (mode.kind === 'gate') return new Set(gateTargets(C(), s, u));
   const id = mode.tactic;
   return new Set(tacticOptions(C(), s, u).find((o) => o.tactic.id === id)?.targets ?? []);
 }
@@ -366,6 +382,9 @@ function draw() {
     g.strokeStyle = 'rgba(0,0,0,0.18)';
     g.lineWidth = 1;
     g.stroke();
+  }
+  for (const [k, hp] of Object.entries(s.extra.gates)) {
+    if (hp <= 0) fillHex(parseHexKey(k), '#b9a27f');
   }
   for (const k of villagesLeft()) {
     hexPath(parseHexKey(k), 3);
@@ -403,7 +422,7 @@ function draw() {
   const u = sel();
   if (canControl(u)) {
     if (s.pendingMove?.unitId !== u.id) for (const h of moveOptions(C(), s, u).destinations) fillHex(h, 'rgba(40,90,220,0.30)');
-    const color = mode.kind === 'tactic' ? 'rgba(150,60,200,0.45)' : mode.kind === 'duel' ? 'rgba(255,200,40,0.55)' : 'rgba(220,40,40,0.45)';
+    const color = mode.kind === 'tactic' ? 'rgba(150,60,200,0.45)' : mode.kind === 'duel' ? 'rgba(255,200,40,0.55)' : mode.kind === 'gate' ? 'rgba(160,100,40,0.6)' : 'rgba(220,40,40,0.45)';
     for (const k of targets(u)) fillHex(parseHexKey(k), color);
   }
   if (hover && grid.inBounds(hover)) {
@@ -411,6 +430,10 @@ function draw() {
     g.strokeStyle = '#fff';
     g.lineWidth = 2.5;
     g.stroke();
+  }
+  for (const [k, hp] of Object.entries(s.extra.gates)) {
+    const p = toScreen(parseHexKey(k));
+    text(hp > 0 ? `門${hp}` : '門破', p.x, p.y, '#fff', 'bold 11px sans-serif');
   }
   for (const k of Object.keys(s.extra.fires)) {
     const p = toScreen(parseHexKey(k));
@@ -481,6 +504,7 @@ function panels() {
       btn('attack', '攻擊', !low, mode.kind === 'attack'),
       ...opts.map((o) => btn(`tactic:${o.tactic.id}`, `${o.tactic.name}（${o.tactic.cost}）`, !low, mode.kind === 'tactic' && mode.tactic === o.tactic.id)),
       btn('duel', '一騎討', !low && s.units.some((o) => canDuel(s, u, o)), mode.kind === 'duel'),
+      btn('gate', '攻城門', gateTargets(C(), s, u).length > 0, mode.kind === 'gate'),
       btn('visit', '拜訪村莊', canVisit(B(), u.id)),
       btn('wait', '待機 W', true),
       btn('undo', '撤回 Esc', s.pendingMove?.unitId === u.id),
@@ -545,6 +569,7 @@ canvas.addEventListener('click', (e) => {
       if (mode.kind === 'attack' && clicked) return void act({ kind: 'act', unitId: u.id, action: 'attack', target: clicked.id });
       if (mode.kind === 'tactic') return void act({ kind: 'act', unitId: u.id, action: 'tactic', target: k, data: { tactic: mode.tactic } });
       if (mode.kind === 'duel' && clicked) return openDuel(u, clicked);
+      if (mode.kind === 'gate') return void act({ kind: 'act', unitId: u.id, action: 'gate', target: k });
     }
     if (s.pendingMove?.unitId !== u.id && !clicked && B().engine.dispatch({ kind: 'move', unitId: u.id, to: k }).ok) {
       mode = { kind: 'attack' };
@@ -577,7 +602,7 @@ $('#actions').addEventListener('click', (e) => {
   if (a === 'undo') return undoOrCancel();
   if (a === 'visit') return void act({ kind: 'act', unitId: u.id, action: 'visit' });
   if (a.startsWith('tactic:')) mode = { kind: 'tactic', tactic: a.slice(7) };
-  else mode = { kind: a as 'attack' | 'duel' };
+  else mode = { kind: a as 'attack' | 'duel' | 'gate' };
   draw();
 });
 
@@ -724,6 +749,9 @@ $('#btn-title').addEventListener('click', () => {
   renderTitle();
 });
 
+$('#pack-title').textContent = `⚔ ${pack.name}`;
+if (custom) $('#pack-sub').textContent = '戰棋工坊試玩';
+document.title = `戰棋試玩 · ${pack.name}`;
 renderTitle();
 
 if (import.meta.env.DEV) {

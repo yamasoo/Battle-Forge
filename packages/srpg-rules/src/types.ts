@@ -105,8 +105,8 @@ export type Objective =
   | { kind: 'defeat'; units: string[] }
   /** Any of `units` (default: any player unit) reaches `hex`. */
   | { kind: 'reach'; hex: HexTuple; units?: string[] }
-  /** Hold out until the time limit; routing the enemy also wins. */
-  | { kind: 'survive' };
+  /** Hold out until the time limit; routing the enemy, or knocking out `orDefeat`, also wins. */
+  | { kind: 'survive'; orDefeat?: string[] };
 
 export interface EnemySpec {
   /** Unit id inside the battle; generic soldiers share an officer but need their own id. */
@@ -157,13 +157,28 @@ export interface ChapterSpec {
   /** Villages: visiting (ending a move on) the hex gives the treasure once. */
   villages?: Array<{ hex: HexTuple; treasure?: string; gold?: number; text: string }>;
   rewards: { gold: number; treasures?: string[]; joins?: RosterJoin[] };
+  /** City gates with durability; closed gates block movement until broken. */
+  gates?: Array<{ pos: HexTuple; hp: number }>;
   /** Treasures on sale in the shop before this chapter. */
   shop?: string[];
   seed?: number;
 }
 
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
+/** Difficulty only changes enemy numbers; every chapter is meant to be beatable on any setting. */
+export interface DifficultySpec {
+  name: string;
+  enemyLevel: number;
+  /** Added to enemy 統率／武力／智力. */
+  enemyStats: number;
+  enemyTroops: number;
+}
+
 export interface SrpgSave {
   packId: string;
+  /** Missing in saves made before R6: treated as normal. */
+  difficulty?: Difficulty;
   /** Index of the next chapter to play; === chapters.length when finished. */
   chapter: number;
   roster: RosterOfficer[];

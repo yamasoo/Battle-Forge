@@ -534,6 +534,16 @@ function bootstrapStudio(): void {
         },
         '⚔ 戰棋試玩（桃園英傑傳）→',
       ),
+      h(
+        'a',
+        {
+          href: './srpg-studio.html',
+          className: 'btn btn-sm',
+          style: { display: 'block', marginTop: '6px', textAlign: 'center', textDecoration: 'none' },
+          title: '戰棋（英傑傳式）作品在獨立的戰棋工坊製作：名冊、章節、地圖配置、對話',
+        },
+        '🗺 戰棋工坊（英傑傳式作品）→',
+      ),
     ),
     navGroups,
     navFoot,
