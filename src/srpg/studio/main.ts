@@ -198,7 +198,7 @@ function aiBox(examples: string[], label = '請 AI 擴充') {
   const head = `<h3>🤖 ${label}<span class="grow"></span><span class="muted" style="font-weight:400">${llm ? esc(llmName) : '未連線'}</span></h3>`;
   if (!llm) return `<div class="box">${head}<div class="muted">AI 服務沒有連線（要從 Battle Forge 伺服器開啟並設定 AI）。下面的表格與工具一樣可以手動編輯。</div></div>`;
   return `<div class="box">${head}
-    <form data-form="ai" class="row"><input name="req" style="flex:1" placeholder="想加什麼或改什麼？" ${busy ? 'disabled' : ''}/><button class="primary" ${busy ? 'disabled' : ''}>${busy ? '處理中…' : '送出'}</button></form>
+    <form data-form="ai" class="row"><input name="req" style="flex:1" placeholder="想加什麼或改什麼？" ${busy ? 'disabled' : ''}/><button class="primary" ${busy ? 'disabled' : ''}>${busy ? `處理中… <span class="busy-clock">${busyClock()}</span> 秒` : '送出'}</button></form>
     <div class="chips">${examples.map((e) => `<button data-example="${esc(e)}">${esc(e)}</button>`).join('')}</div>
     ${aiError ? `<div class="err" style="margin-top:6px">${esc(aiError)}</div>` : ''}
     ${pending ? `<div class="proposal"><b>AI 提案：</b>${esc(pending.summary)}<div class="row" style="margin-top:6px"><button class="primary" data-action="accept">套用</button><button data-action="discard">放棄</button></div></div>` : ''}</div>`;
@@ -211,7 +211,7 @@ function sourceBox() {
   return `<div class="box"><h3>📜 從原文產生章節</h3>
     <div class="muted" style="font-size:12px;margin-bottom:6px">貼上演義原文或小說章節，AI 依內容切成幾章戰役，寫標題、大綱、勝敗說明、開戰與結束對話，並補上原文出現的新人物。地圖與敵軍仍由你在「地圖與配置」放置。最多讀 ${SOURCE_LIMIT} 字。</div>
     <form data-form="source"><textarea name="src" rows="6" style="width:100%" placeholder="例如：第一回　宴桃園豪傑三結義　斬黃巾英雄首立功……" ${busy ? 'disabled' : ''}>${esc(sourceText)}</textarea>
-    <div class="row" style="margin-top:6px"><input name="req" style="flex:1" placeholder="補充要求（選填），例如：分成三章，最後一章打張角" ${busy ? 'disabled' : ''}/><button class="primary" ${busy ? 'disabled' : ''}>${busy ? '處理中…' : '產生'}</button></div></form></div>`;
+    <div class="row" style="margin-top:6px"><input name="req" style="flex:1" placeholder="補充要求（選填），例如：分成三章，最後一章打張角" ${busy ? 'disabled' : ''}/><button class="primary" ${busy ? 'disabled' : ''}>${busy ? `處理中… <span class="busy-clock">${busyClock()}</span> 秒` : '產生'}</button></div></form></div>`;
 }
 
 function renderInterview() {
@@ -254,7 +254,7 @@ function renderInterview() {
     card = renderImport();
   } else if (a.base === 'plan') {
     card = `<div class="box ask"><div class="q">問題都回答完了。下一步先寫故事大綱：人物表、每章劇情與戰況簡報。你看過、改好之後，才依大綱展開成地圖、敵軍與對話。</div>
-      ${busy ? `<div class="muted">⏳ ${esc(busy)}</div>` : `<div class="opts">
+      ${busy ? `<div class="row"><span id="plan-busy" class="muted">⏳ ${esc(busy)}</span><button data-action="plan-cancel">取消</button></div>` : `<div class="opts">
         <button class="primary" data-action="plan-ai" ${llm ? '' : 'disabled'}>🤖 請 AI 寫故事大綱<small>${llm ? `用 ${esc(llmName)}，格式不對會自動修正最多 3 次` : '需要從 Battle Forge 伺服器開啟並設定 AI'}</small></button>
         <button data-action="plan-blank">自己寫大綱<small>先給一份空白大綱表，人物與章節自己填</small></button>
         <button data-action="build">直接建空白骨架<small>跳過大綱，章節與地圖用範本</small></button></div>`}
@@ -275,6 +275,7 @@ let csKbs: CsKbBrief[] | null = null;
 let csKb = '';
 let csNote = '';
 let planWarnings: string[] = [];
+let planToken = 0;
 let importText = '';
 let importIssues: string[] = [];
 
@@ -378,7 +379,7 @@ function renderPlan(s: BfStory): string {
       <button class="primary" data-action="plan-build" ${busy ? 'disabled' : ''}>依大綱建立作品 →</button>
       <button data-action="plan-export">下載 bf-story</button>
       <button class="danger" data-action="plan-drop">捨棄大綱</button></div>
-    ${llm ? `<form class="row" data-form="plan-ai" style="margin-top:8px"><input name="req" style="flex:1" placeholder="請 AI 重寫大綱，例如：加一章夜襲、讓宿敵早點登場" ${busy ? 'disabled' : ''}/><button ${busy ? 'disabled' : ''}>${busy ? '處理中…' : '🤖 重寫'}</button></form>` : ''}
+    ${llm ? (busy ? `<div class="row" style="margin-top:8px"><span id="plan-busy" class="muted">⏳ ${esc(busy)}</span><button data-action="plan-cancel">取消</button></div>` : `<form class="row" data-form="plan-ai" style="margin-top:8px"><input name="req" style="flex:1" placeholder="請 AI 重寫大綱，例如：加一章夜襲、讓宿敵早點登場"/><button>🤖 重寫</button></form>`) : ''}
     ${aiError ? `<div class="err" style="margin-top:6px">${esc(aiError)}</div>` : ''}</div>
     <div class="box"><h3>人物（${s.characters.length}）<span class="grow"></span><button data-action="plan-addchar">＋ 人物</button></h3>
       <table class="plan-chars"><thead><tr><th>名字</th><th>陣營</th><th>定位</th><th>加入</th><th>簡介</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -396,11 +397,25 @@ async function runPlanAi(request: string) {
   if (src !== undefined && src !== (project.answers.source ?? '')) project = { ...project, answers: { ...project.answers, source: src } };
   const base = project.answers.plan ? { ...project, answers: { ...project.answers, premise: project.answers.plan.premise ?? project.answers.premise } } : project;
   const req = project.answers.plan ? `改寫下面這份大綱：${JSON.stringify({ premise: project.answers.plan.premise, characters: project.answers.plan.characters.map((c) => ({ id: c.id, name: c.name, side: c.side, role: c.role, joins: c.joins })), chapters: project.answers.plan.chapters.map((c) => ({ id: c.id, title: c.title, summary: c.summary, battle: c.battle })) })}\n要求：${request || '整體再精煉'}` : request;
-  busy = 'AI 正在寫故事大綱…';
+  const token = ++planToken;
+  const started = Date.now();
+  let roundNote = '';
+  const status = () => `AI 正在寫故事大綱…已 ${Math.round((Date.now() - started) / 1000)} 秒${roundNote}`;
+  busy = status();
   aiError = '';
   render();
+  // the busy line is rewritten in place each second, so the page is not rebuilt while waiting
+  const tick = setInterval(() => {
+    if (token !== planToken) return clearInterval(tick);
+    busy = status();
+    const el = document.querySelector('#plan-busy');
+    if (el) el.textContent = `⏳ ${busy}`;
+  }, 1000);
   try {
-    const r = await aiStoryPlan(base, req, llm);
+    const r = await aiStoryPlan(base, req, llm, (round, errs) => {
+      roundNote = round > 1 ? `（第 ${round} 次：上一次的格式有問題，正在修正：${errs.slice(0, 2).join('；')}）` : '（本機模型寫一整份大綱可能要一兩分鐘）';
+    });
+    if (token !== planToken) return;
     if (r.ok) {
       planWarnings = r.value!.warnings;
       const st = r.value!.story;
@@ -409,10 +424,14 @@ async function runPlanAi(request: string) {
     }
     aiError = `AI 的大綱沒通過檢查（試了 ${r.rounds} 次）：${r.errors.slice(0, 3).join('；')}`;
   } catch (err) {
+    if (token !== planToken) return;
     aiError = err instanceof Error ? err.message : String(err);
   } finally {
-    busy = '';
-    render();
+    clearInterval(tick);
+    if (token === planToken) {
+      busy = '';
+      render();
+    }
   }
 }
 
@@ -1496,9 +1515,17 @@ function answerCurrent(raw: string) {
   commit(next);
 }
 
+let busySince = 0;
+const busyClock = () => (busySince ? Math.round((Date.now() - busySince) / 1000) : 0);
+setInterval(() => {
+  if (!busySince) return;
+  for (const el of document.querySelectorAll('.busy-clock')) el.textContent = String(busyClock());
+}, 1000);
+
 async function runAi(request: string, source?: string) {
   if (!llm || (!request.trim() && !source?.trim())) return;
   busy = 'AI';
+  busySince = Date.now();
   aiError = '';
   pending = null;
   render();
@@ -1513,6 +1540,7 @@ async function runAi(request: string, source?: string) {
     aiError = err instanceof Error ? err.message : String(err);
   } finally {
     busy = '';
+    busySince = 0;
     render();
   }
 }
@@ -1600,6 +1628,10 @@ function onClick(ev: MouseEvent) {
   switch (d.action) {
     case 'build':
       return commit(buildSkeleton(project), '骨架已建立');
+    case 'plan-cancel':
+      planToken++;
+      busy = '';
+      return render(), toast('已取消（AI 那邊可能還會跑完，結果會丟掉）');
     case 'plan-ai':
       return void runPlanAi(document.querySelector<HTMLInputElement>('#plan-req')?.value.trim() ?? '');
     case 'plan-blank':

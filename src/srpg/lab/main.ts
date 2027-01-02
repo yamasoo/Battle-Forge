@@ -64,7 +64,7 @@ import {
   validateDeployment,
 } from '@battle-forge/srpg-rules';
 import type { Command } from '@battle-forge/turnkit';
-import { SPEEDS, nextReady, readSpeed, writeSpeed } from '../../rtk/fieldview/view.ts';
+import { SPEEDS, autoToggles, bindAutoToggles, nextReady, readAuto, readSpeed, writeSpeed } from '../../rtk/fieldview/view.ts';
 import { BgmPlayer, FIRE_OVERLAY_URL, type AnimatedSpriteAsset, type SpriteDirection, type TerrainPbrAsset, animatedSpriteFor, bgUrl, bgmFor, iconFor, loadedImage, playTacticalSfx, portraitUrl, setActiveAssetOverrides, sfxForAction, terrainHexUrl, unitSpriteUrl } from '../../shared/assets.ts';
 import { type GridShape } from '../render3d/gridAdapter.ts';
 import { Hd2dViewport } from '../render3d/hd2dRenderer.ts';
@@ -1025,6 +1025,26 @@ function flushScript(then?: () => void) {
   } else then?.();
 }
 
+let auto = readAuto();
+/** Anything left for this unit after moving: attack, tactic, duel, special, gate, village, item. */
+function hasAction(u: FieldUnit): boolean {
+  const s = S();
+  const low = u.morale < C().cfg.moraleFloor;
+  if (!low && attackTargets(C(), s, u).length) return true;
+  if (!low && tacticOptions(C(), s, u).some((o) => o.targets.some((t) => B().rules.canAct!(s, u, 'tactic', t, { tactic: o.tactic.id })))) return true;
+  if (!low && s.units.some((o) => canDuel(s, u, o))) return true;
+  if (gateTargets(C(), s, u).length || canVisit(B(), u.id)) return true;
+  return Object.entries(srpgOf(s).items ?? {}).some(([id, n]) => n > 0 && itemsOf(pack)[id] && itemTargets(s, u).some((t) => B().rules.canAct!(s, u, 'item', t, { item: id })));
+}
+/** Every player unit has acted (side turns): end the turn by itself after a short pause. */
+function maybeAutoEnd() {
+  if (!auto.end || !battle || busy || S().outcome || B().engine.ctMode || B().engine.activeSide !== 'player') return;
+  if (nextReady(S().units, 'player', null, isActive)) return;
+  setTimeout(() => {
+    if (battle && !busy && $('#talk').hidden && !S().outcome && B().engine.activeSide === 'player' && !nextReady(S().units, 'player', null, isActive)) endTurn();
+  }, 350);
+}
+
 function act(cmd: Command) {
   if (cmd.kind === 'act' && 'unitId' in cmd && 'target' in cmd && cmd.target) {
     const actor = B().engine.unit(cmd.unitId);
@@ -1051,7 +1071,7 @@ function act(cmd: Command) {
   draw();
   if (S().outcome) setTimeout(finishBattle, 600);
   else if (done && B().engine.ctMode) afterCtStep();
-  else if (r.ok) flushScript(); // lines from events this action set off (an enemy falls, a unit arrives)
+  else if (r.ok) flushScript(done ? maybeAutoEnd : undefined); // lines from events this action set off (an enemy falls, a unit arrives)
   return r.ok;
 }
 
@@ -1130,6 +1150,8 @@ function handleHexClick(h: Hex) {
         }
         playTacticalSfx('move');
         mode = { kind: 'attack' };
+        const mu = B().engine.unit(u.id);
+        if (auto.wait && mu && canControl(mu) && !hasAction(mu)) return void act({ kind: 'wait', unitId: u.id });
         return draw();
       }
     }
@@ -1217,6 +1239,8 @@ window.addEventListener('keyup', (e) => {
   if (e.key === ' ') rushing = false;
 });
 {
+  $('#speed').closest('label')!.insertAdjacentHTML('afterend', autoToggles(auto));
+  bindAutoToggles(document, (a) => (auto = a));
   const sel = $<HTMLSelectElement>('#speed');
   sel.innerHTML = SPEEDS.map((o) => `<option value="${o.id}">${o.name}</option>`).join('');
   sel.value = speed.id;
