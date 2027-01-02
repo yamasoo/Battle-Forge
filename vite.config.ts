@@ -8,6 +8,7 @@ export default defineConfig({
     port: 5173,
   },
   build: {
+    target: 'es2022', // srpg.html waits for the hand-off from IndexedDB with a top-level await
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),

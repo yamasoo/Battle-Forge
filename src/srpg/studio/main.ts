@@ -1,6 +1,8 @@
 import { mountAssetPanel } from '../../shared/assetPanel.ts';
-import { BGM_OPTIONS, BGM_SCENE_NAMES, BUILTIN_SPRITES, type BgmScene, portraitField, resolveAssetValues, withExportAssets } from '../../shared/assets.ts';
+import { BGM_OPTIONS, BGM_SCENE_NAMES, BUILTIN_SPRITES, type AnimatedSpriteAsset, type BgmScene, type TerrainPbrAsset, portraitField, resolveAssetValues, withExportAssets } from '../../shared/assets.ts';
+import { parseComfyDeckZip } from '../../shared/comfyDeckImport.ts';
 import { exportGameHtml } from '../../shared/exportGame.ts';
+import { savePlaytest } from '../playtestHandoff.ts';
 /**
  * 戰棋工坊：left = steps, middle = the current step (AI helper on top, list, then the
  * selected item's form), right = chapter flow and problems. Step 1 asks questions to build
@@ -52,7 +54,6 @@ import {
   EXPORT_FORMAT,
   GENERIC,
   type Issue,
-  SRPG_PLAYTEST_KEY,
   STEPS,
   THEME_NAMES,
   type SrpgProject,
@@ -887,10 +888,21 @@ function eventsBox(c: ChapterSpec) {
     ${rows || '<div class="muted">還沒有事件。</div>'}</div>`;
 }
 
+const MOOD_OPTS: Array<[string, string]> = [
+  ['', '預設表情'],
+  ['neutral', '平常'],
+  ['smile', '微笑'],
+  ['angry', '生氣'],
+  ['surprised', '驚訝'],
+  ['sad', '悲傷'],
+  ['hurt', '受傷'],
+];
+
 function linesEditor(key: string, lines: Line[], speakers: string[]) {
   return `<div class="lines">${lines
     .map(
       (l, i) => `<div class="row"><select data-line="${key}:${i}:speaker">${opt('', '旁白', l.speaker)}${speakers.map((id) => opt(id, offName(id), l.speaker)).join('')}</select>
+      <select data-line="${key}:${i}:mood" title="立繪表情" style="width:88px">${MOOD_OPTS.map(([v, label]) => opt(v, label, l.mood ?? '')).join('')}</select>
       <input type="text" data-line="${key}:${i}:text" value="${esc(l.text)}"/><button data-line-move="${key}:${i}:-1" ${i ? '' : 'disabled'}>↑</button><button data-line-del="${key}:${i}">✕</button></div>`,
     )
     .join('')}<button data-line-add="${key}">＋ 一句</button></div>`;
@@ -1056,7 +1068,113 @@ function editData(key: string, raw: string) {
 const SRPG_ART = 'late Eastern Han dynasty China, Romance of the Three Kingdoms, wuxia historical drama costume';
 const SRPG_MUSIC = 'traditional Chinese orchestra, guzheng, erhu, dizi, war drums';
 
+/** Opens the tab first (a pop-up blocker only allows it during the click), then sends it to the game. */
+async function openPlaytest(json: string) {
+  const tab = window.open('', '_blank');
+  try {
+    await savePlaytest(json);
+  } catch (err) {
+    tab?.close();
+    alert(`作品無法交給試玩頁：瀏覽器的儲存空間不夠（約 ${(json.length / 1e6).toFixed(1)} MB）。請減少內嵌的圖片，或清出磁碟空間後再試。\n${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const url = new URL('./srpg.html?custom=1', location.href).href;
+  if (tab) tab.location.href = url;
+  else toast('瀏覽器擋住了新分頁，請允許這個網站開啟彈出式視窗後再按一次');
+}
+
+function mountComfyDeckBox() {
+  const host = document.querySelector<HTMLElement>('#comfy-deck-panel');
+  if (!host) return;
+  const c = C();
+  const officers = Object.values(c.officers).filter((o) => !(o.id in GENERIC));
+  const classes = Object.values(CLS());
+  const sprites = (c.animatedSprites ?? {}) as Record<string, AnimatedSpriteAsset>;
+  const terrains = Object.entries((c.terrainPbr ?? {}) as Record<string, TerrainPbrAsset>);
+  const terrainRows = terrains
+    .map(
+      ([id, t]) => `<div class="row" style="gap:8px;align-items:center;margin-top:6px">
+        <img src="${esc(t.albedoUrl)}" alt="" style="height:48px;image-rendering:pixelated;border-radius:4px"/>
+        <span><b>地形・${esc(id)}</b>（3D 模式使用${t.normalUrl ? '・含法線貼圖' : ''}）</span>
+        <span class="grow"></span>
+        <button data-cd-del-terrain="${esc(id)}">移除</button></div>`,
+    )
+    .join('');
+  const boundRows = Object.entries(sprites)
+    .map(([key, sp]) => {
+      const label = c.officers[key]?.name ? `武將・${c.officers[key].name}` : CLS()[key]?.name ? `兵種・${CLS()[key].name}` : key;
+      return `<div class="row" style="gap:8px;align-items:center;margin-top:6px">
+        <img src="${esc(sp.albedoUrl)}" alt="" style="height:48px;image-rendering:pixelated;border-radius:4px;background:repeating-conic-gradient(#8883 0 25%,#0000 0 50%) 0/10px 10px"/>
+        <span><b>${esc(label)}</b>（${sp.cell[0]}×${sp.cell[1]}${sp.normalUrl ? '・含 HD-2D 法線貼圖' : ''}）</span>
+        <span class="grow"></span>
+        <button data-cd-del="${esc(key)}">移除</button></div>`;
+    })
+    .join('');
+  host.innerHTML = `<div class="box"><h3>comfy-deck 資產包匯入（4 向動態精靈／表情立繪／HD-2D 地形）</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">直接選擇 comfy-deck「遊戲工具箱」下載的 ZIP，自動載入 4 向走路精靈圖與 HD-2D 法線貼圖，在戰棋試玩頁立刻看到動態效果。</div>
+    <div class="row" style="flex-wrap:wrap;gap:8px">
+      <label style="display:flex;align-items:center;gap:6px">綁定對象
+        <select id="cd-target">
+          <optgroup label="指定武將（優先於兵種）">${officers.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}（${esc(o.id)}）</option>`).join('')}</optgroup>
+          <optgroup label="指定兵種">${classes.map((k) => `<option value="${esc(k.id)}">${esc(k.name)}（${esc(k.id)}）</option>`).join('')}</optgroup>
+        </select>
+      </label>
+      <input type="file" id="cd-zip" accept=".zip" style="display:none"/>
+      <button class="primary" id="cd-pick">匯入 comfy-deck ZIP…</button>
+    </div>
+    ${boundRows ? `<div style="margin-top:8px">${boundRows}</div>` : '<div class="muted" style="font-size:12px;margin-top:6px">尚未匯入任何 4 向動態精靈圖。</div>'}
+    ${terrainRows}
+  </div>`;
+  const input = host.querySelector<HTMLInputElement>('#cd-zip')!;
+  host.querySelector<HTMLButtonElement>('#cd-pick')!.addEventListener('click', () => input.click());
+  input.addEventListener('change', async () => {
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    const target = host.querySelector<HTMLSelectElement>('#cd-target')!.value;
+    try {
+      const res = await parseComfyDeckZip(await f.arrayBuffer(), f.name.replace(/\.zip$/i, ''));
+      if (res.kind === 'character_sprite') {
+        edit((p) => {
+          p.content!.animatedSprites = { ...p.content!.animatedSprites, [target]: res.sprite };
+        }, `已綁定 4 向動態精靈「${res.name}」${res.sprite.normalUrl ? '（含法線貼圖）' : ''}`);
+      } else if (res.kind === 'portrait_set') {
+        edit((p) => {
+          p.content!.expressionPortraits = { ...p.content!.expressionPortraits, [target]: res.portraits };
+          if (res.avatarUrl && p.content!.officers[target]) p.content!.officers[target].portraitAssetId = res.avatarUrl;
+        }, `已綁定 ${Object.keys(res.portraits).length} 種表情立繪`);
+      } else if (res.kind === 'terrain_pbr') {
+        edit((p) => {
+          p.content!.terrainPbr = { ...p.content!.terrainPbr, [res.name]: res.terrain };
+        }, `已匯入 PBR 地形貼圖「${res.name}」`);
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err));
+    }
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-cd-del-terrain]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      edit((p) => {
+        const next = { ...p.content!.terrainPbr };
+        delete next[btn.dataset.cdDelTerrain!];
+        p.content!.terrainPbr = next;
+      }, '已移除地形貼圖');
+    }),
+  );
+  host.querySelectorAll<HTMLButtonElement>('[data-cd-del]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.cdDel!;
+      edit((p) => {
+        const next = { ...p.content!.animatedSprites };
+        delete next[key];
+        p.content!.animatedSprites = next;
+      }, '已移除動態精靈');
+    }),
+  );
+}
+
 function mountSrpgAssets() {
+  mountComfyDeckBox();
   const c = C();
   const lords = new Set(c.lords);
   const player = new Set([...c.startRoster.map((r) => r.officerId), ...c.chapters.flatMap((ch) => (ch.rewards.joins ?? []).map((j) => j.officerId))]);
@@ -1071,6 +1189,9 @@ function mountSrpgAssets() {
     bgm: c.bgm,
     scenes: ['menu', 'prep', 'battle', 'boss', 'victory', 'defeat'],
     sprites: Object.values(CLS()).map((k) => ({ id: k.id, name: k.name, spriteAssetId: k.spriteAssetId, kind: k.line === 'cavalry' || k.moveType === 'cavalry' ? (k.line === 'lord' ? 'lord' : 'cavalry') : k.line })),
+    customBackgrounds: c.customBackgrounds,
+    customTerrains: c.customTerrains,
+    customIcons: c.customIcons,
   }, {
     setPortrait: (id, v) => edit((p) => (p.content!.officers[id].portraitAssetId = v), v ? '已設定頭像' : '已清除頭像'),
     setBgm: (scene, v) =>
@@ -1085,6 +1206,27 @@ function mountSrpgAssets() {
         const cc = p.content!;
         cc.classes = { ...cc.classes, [id]: { ...CLS()[id], spriteAssetId: v } };
       }, v ? '已設定地圖小人' : '已清除地圖小人'),
+    setBackground: (key, v) =>
+      edit((p) => {
+        const cc = p.content!;
+        cc.customBackgrounds = { ...cc.customBackgrounds };
+        if (v) cc.customBackgrounds[key] = v;
+        else delete cc.customBackgrounds[key];
+      }, v ? `已綁定背景「${key}」` : `已清除背景「${key}」`),
+    setTerrain: (key, v) =>
+      edit((p) => {
+        const cc = p.content!;
+        cc.customTerrains = { ...cc.customTerrains };
+        if (v) cc.customTerrains[key] = v;
+        else delete cc.customTerrains[key];
+      }, v ? `已綁定地形「${key}」` : `已清除地形「${key}」`),
+    setIcon: (key, v) =>
+      edit((p) => {
+        const cc = p.content!;
+        cc.customIcons = { ...cc.customIcons };
+        if (v) cc.customIcons[key] = v;
+        else delete cc.customIcons[key];
+      }, v ? `已綁定圖示「${key}」` : `已清除圖示「${key}」`),
     setStyle: (art, music) => edit((p) => (p.content!.assetStyle = { art, music })),
     toast,
   });
@@ -1241,7 +1383,7 @@ function render() {
     : step === 'dialogue' ? renderDialogue()
     : step === 'rules' ? renderRules()
     : step === 'data' ? renderData()
-    : step === 'assets' ? `${stepHeader()}<div id="asset-panel"></div>`
+    : step === 'assets' ? `${stepHeader()}<div id="comfy-deck-panel"></div><div id="asset-panel"></div>`
     : renderCheck(issues);
   if (step === 'map' && project.content) drawMap();
   if (step === 'assets' && project.content) mountSrpgAssets();
@@ -1677,8 +1819,7 @@ function onClick(ev: MouseEvent) {
       }, 30);
       return;
     case 'playtest':
-      localStorage.setItem(SRPG_PLAYTEST_KEY, JSON.stringify(exportBundle(project)));
-      window.open('./srpg.html?custom=1', '_blank');
+      void openPlaytest(JSON.stringify(exportBundle(project)));
       return;
     case 'export-html':
       exporting = true;

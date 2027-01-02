@@ -93,6 +93,10 @@ export interface RtkProject {
   visited: StepId[];
   /** Era / art style and music style for AI-generated portraits and music. */
   assetStyle?: { art: string; music: string };
+  unitSprites?: Record<string, string>;
+  customBackgrounds?: Record<string, string>;
+  customTerrains?: Record<string, string>;
+  customIcons?: Record<string, string>;
 }
 
 export function now(): string {

@@ -462,8 +462,41 @@ function mountRtkAssets() {
       .map(({ o, r }) => ({ id: o.id, name: r.name, portraitAssetId: r.portraitAssetId, stats: r.stats, role: `${rulers.has(o.id) ? '君主・' : ''}${fname(o.faction) ?? '在野'}` })),
     bgm: s.bgm,
     scenes: ['map', 'battle', 'siege', 'victory', 'defeat'],
+    sprites: Object.values(DEFAULT_UNIT_TYPES).map((t) => ({
+      id: t.id,
+      name: t.name,
+      spriteAssetId: project.unitSprites?.[t.id],
+      kind: t.moveType,
+    })),
+    customBackgrounds: project.customBackgrounds,
+    customTerrains: project.customTerrains,
+    customIcons: project.customIcons,
   }, {
     setPortrait: (id, v) => edit((p) => (p.roster[id].portraitAssetId = v), v ? '已設定頭像' : '已清除頭像'),
+    setSprite: (id, v) =>
+      edit((p) => {
+        p.unitSprites = { ...p.unitSprites };
+        if (v) p.unitSprites[id] = v;
+        else delete p.unitSprites[id];
+      }, v ? '已設定兵種圖' : '已清除兵種圖'),
+    setBackground: (key, v) =>
+      edit((p) => {
+        p.customBackgrounds = { ...p.customBackgrounds };
+        if (v) p.customBackgrounds[key] = v;
+        else delete p.customBackgrounds[key];
+      }, v ? `已綁定背景「${key}」` : `已清除背景「${key}」`),
+    setTerrain: (key, v) =>
+      edit((p) => {
+        p.customTerrains = { ...p.customTerrains };
+        if (v) p.customTerrains[key] = v;
+        else delete p.customTerrains[key];
+      }, v ? `已綁定地形「${key}」` : `已清除地形「${key}」`),
+    setIcon: (key, v) =>
+      edit((p) => {
+        p.customIcons = { ...p.customIcons };
+        if (v) p.customIcons[key] = v;
+        else delete p.customIcons[key];
+      }, v ? `已綁定圖示「${key}」` : `已清除圖示「${key}」`),
     setBgm: (scene, v) =>
       edit((p) => {
         const sp = p.scenario!;

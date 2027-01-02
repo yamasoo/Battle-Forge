@@ -96,6 +96,12 @@ export interface SrpgContent {
   bgm?: Record<string, string>;
   /** Era / art style and music style used for AI-generated portraits, sprites and music. */
   assetStyle?: { art: string; music: string };
+  customBackgrounds?: Record<string, string>;
+  customTerrains?: Record<string, string>;
+  customIcons?: Record<string, string>;
+  animatedSprites?: Record<string, unknown>;
+  expressionPortraits?: Record<string, Record<string, string>>;
+  terrainPbr?: Record<string, unknown>;
   /** Edits on top of the built-in classes, tactics, treasures and items (same ids replace, new ids add). */
   classes?: Record<string, SrpgClassSpec>;
   tactics?: Record<string, TacticSpec>;
@@ -158,6 +164,12 @@ export function toPack(p: SrpgProject): SrpgPack {
     treasures: { ...DEFAULT_TREASURES, ...c.treasures },
     items: c.items ? { ...DEFAULT_ITEMS, ...c.items } : undefined,
     bgm: c.bgm,
+    customBackgrounds: c.customBackgrounds,
+    customTerrains: c.customTerrains,
+    customIcons: c.customIcons,
+    animatedSprites: c.animatedSprites,
+    expressionPortraits: c.expressionPortraits,
+    terrainPbr: c.terrainPbr,
     officers: c.officers,
     chapters: c.chapters,
     startRoster: c.startRoster,

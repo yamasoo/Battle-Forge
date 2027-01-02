@@ -140,6 +140,16 @@ export interface SrpgPack {
   items?: Record<string, ItemSpec>;
   /** Consumables at the start of chapter 1; missing = DEFAULT_START_ITEMS. */
   startItems?: Record<string, number>;
+  /** Custom asset overrides from 戰棋工坊 or comfy-deck. */
+  customBackgrounds?: Record<string, string>;
+  customTerrains?: Record<string, string>;
+  customIcons?: Record<string, string>;
+  /** 4-dir animated pixel sprites keyed by officerId or classId (from comfy-deck). */
+  animatedSprites?: Record<string, unknown>;
+  /** Multi-expression portraits keyed by officerId -> mood -> URL. */
+  expressionPortraits?: Record<string, Record<string, string>>;
+  /** Seamless PBR terrain textures keyed by terrainId (for HD-2D 3D mode). */
+  terrainPbr?: Record<string, unknown>;
 }
 
 export interface RosterJoin {
@@ -166,6 +176,8 @@ export interface Line {
   /** Officer id, or '' for narration. */
   speaker: string;
   text: string;
+  /** Optional expression key (e.g. neutral, smile, angry, surprised, sad, hurt). */
+  mood?: string;
 }
 
 export type Objective =

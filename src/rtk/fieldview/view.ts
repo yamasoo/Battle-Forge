@@ -19,7 +19,7 @@ import {
   unitTypeOf,
 } from '@battle-forge/rtk-rules';
 import type { Command } from '@battle-forge/turnkit';
-import { assetUrl, loadedImage, portraitUrl } from '../../shared/assets.ts';
+import { bgUrl, FIRE_OVERLAY_URL, loadedImage, playTacticalSfx, portraitUrl, sfxForAction, terrainHexUrl, unitSpriteUrl } from '../../shared/assets.ts';
 
 /**
  * The hex field-battle screen (map, unit panel, actions, log, duel window),
@@ -131,9 +131,12 @@ const CSS = `
 .fv kbd { background: #3b3e48; border-radius: 4px; padding: 0 4px; font-size: 12px; }
 .fv-duel { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 30; }
 .fv-duel[hidden] { display: none; }
-.fv-duel .duel-card { background: #2a2c33; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 10px; padding: 18px 22px; width: min(520px, 92vw); }
+.fv-duel .duel-card { background: linear-gradient(rgba(22,24,30,0.72), rgba(22,24,30,0.88)), #2a2c33; background-size: cover; background-position: center; color: #e9e6dc; border: 1px solid #6a5a38; border-radius: 10px; padding: 18px 22px; width: min(560px, 92vw); box-shadow: 0 16px 40px rgba(0,0,0,0.55); }
 .fv-duel h2 { margin: 0 0 10px; font-size: 18px; color: #ffd24a; }
 .fv-duel .duelists { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; font-size: 14px; }
+.fv-duel .duelist { display: flex; gap: 10px; align-items: center; }
+.fv-duel .duelist img.face { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; border: 1px solid #6a5a38; flex-shrink: 0; }
+.fv-duel .duelist > div { flex: 1; min-width: 0; }
 .fv-duel .bar { height: 8px; background: #1b1b1b; border-radius: 4px; overflow: hidden; margin: 4px 0; }
 .fv-duel .bar span { display: block; height: 100%; background: #e0a43c; }
 .fv-duel .rounds { font-size: 13px; max-height: 180px; overflow: auto; padding-left: 22px; }
@@ -271,7 +274,17 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
       hexPath(h);
       g.fillStyle = broken ? '#b9a27f' : (FILL[id] ?? '#d9d2a6');
       g.fill();
-      g.strokeStyle = 'rgba(0,0,0,0.18)';
+      const tile = loadedImage(terrainHexUrl(id, broken), draw);
+      if (tile) {
+        const p = toScreen(h);
+        g.save();
+        hexPath(h);
+        g.clip();
+        g.drawImage(tile, p.x - SIZE, p.y - SIZE, SIZE * 2, SIZE * 2);
+        g.restore();
+      }
+      hexPath(h);
+      g.strokeStyle = 'rgba(0,0,0,0.22)';
       g.lineWidth = 1;
       g.stroke();
       if (id === 'castle') {
@@ -291,7 +304,19 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
         g.setLineDash([]);
       }
     }
-    for (const k of Object.keys(s.extra.fires)) fillHex(parseHexKey(k), 'rgba(255,110,20,0.55)');
+    const fireImg = loadedImage(FIRE_OVERLAY_URL, draw);
+    for (const k of Object.keys(s.extra.fires)) {
+      const h = parseHexKey(k);
+      fillHex(h, fireImg ? 'rgba(255,110,20,0.25)' : 'rgba(255,110,20,0.55)');
+      if (fireImg) {
+        const p = toScreen(h);
+        g.save();
+        hexPath(h);
+        g.clip();
+        g.drawImage(fireImg, p.x - SIZE, p.y - SIZE, SIZE * 2, SIZE * 2);
+        g.restore();
+      }
+    }
     if (showDanger) {
       const foes = s.units.filter((u) => isActive(u) && u.side !== human);
       const zone = threatRange(
@@ -332,31 +357,48 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
     for (const unit of s.units) {
       if (!isActive(unit)) continue;
       const p = toScreen(parseHexKey(unit.pos));
-      g.beginPath();
-      g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
       const base = unit.side === human ? '#2f5fb3' : '#b33a2f';
       const done = unit.acted && unit.side === engine().activeSide;
-      g.fillStyle = done ? '#7a7a7a' : base;
-      g.fill();
-      // A unit type with a map sprite is drawn with it (greyed once it has acted); otherwise the officer's glyph.
-      const sprite = loadedImage(assetUrl(battle.ctx.data.unitTypes[unit.unitType]?.spriteAssetId), draw);
+      const ringFill = done ? 'rgba(100,100,100,0.22)' : unit.side === human ? 'rgba(47,95,179,0.22)' : 'rgba(179,58,47,0.22)';
+      // A unit type with a map sprite is drawn with it (greyed once it has acted); otherwise the officer's glyph disc.
+      const sprite = loadedImage(unitSpriteUrl(battle.ctx.data.unitTypes[unit.unitType]), draw);
       if (sprite) {
-        g.save();
         g.beginPath();
-        g.arc(p.x, p.y, SIZE * 0.58, 0, Math.PI * 2);
-        g.clip();
+        g.ellipse(p.x, p.y + SIZE * 0.42, SIZE * 0.48, SIZE * 0.2, 0, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(0,0,0,0.38)';
+        g.fill();
+        g.beginPath();
+        g.arc(p.x, p.y, SIZE * 0.56, 0, Math.PI * 2);
+        g.fillStyle = ringFill;
+        g.fill();
+        g.lineWidth = unit.id === selected ? 3 : unit.commander ? 2.5 : 2;
+        g.strokeStyle = unit.id === selected ? '#ffd24a' : unit.commander ? '#f3e2a0' : done ? '#8a8a8a' : base;
+        g.stroke();
+        g.save();
         if (done) g.filter = 'grayscale(1) brightness(0.8)';
-        const k = (SIZE * 1.16) / Math.max(sprite.naturalWidth, sprite.naturalHeight);
-        g.drawImage(sprite, p.x - (sprite.naturalWidth * k) / 2, p.y - (sprite.naturalHeight * k) / 2, sprite.naturalWidth * k, sprite.naturalHeight * k);
+        const k = (SIZE * 1.48) / Math.max(sprite.naturalWidth, sprite.naturalHeight);
+        g.drawImage(sprite, p.x - (sprite.naturalWidth * k) / 2, p.y - (sprite.naturalHeight * k) / 2 - 2, sprite.naturalWidth * k, sprite.naturalHeight * k);
         g.restore();
+        g.save();
+        g.font = 'bold 11px "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.lineWidth = 3;
+        g.strokeStyle = 'rgba(0,0,0,0.85)';
+        g.strokeText(unit.glyph, p.x + SIZE * 0.48, p.y - SIZE * 0.45);
+        g.fillStyle = '#fff';
+        g.fillText(unit.glyph, p.x + SIZE * 0.48, p.y - SIZE * 0.45);
+        g.restore();
+      } else {
+        g.beginPath();
+        g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
+        g.fillStyle = done ? '#7a7a7a' : base;
+        g.fill();
+        g.lineWidth = unit.id === selected ? 3 : unit.commander ? 2.5 : 1.5;
+        g.strokeStyle = unit.id === selected ? '#ffd24a' : unit.commander ? '#f3e2a0' : '#1b1b1b';
+        g.stroke();
+        drawText(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
       }
-      g.beginPath();
-      g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
-      g.lineWidth = unit.id === selected ? 3 : unit.commander ? 2.5 : sprite ? 2.5 : 1.5;
-      g.strokeStyle = unit.id === selected ? '#ffd24a' : unit.commander ? '#f3e2a0' : sprite ? base : '#1b1b1b';
-      g.stroke();
-      if (sprite) drawText(unit.glyph, p.x + SIZE * 0.45, p.y - SIZE * 0.45, '#fff', 'bold 11px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
-      else drawText(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
       if (unit.confused > 0) drawText('亂', p.x + SIZE * 0.55, p.y - SIZE * 0.55, '#ffd24a', 'bold 11px sans-serif');
       const w = SIZE * 1.2;
       g.fillStyle = 'rgba(0,0,0,0.55)';
@@ -440,6 +482,10 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
 
   function act(cmd: Command) {
     const r = engine().dispatch(cmd);
+    if (r.ok) {
+      const sfx = sfxForAction(cmd as { kind?: string; action?: string; data?: Record<string, unknown> });
+      if (sfx) playTacticalSfx(sfx);
+    }
     if (r.ok && cmd.kind !== 'move' && cmd.kind !== 'undoMove') {
       selected = null;
       mode = { kind: 'attack' };
@@ -463,6 +509,7 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
       }
       const moved = s.pendingMove?.unitId === u.id;
       if (!moved && !clicked && engine().dispatch({ kind: 'move', unitId: u.id, to: k }).ok) {
+        playTacticalSfx('move');
         mode = { kind: 'attack' };
         return draw();
       }
@@ -534,11 +581,13 @@ export function mountFieldView(root: HTMLElement, opts: FieldViewOptions): Field
     const render = () => {
       const bar = (hp: number, max: number) => `<div class="bar"><span style="width:${(100 * hp) / max}%"></span></div>`;
       const r = session.result;
-      duelBox.innerHTML = `<div class="duel-card">
+      const faceA = portraitUrl(battle.ctx.data.officers[a.officerId]);
+      const faceB = portraitUrl(battle.ctx.data.officers[b.officerId]);
+      duelBox.innerHTML = `<div class="duel-card" style="background-image:linear-gradient(rgba(20,22,28,0.68),rgba(20,22,28,0.88)),url('${bgUrl('duel_bg')}')">
         <h2>一騎討</h2>
         <div class="duelists">
-          <div><b>${a.name}</b>（武 ${a.stats.war}）${bar(session.hpA, session.maxA)}${session.hpA} / ${session.maxA}</div>
-          <div><b>${b.name}</b>（武 ${b.stats.war}）${bar(session.hpB, session.maxB)}${session.hpB} / ${session.maxB}</div>
+          <div class="duelist">${faceA ? `<img class="face" src="${faceA}" alt="" onerror="this.remove()">` : ''}<div><b>${a.name}</b>（武 ${a.stats.war}）${bar(session.hpA, session.maxA)}${session.hpA} / ${session.maxA}</div></div>
+          <div class="duelist">${faceB ? `<img class="face" src="${faceB}" alt="" onerror="this.remove()">` : ''}<div><b>${b.name}</b>（武 ${b.stats.war}）${bar(session.hpB, session.maxB)}${session.hpB} / ${session.maxB}</div></div>
         </div>
         <ol class="rounds">${session.rounds.map((x) => `<li>${x.text}</li>`).join('')}</ol>
         ${

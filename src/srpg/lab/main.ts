@@ -65,9 +65,12 @@ import {
 } from '@battle-forge/srpg-rules';
 import type { Command } from '@battle-forge/turnkit';
 import { SPEEDS, nextReady, readSpeed, writeSpeed } from '../../rtk/fieldview/view.ts';
-import { BgmPlayer, assetUrl, bgmFor, loadedImage, portraitUrl } from '../../shared/assets.ts';
+import { BgmPlayer, FIRE_OVERLAY_URL, type AnimatedSpriteAsset, type SpriteDirection, type TerrainPbrAsset, animatedSpriteFor, bgUrl, bgmFor, iconFor, loadedImage, playTacticalSfx, portraitUrl, setActiveAssetOverrides, sfxForAction, terrainHexUrl, unitSpriteUrl } from '../../shared/assets.ts';
+import { type GridShape } from '../render3d/gridAdapter.ts';
+import { Hd2dViewport } from '../render3d/hd2dRenderer.ts';
 import { DEMO_PACK } from '../demo.ts';
-import { SRPG_PLAYTEST_KEY, loadPlaytestPack } from '../studio/model.ts';
+import { readPlaytest } from '../playtestHandoff.ts';
+import { loadPlaytestPack } from '../studio/model.ts';
 
 /**
  * A single-file export carries its work in window.__BF_EMBEDDED_GAME__; ?custom=1 plays
@@ -76,7 +79,7 @@ import { SRPG_PLAYTEST_KEY, loadPlaytestPack } from '../studio/model.ts';
 const embeddedGame = (window as unknown as { __BF_EMBEDDED_GAME__?: { kind: string; bundle: unknown } }).__BF_EMBEDDED_GAME__;
 const embedded = embeddedGame?.kind === 'srpg' ? loadPlaytestPack(JSON.stringify(embeddedGame.bundle)) : null;
 const custom =
-  embedded ?? (new URLSearchParams(location.search).has('custom') ? loadPlaytestPack(localStorage.getItem(SRPG_PLAYTEST_KEY)) : null);
+  embedded ?? (new URLSearchParams(location.search).has('custom') ? loadPlaytestPack(await readPlaytest()) : null);
 const pack = custom ?? DEMO_PACK;
 /** Saves live per pack: three campaign slots plus one 中斷存檔 for a battle left part-way. */
 const SAVE_KEY = embedded ? `bf.srpg.game.v1.${pack.id}` : custom ? `bf.srpg.save.v1.${pack.id}` : 'bf.srpg.save.v1';
@@ -188,6 +191,14 @@ function slotSummary(s: SrpgSave) {
 
 const bgm = new BgmPlayer();
 function show(id: 'title' | 'prep' | 'battle' | 'result') {
+  setActiveAssetOverrides({
+    backgrounds: pack.customBackgrounds,
+    terrains: pack.customTerrains,
+    icons: pack.customIcons,
+    animatedSprites: pack.animatedSprites as Record<string, AnimatedSpriteAsset> | undefined,
+    portraits: pack.expressionPortraits,
+    terrainPbr: pack.terrainPbr as Record<string, TerrainPbrAsset> | undefined,
+  });
   if (id === 'title') bgm.play(bgmFor(pack.bgm, 'menu'));
   else if (id === 'prep') bgm.play(bgmFor(pack.bgm, 'prep'));
   else if (id === 'battle' && battle) {
@@ -197,6 +208,21 @@ function show(id: 'title' | 'prep' | 'battle' | 'result') {
     bgm.play(own === 'none' ? null : own || bgmFor(pack.bgm, boss ? 'boss' : 'battle'));
   }
   for (const s of ['title', 'prep', 'battle', 'result']) $(`#${s}-screen`).hidden = s !== id;
+  if (id === 'title') {
+    const el = $('#title-screen');
+    el.style.backgroundImage = `linear-gradient(rgba(18,20,26,0.72), rgba(18,20,26,0.88)), url('${bgUrl('srpg_title_bg')}')`;
+    el.style.backgroundSize = 'cover';
+    el.style.backgroundPosition = 'center';
+    el.style.borderRadius = '10px';
+    el.style.padding = '12px';
+  } else if (id === 'prep') {
+    const el = $('#prep-screen');
+    el.style.backgroundImage = `linear-gradient(rgba(18,20,26,0.78), rgba(18,20,26,0.92)), url('${bgUrl('srpg_prep_bg')}')`;
+    el.style.backgroundSize = 'cover';
+    el.style.backgroundPosition = 'center';
+    el.style.borderRadius = '10px';
+    el.style.padding = '12px';
+  }
   if (id !== 'battle') {
     $('#status').textContent = '';
     $('#hud').textContent = save ? `金 ${save.gold}　${DIFFICULTIES[save.difficulty ?? 'normal'].name}${save.ironman ? '　鐵人模式' : ''}` : '';
@@ -223,8 +249,8 @@ function nextLine() {
     return;
   }
   box.hidden = false;
-  const face = line.speaker ? portraitUrl(pack.officers[line.speaker]) : null;
-  box.innerHTML = `<div class="talk-box">${face ? `<img class="face" src="${face}" alt="" onerror="this.remove()">` : ''}<div class="who">${line.speaker ? esc(offName(line.speaker)) : '&nbsp;'}</div><div class="text">${esc(line.text)}</div><div class="next">點一下或按 Enter 繼續 ▸（Esc 全部略過）</div></div>`;
+  const face = line.speaker ? portraitUrl(pack.officers[line.speaker], line.mood) : null;
+  box.innerHTML = `<div class="talk-box" style="background-image:linear-gradient(rgba(18,20,26,0.76),rgba(18,20,26,0.9)),url('${bgUrl('srpg_dialogue_bg')}');background-size:cover;background-position:center">${face ? `<img class="face" src="${face}" alt="" onerror="this.remove()">` : ''}<div class="who">${line.speaker ? esc(offName(line.speaker)) : '&nbsp;'}</div><div class="text">${esc(line.text)}</div><div class="next">點一下或按 Enter 繼續 ▸（Esc 全部略過）</div></div>`;
 }
 $('#talk').addEventListener('click', nextLine);
 
@@ -376,8 +402,9 @@ function renderPrep() {
       r
         ? `<table><thead><tr><th>格</th><th>裝備中</th><th>換成（輸送隊）</th></tr></thead><tbody>${SLOTS.map((slot) => {
             const cur = r.treasures[slot];
+            const curIc = cur ? iconFor(cur, trName(cur)) : null;
             const opts = [...new Set(s.inventory.filter((id) => pack.treasures[id]?.slot === slot))];
-            return `<tr><td>${SLOT_NAME[slot]}</td><td>${cur ? `${esc(trName(cur))} <span class="muted">${esc(pack.treasures[cur]?.description ?? '')}</span>` : '<span class="muted">—</span>'}</td>
+            return `<tr><td>${SLOT_NAME[slot]}</td><td>${cur ? `${curIc ? `<img src="${curIc}" alt="" style="width:20px;height:20px;vertical-align:middle;margin-right:4px;border-radius:3px" onerror="this.remove()">` : ''}${esc(trName(cur))} <span class="muted">${esc(pack.treasures[cur]?.description ?? '')}</span>` : '<span class="muted">—</span>'}</td>
               <td><select data-equip="${slot}"><option value="">（不換）</option>${cur ? '<option value="-">卸下</option>' : ''}${opts.map((id) => `<option value="${id}">${esc(trName(id))}：${esc(pack.treasures[id].description ?? '')}</option>`).join('')}</select></td></tr>`;
           }).join('')}</tbody></table>
           <p class="muted">換裝備後能力會立即反映在出擊表。</p>`
@@ -386,19 +413,23 @@ function renderPrep() {
   } else {
     const stock = shopStock(pack, s);
     const inv = [...new Set(s.inventory)];
+    const icTag = (id: string, name: string) => {
+      const u = iconFor(id, name);
+      return u ? `<img src="${u}" alt="" style="width:18px;height:18px;vertical-align:middle;margin-right:4px;border-radius:3px" onerror="this.remove()">` : '';
+    };
     body = `<h3>軍需商店</h3>${
       stock.length
-        ? `<table><tbody>${stock.map((id) => `<tr><td>${esc(trName(id))}</td><td class="muted">${esc(pack.treasures[id].description ?? '')}</td><td class="num">${pack.treasures[id].price} 金</td><td><button data-buy="${id}" ${s.gold < (pack.treasures[id].price ?? 0) ? 'disabled' : ''}>買</button></td></tr>`).join('')}</tbody></table>`
+        ? `<table><tbody>${stock.map((id) => `<tr><td>${icTag(id, trName(id))}${esc(trName(id))}</td><td class="muted">${esc(pack.treasures[id].description ?? '')}</td><td class="num">${pack.treasures[id].price} 金</td><td><button data-buy="${id}" ${s.gold < (pack.treasures[id].price ?? 0) ? 'disabled' : ''}>買</button></td></tr>`).join('')}</tbody></table>`
         : '<p class="muted">這一章之前沒有商人。</p>'
     }<h3 style="margin-top:12px">道具</h3><table><tbody>${itemStock(pack)
       .map((id) => {
         const it = itemsOf(pack)[id];
         const have = s.items?.[id] ?? 0;
-        return `<tr><td>${esc(it.name)}${have ? ` <span class="muted">持有 ${have}</span>` : ''}</td><td class="muted">${esc(it.text)}</td><td class="num">${it.price} 金</td><td><button data-buyitem="${id}" ${s.gold < (it.price ?? 0) ? 'disabled' : ''}>買</button> <button data-sellitem="${id}" ${have ? '' : 'disabled'}>賣</button></td></tr>`;
+        return `<tr><td>${icTag(id, it.name)}${esc(it.name)}${have ? ` <span class="muted">持有 ${have}</span>` : ''}</td><td class="muted">${esc(it.text)}</td><td class="num">${it.price} 金</td><td><button data-buyitem="${id}" ${s.gold < (it.price ?? 0) ? 'disabled' : ''}>買</button> <button data-sellitem="${id}" ${have ? '' : 'disabled'}>賣</button></td></tr>`;
       })
       .join('')}</tbody></table><p class="muted" style="font-size:13px">戰場上選部隊 →「道具」→ 點自己或相鄰友軍使用，會用掉這支部隊的行動。打贏時用掉的才算數，敗北重打不會扣。</p><h3 style="margin-top:12px">輸送隊</h3>${
       inv.length
-        ? `<table><tbody>${inv.map((id) => `<tr><td>${esc(trName(id))} ×${s.inventory.filter((x) => x === id).length}</td><td class="muted">${esc(pack.treasures[id]?.description ?? '')}</td><td class="num">${Math.floor((pack.treasures[id]?.price ?? 0) * pack.rules.sellRate)} 金</td><td><button data-sell="${id}">賣</button></td></tr>`).join('')}</tbody></table>`
+        ? `<table><tbody>${inv.map((id) => `<tr><td>${icTag(id, trName(id))}${esc(trName(id))} ×${s.inventory.filter((x) => x === id).length}</td><td class="muted">${esc(pack.treasures[id]?.description ?? '')}</td><td class="num">${Math.floor((pack.treasures[id]?.price ?? 0) * pack.rules.sellRate)} 金</td><td><button data-sell="${id}">賣</button></td></tr>`).join('')}</tbody></table>`
         : '<p class="muted">空的。</p>'
     }`;
   }
@@ -455,6 +486,35 @@ $('#prep-screen').addEventListener('change', (e) => {
 const canvas = $<HTMLCanvasElement>('#map');
 const g = canvas.getContext('2d')!;
 let origin = { x: 0, y: 0 };
+const unitFacing = new Map<string, SpriteDirection>();
+let walkAnim: { unitId: string; fromKey: string; toKey: string; from: { x: number; y: number }; to: { x: number; y: number }; start: number; dur: number } | null = null;
+let animRaf = 0;
+let lastAnimTick = 0;
+let use3d = false;
+let hd2d: Hd2dViewport | null = null;
+function dirFromDelta(dx: number, dy: number): SpriteDirection {
+  return Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'back' : 'front';
+}
+function hasAnimatedSprites(): boolean {
+  if (!battle) return false;
+  const s = S();
+  const x = srpgOf(s);
+  return s.units.some((u) => isActive(u) && !!animatedSpriteFor(x.officerOf[u.id] ?? u.officerId, u.unitType));
+}
+function ensureAnimLoop() {
+  if (animRaf) return;
+  const tick = (now: number) => {
+    animRaf = 0;
+    if (!battle) return;
+    if (walkAnim && now - walkAnim.start >= walkAnim.dur) walkAnim = null;
+    if (walkAnim || (hasAnimatedSprites() && now - lastAnimTick >= 140)) {
+      lastAnimTick = now;
+      draw();
+    }
+    if (walkAnim || hasAnimatedSprites()) animRaf = requestAnimationFrame(tick);
+  };
+  animRaf = requestAnimationFrame(tick);
+}
 const B = () => battle!;
 const S = () => B().engine.state;
 const C = () => B().ctx;
@@ -570,15 +630,25 @@ function draw() {
   const grid = C().grid;
   g.clearRect(0, 0, canvas.width, canvas.height);
   for (const h of grid.allHexes()) {
+    const id = grid.terrainIdAt(h) ?? 'plain';
+    const k = hexKey(h);
+    const broken = id === 'gate' && (s.extra.gates[k] ?? 0) <= 0;
     hexPath(h);
-    g.fillStyle = FILL[grid.terrainIdAt(h) ?? 'plain'];
+    g.fillStyle = broken ? '#b9a27f' : (FILL[id] ?? '#d9d2a6');
     g.fill();
-    g.strokeStyle = 'rgba(0,0,0,0.18)';
+    const tile = loadedImage(terrainHexUrl(id, broken), draw);
+    if (tile) {
+      const p = toScreen(h);
+      g.save();
+      hexPath(h);
+      g.clip();
+      g.drawImage(tile, p.x - SIZE, p.y - SIZE, SIZE * 2, SIZE * 2);
+      g.restore();
+    }
+    hexPath(h);
+    g.strokeStyle = 'rgba(0,0,0,0.22)';
     g.lineWidth = 1;
     g.stroke();
-  }
-  for (const [k, hp] of Object.entries(s.extra.gates)) {
-    if (hp <= 0) fillHex(parseHexKey(k), '#b9a27f');
   }
   for (const k of villagesLeft()) {
     hexPath(parseHexKey(k), 3);
@@ -595,7 +665,19 @@ function draw() {
     g.stroke();
     g.setLineDash([]);
   }
-  for (const k of Object.keys(s.extra.fires)) fillHex(parseHexKey(k), 'rgba(255,110,20,0.55)');
+  const fireImg = loadedImage(FIRE_OVERLAY_URL, draw);
+  for (const k of Object.keys(s.extra.fires)) {
+    const h = parseHexKey(k);
+    fillHex(h, fireImg ? 'rgba(255,110,20,0.25)' : 'rgba(255,110,20,0.55)');
+    if (fireImg) {
+      const p = toScreen(h);
+      g.save();
+      hexPath(h);
+      g.clip();
+      g.drawImage(fireImg, p.x - SIZE, p.y - SIZE, SIZE * 2, SIZE * 2);
+      g.restore();
+    }
+  }
   if (showDanger) {
     const foes = s.units.filter((u) => isActive(u) && u.side !== 'player');
     const zone = threatRange(
@@ -647,33 +729,96 @@ function draw() {
   }
   for (const unit of s.units) {
     if (!isActive(unit)) continue;
-    const p = toScreen(parseHexKey(unit.pos));
-    g.beginPath();
-    g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
+    let p = toScreen(parseHexKey(unit.pos));
+    if (walkAnim && walkAnim.unitId === unit.id) {
+      const t = Math.min(1, (performance.now() - walkAnim.start) / walkAnim.dur);
+      p = { x: walkAnim.from.x + (walkAnim.to.x - walkAnim.from.x) * t, y: walkAnim.from.y + (walkAnim.to.y - walkAnim.from.y) * t };
+    }
     const ctActive = B().engine.ctMode && s.ct?.active === unit.id;
     const done = unit.acted && unit.side === B().engine.activeSide && !B().engine.ctMode;
     const base = unit.side === 'player' ? '#2f5fb3' : unit.side === 'ally' ? '#2f9a5f' : '#b33a2f';
-    g.fillStyle = done ? '#7a7a7a' : base;
-    g.fill();
-    // Map sprite of the unit's class when the pack has one; otherwise the glyph disc.
-    const sprite = loadedImage(assetUrl(C().data.unitTypes[unit.unitType]?.spriteAssetId), draw);
-    if (sprite) {
-      g.save();
+    const ringFill = done ? 'rgba(100,100,100,0.22)' : unit.side === 'player' ? 'rgba(47,95,179,0.22)' : unit.side === 'ally' ? 'rgba(47,154,95,0.22)' : 'rgba(179,58,47,0.22)';
+    const officerId = x.officerOf[unit.id] ?? unit.officerId;
+    const animSpec = animatedSpriteFor(officerId, unit.unitType);
+    const animSheet = animSpec ? loadedImage(animSpec.albedoUrl, () => { draw(); ensureAnimLoop(); }) : null;
+    // Map sprite: 4-dir animated comfy-deck sprite first, else static class sprite, else glyph disc.
+    const sprite = !animSheet ? loadedImage(unitSpriteUrl(C().data.unitTypes[unit.unitType]), draw) : null;
+    if (animSpec && animSheet) {
+      ensureAnimLoop();
       g.beginPath();
-      g.arc(p.x, p.y, SIZE * 0.58, 0, Math.PI * 2);
-      g.clip();
+      g.ellipse(p.x, p.y + SIZE * 0.42, SIZE * 0.48, SIZE * 0.2, 0, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(0,0,0,0.38)';
+      g.fill();
+      g.beginPath();
+      g.arc(p.x, p.y, SIZE * 0.56, 0, Math.PI * 2);
+      g.fillStyle = ringFill;
+      g.fill();
+      g.lineWidth = unit.id === selected || ctActive ? 3.5 : unit.commander ? 2.5 : 2;
+      g.strokeStyle = unit.id === selected ? '#ffd24a' : ctActive ? '#ffffff' : unit.commander ? '#f3e2a0' : done ? '#8a8a8a' : base;
+      g.stroke();
+      const dir = unitFacing.get(unit.id) ?? 'front';
+      const rowIdx = Math.max(0, animSpec.rows.indexOf(dir));
+      const walking = walkAnim?.unitId === unit.id || (unit.id === selected && !done);
+      const play = animSpec.playOrder.length ? animSpec.playOrder : [0, 1, 2, 1];
+      const colIdx = walking ? play[Math.floor(performance.now() / (animSpec.frameMs || 160)) % play.length] : 1;
+      const [cw, ch] = animSpec.cell;
+      const scale = (SIZE * 1.85) / ch;
+      const dw = cw * scale;
+      const dh = ch * scale;
+      const footY = (animSpec.foot || ch * 0.9375) * scale;
+      g.save();
+      g.imageSmoothingEnabled = false;
       if (done) g.filter = 'grayscale(1) brightness(0.8)';
-      const k = (SIZE * 1.16) / Math.max(sprite.naturalWidth, sprite.naturalHeight);
-      g.drawImage(sprite, p.x - (sprite.naturalWidth * k) / 2, p.y - (sprite.naturalHeight * k) / 2, sprite.naturalWidth * k, sprite.naturalHeight * k);
+      g.drawImage(animSheet, colIdx * cw, rowIdx * ch, cw, ch, p.x - dw / 2, p.y + SIZE * 0.42 - footY, dw, dh);
       g.restore();
+      g.save();
+      g.font = 'bold 11px "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(0,0,0,0.85)';
+      g.strokeText(unit.glyph, p.x + SIZE * 0.52, p.y + SIZE * 0.3);
+      g.fillStyle = '#fff';
+      g.fillText(unit.glyph, p.x + SIZE * 0.52, p.y + SIZE * 0.3);
+      g.restore();
+    } else if (sprite) {
+      // Subtle foot shadow + translucent faction base ring so transparent sprites stand directly on terrain.
+      g.beginPath();
+      g.ellipse(p.x, p.y + SIZE * 0.42, SIZE * 0.48, SIZE * 0.2, 0, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(0,0,0,0.38)';
+      g.fill();
+      g.beginPath();
+      g.arc(p.x, p.y, SIZE * 0.56, 0, Math.PI * 2);
+      g.fillStyle = ringFill;
+      g.fill();
+      g.lineWidth = unit.id === selected || ctActive ? 3.5 : unit.commander ? 2.5 : 2;
+      g.strokeStyle = unit.id === selected ? '#ffd24a' : ctActive ? '#ffffff' : unit.commander ? '#f3e2a0' : done ? '#8a8a8a' : base;
+      g.stroke();
+      g.save();
+      if (done) g.filter = 'grayscale(1) brightness(0.8)';
+      const k = (SIZE * 1.48) / Math.max(sprite.naturalWidth, sprite.naturalHeight);
+      g.drawImage(sprite, p.x - (sprite.naturalWidth * k) / 2, p.y - (sprite.naturalHeight * k) / 2 - 2, sprite.naturalWidth * k, sprite.naturalHeight * k);
+      g.restore();
+      g.save();
+      g.font = 'bold 11px "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(0,0,0,0.85)';
+      g.strokeText(unit.glyph, p.x + SIZE * 0.52, p.y + SIZE * 0.3);
+      g.fillStyle = '#fff';
+      g.fillText(unit.glyph, p.x + SIZE * 0.52, p.y + SIZE * 0.3);
+      g.restore();
+    } else {
       g.beginPath();
       g.arc(p.x, p.y, SIZE * 0.62, 0, Math.PI * 2);
+      g.fillStyle = done ? '#7a7a7a' : base;
+      g.fill();
+      g.lineWidth = unit.id === selected || ctActive ? 3.5 : unit.commander ? 2.5 : 1.5;
+      g.strokeStyle = unit.id === selected ? '#ffd24a' : ctActive ? '#ffffff' : unit.commander ? '#f3e2a0' : '#1b1b1b';
+      g.stroke();
+      text(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
     }
-    g.lineWidth = unit.id === selected || ctActive ? 3.5 : unit.commander || sprite ? 2.5 : 1.5;
-    g.strokeStyle = unit.id === selected ? '#ffd24a' : ctActive ? '#ffffff' : unit.commander ? '#f3e2a0' : sprite ? base : '#1b1b1b';
-    g.stroke();
-    if (sprite) text(unit.glyph, p.x + SIZE * 0.5, p.y + SIZE * 0.3, '#fff', 'bold 10px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
-    else text(unit.glyph, p.x, p.y - 1, '#fff', 'bold 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif');
     text(String(x.levels[unit.id] ?? ''), p.x - SIZE * 0.58, p.y - SIZE * 0.55, '#fff', 'bold 10px sans-serif');
     if (unit.confused > 0) text('亂', p.x + SIZE * 0.55, p.y - SIZE * 0.55, '#ffd24a', 'bold 11px sans-serif');
     const w = SIZE * 1.2;
@@ -683,7 +828,87 @@ function draw() {
     g.fillRect(p.x - w / 2, p.y + SIZE * 0.55, (w * unit.troops) / unit.maxTroops, 4);
   }
   g.textBaseline = 'alphabetic';
+  if (use3d && hd2d) sync3d();
   panels();
+}
+
+function sync3d() {
+  if (!battle || !hd2d) return;
+  const s = S();
+  const grid = C().grid;
+  const x = srpgOf(s);
+  const u = sel();
+  const moveHexes = new Set<string>();
+  const targetHexes = new Set<string>();
+  if (canControl(u)) {
+    if (s.pendingMove?.unitId !== u.id) for (const h of moveOptions(C(), s, u).destinations) moveHexes.add(hexKey(h));
+    for (const k of targets(u)) targetHexes.add(k);
+  }
+  const dangerHexes = new Set<string>();
+  if (showDanger) {
+    const foes = s.units.filter((o) => isActive(o) && o.side !== 'player');
+    for (const k of threatRange(
+      grid,
+      foes.map((o) => {
+        const t = unitTypeOf(C(), o);
+        return { pos: parseHexKey(o.pos), move: t.move, moveType: t.moveType, minRange: t.minRange, maxRange: t.maxRange, unit: o };
+      }),
+      (t) => occupantFor(s, t.unit.side, t.unit.id),
+    )) dangerHexes.add(k);
+  }
+  const targetColor = mode.kind === 'item' ? 0x3cb45a : mode.kind === 'special' ? 0xff7800 : mode.kind === 'tactic' ? 0x963cc8 : mode.kind === 'duel' ? 0xffc828 : mode.kind === 'gate' ? 0xa06428 : 0xdc2828;
+  hd2d.sync({
+    hexes: grid.allHexes().map((h) => {
+      const id = grid.terrainIdAt(h) ?? 'plain';
+      const k = hexKey(h);
+      return { hex: h, key: k, terrainId: id, broken: id === 'gate' && (s.extra.gates[k] ?? 0) <= 0 };
+    }),
+    units: s.units.filter(isActive).map((unit) => ({
+      unit,
+      officerId: x.officerOf[unit.id] ?? unit.officerId,
+      unitTypeSpec: C().data.unitTypes[unit.unitType],
+      level: x.levels[unit.id] ?? 1,
+      done: unit.acted && unit.side === B().engine.activeSide && !B().engine.ctMode,
+      ctActive: B().engine.ctMode && s.ct?.active === unit.id,
+      selected: unit.id === selected,
+      facing: unitFacing.get(unit.id) ?? 'front',
+    })),
+    moveHexes,
+    targetHexes,
+    targetColor,
+    dangerHexes,
+    villageHexes: new Set(villagesLeft()),
+    fireHexes: new Set(Object.keys(s.extra.fires)),
+    hoverKey: hover && grid.inBounds(hover) ? hexKey(hover) : null,
+    weather: s.extra.weather,
+    walkAnim: walkAnim ? { unitId: walkAnim.unitId, fromKey: walkAnim.fromKey, toKey: walkAnim.toKey, start: walkAnim.start, dur: walkAnim.dur } : null,
+  });
+}
+
+function toggle3d() {
+  use3d = !use3d;
+  const host = $('#map-3d');
+  if (use3d && !hd2d) {
+    const w = Math.max(760, Math.min(980, window.innerWidth - 380));
+    const h = Math.round(w * 0.66);
+    hd2d = new Hd2dViewport(w, h, ($<HTMLSelectElement>('#sel-grid').value as GridShape) || 'hex');
+    hd2d.onHover = (hx) => {
+      if (hover && hx && hover.q === hx.q && hover.r === hx.r) return;
+      if (!hover && !hx) return;
+      hover = hx;
+      draw();
+    };
+    hd2d.onClick = (hx) => handleHexClick(hx);
+    host.replaceChildren(hd2d.domElement);
+  }
+  canvas.hidden = use3d;
+  host.hidden = !use3d;
+  $('#sel-grid').hidden = !use3d;
+  $('#lbl-dof').hidden = !use3d;
+  $('#hint-3d').hidden = !use3d;
+  $('#btn-3d').classList.toggle('on', use3d);
+  $('#btn-3d').textContent = use3d ? '🗺 切回 2D 沙盤' : '✨ HD-2D 3D 模式';
+  draw();
 }
 
 /** What the rule modules add to this unit right now (bonds, favoured terrain, shared tactics). */
@@ -754,9 +979,13 @@ function panels() {
     const opts = tacticOptions(C(), s, u);
     const low = u.morale < C().cfg.moraleFloor;
     const btn = (id: string, label: string, on: boolean, active = false) => `<button data-act="${id}" ${on ? '' : 'disabled'} class="${active ? 'on' : ''}">${label}</button>`;
+    const btnIc = (icId: string, name: string) => {
+      const url = iconFor(icId, name);
+      return url ? `<img src="${url}" alt="" style="width:14px;height:14px;vertical-align:text-bottom;margin-right:3px;border-radius:2px" onerror="this.remove()">` : '';
+    };
     actions.innerHTML = [
       btn('attack', '攻擊', !low, mode.kind === 'attack'),
-      ...opts.map((o) => btn(`tactic:${o.tactic.id}`, `${o.tactic.name}（${o.tactic.cost}）`, !low, mode.kind === 'tactic' && mode.tactic === o.tactic.id)),
+      ...opts.map((o) => btn(`tactic:${o.tactic.id}`, `${btnIc(o.tactic.id, o.tactic.name)}${o.tactic.name}（${o.tactic.cost}）`, !low, mode.kind === 'tactic' && mode.tactic === o.tactic.id)),
       btn('duel', '一騎討', !low && s.units.some((o) => canDuel(s, u, o)), mode.kind === 'duel'),
       ...(curMods().will.on && (srpgOf(s).will[u.id] ?? 0) >= curMods().will.specialAt
         ? [btn('special', `必殺（氣力 −${curMods().will.specialCost}）`, !low && attackTargets(C(), s, u).length > 0, mode.kind === 'special')]
@@ -767,11 +996,11 @@ function panels() {
         .filter(([id, n]) => n > 0 && itemsOf(pack)[id])
         .map(([id, n]) => {
           const on = itemTargets(s, u).some((t) => B().rules.canAct!(s, u, 'item', t, { item: id }));
-          return btn(`item:${id}`, `${esc(itemsOf(pack)[id].name)} ×${n}`, on, mode.kind === 'item' && mode.item === id);
+          return btn(`item:${id}`, `${btnIc(id, itemsOf(pack)[id].name)}${esc(itemsOf(pack)[id].name)} ×${n}`, on, mode.kind === 'item' && mode.item === id);
         }),
       ...(curMods().spirit.on
         ? spiritsOf(pack, srpgOf(s).officerOf[u.id] ?? u.id, srpgOf(s).classes[u.id]).map((id) =>
-            btn(`spirit:${id}`, `精神・${SPIRITS[id].name}（剩 ${srpgOf(s).spiritLeft[u.id] ?? 0}）`, B().rules.canAct!(s, u, 'spirit', undefined, { spirit: id })),
+            btn(`spirit:${id}`, `${btnIc(id, SPIRITS[id].name)}精神・${SPIRITS[id].name}（剩 ${srpgOf(s).spiritLeft[u.id] ?? 0}）`, B().rules.canAct!(s, u, 'spirit', undefined, { spirit: id })),
           )
         : []),
       btn('wait', '待機 W', true),
@@ -796,7 +1025,21 @@ function flushScript(then?: () => void) {
 }
 
 function act(cmd: Command) {
+  if (cmd.kind === 'act' && 'unitId' in cmd && 'target' in cmd && cmd.target) {
+    const actor = B().engine.unit(cmd.unitId);
+    const tgtUnit = B().engine.unit(String(cmd.target));
+    const tgtPos = tgtUnit ? parseHexKey(tgtUnit.pos) : /^-?\d+,-?\d+$/.test(String(cmd.target)) ? parseHexKey(String(cmd.target)) : null;
+    if (actor && tgtPos) {
+      const a = toScreen(parseHexKey(actor.pos));
+      const b = toScreen(tgtPos);
+      if (a.x !== b.x || a.y !== b.y) unitFacing.set(actor.id, dirFromDelta(b.x - a.x, b.y - a.y));
+    }
+  }
   const r = B().engine.dispatch(cmd);
+  if (r.ok) {
+    const sfx = sfxForAction(cmd as { kind?: string; action?: string; data?: Record<string, unknown> });
+    if (sfx) playTacticalSfx(sfx);
+  }
   const done = r.ok && cmd.kind !== 'move' && cmd.kind !== 'undoMove' && !(cmd.kind === 'act' && cmd.action === 'spirit');
   if (done) {
     selected = null;
@@ -828,7 +1071,9 @@ function pointer(e: MouseEvent) {
 }
 
 canvas.addEventListener('mousemove', (e) => {
-  hover = pointer(e);
+  const next = pointer(e);
+  if (hover && next.q === hover.q && next.r === hover.r) return;
+  hover = next;
   draw();
 });
 canvas.addEventListener('mouseleave', () => {
@@ -857,13 +1102,8 @@ for (const ev of ['pointerup', 'pointercancel'] as const)
     if (pressTimer) clearTimeout(pressTimer);
     pressTimer = null;
   });
-canvas.addEventListener('click', (e) => {
-  if (longPressed) {
-    longPressed = false;
-    return;
-  }
+function handleHexClick(h: Hex) {
   if (!battle || busy || !$('#talk').hidden) return;
-  const h = pointer(e);
   const s = S();
   const k = hexKey(h);
   const clicked = s.units.find((o) => isActive(o) && o.pos === k);
@@ -877,9 +1117,20 @@ canvas.addEventListener('click', (e) => {
       if (mode.kind === 'gate') return void act({ kind: 'act', unitId: u.id, action: 'gate', target: k });
       if (mode.kind === 'item' && clicked) return void act({ kind: 'act', unitId: u.id, action: 'item', target: clicked.id, data: { item: mode.item } });
     }
-    if (s.pendingMove?.unitId !== u.id && !clicked && B().engine.dispatch({ kind: 'move', unitId: u.id, to: k }).ok) {
-      mode = { kind: 'attack' };
-      return draw();
+    if (s.pendingMove?.unitId !== u.id && !clicked) {
+      const fromKey = u.pos;
+      const fromPx = toScreen(parseHexKey(fromKey));
+      if (B().engine.dispatch({ kind: 'move', unitId: u.id, to: k }).ok) {
+        const toPx = toScreen(h);
+        if (toPx.x !== fromPx.x || toPx.y !== fromPx.y) {
+          unitFacing.set(u.id, dirFromDelta(toPx.x - fromPx.x, toPx.y - fromPx.y));
+          walkAnim = { unitId: u.id, fromKey, toKey: k, from: fromPx, to: toPx, start: performance.now(), dur: 260 };
+          ensureAnimLoop();
+        }
+        playTacticalSfx('move');
+        mode = { kind: 'attack' };
+        return draw();
+      }
     }
   }
   if (clicked && canControl(clicked) && (!s.pendingMove || s.pendingMove.unitId === clicked.id)) {
@@ -887,6 +1138,14 @@ canvas.addEventListener('click', (e) => {
     mode = { kind: 'attack' };
   }
   draw();
+}
+
+canvas.addEventListener('click', (e) => {
+  if (longPressed) {
+    longPressed = false;
+    return;
+  }
+  handleHexClick(pointer(e));
 });
 
 function undoOrCancel() {
@@ -1033,9 +1292,11 @@ function openDuel(a: FieldUnit, b: FieldUnit) {
   const render = () => {
     const bar = (hp: number, max: number) => `<div class="bar"><span style="width:${(100 * hp) / max}%"></span></div>`;
     const r = session.result;
-    duelBox.innerHTML = `<div class="duel-card"><h2>一騎討</h2>
-      <div class="duelists"><div><b>${esc(a.name)}</b>（武 ${a.stats.war}）${bar(session.hpA, session.maxA)}${session.hpA} / ${session.maxA}</div>
-      <div><b>${esc(b.name)}</b>（武 ${b.stats.war}）${bar(session.hpB, session.maxB)}${session.hpB} / ${session.maxB}</div></div>
+    const faceA = portraitUrl(pack.officers[srpgOf(S()).officerOf[a.id] ?? a.officerId]);
+    const faceB = portraitUrl(pack.officers[srpgOf(S()).officerOf[b.id] ?? b.officerId]);
+    duelBox.innerHTML = `<div class="duel-card" style="background-image:linear-gradient(rgba(20,22,28,0.68),rgba(20,22,28,0.88)),url('${bgUrl('duel_bg')}');background-size:cover;background-position:center"><h2>一騎討</h2>
+      <div class="duelists" style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><div style="display:flex;gap:8px;align-items:center">${faceA ? `<img src="${faceA}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:6px;border:1px solid #6a5a38" onerror="this.remove()">` : ''}<div style="flex:1"><b>${esc(a.name)}</b>（武 ${a.stats.war}）${bar(session.hpA, session.maxA)}${session.hpA} / ${session.maxA}</div></div>
+      <div style="display:flex;gap:8px;align-items:center">${faceB ? `<img src="${faceB}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:6px;border:1px solid #6a5a38" onerror="this.remove()">` : ''}<div style="flex:1"><b>${esc(b.name)}</b>（武 ${b.stats.war}）${bar(session.hpB, session.maxB)}${session.hpB} / ${session.maxB}</div></div></div>
       <ol class="rounds">${session.rounds.map((x) => `<li>${esc(x.text)}</li>`).join('')}</ol>
       ${
         !session.accepted
@@ -1090,6 +1351,13 @@ window.addEventListener('keydown', (e) => {
     showDanger = !showDanger;
     draw();
   }
+});
+$('#btn-3d').addEventListener('click', toggle3d);
+$('#sel-grid').addEventListener('change', (e) => {
+  hd2d?.setGridShape((e.target as HTMLSelectElement).value as GridShape);
+});
+$('#chk-dof').addEventListener('change', (e) => {
+  hd2d?.setDofEnabled((e.target as HTMLInputElement).checked);
 });
 $('#btn-end').addEventListener('click', endTurn);
 $('#btn-danger').addEventListener('click', () => {
