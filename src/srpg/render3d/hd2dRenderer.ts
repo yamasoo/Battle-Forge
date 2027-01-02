@@ -2,13 +2,13 @@
  * Three.js HD-2D Diorama Renderer for Battle-Forge SRPG.
  * Combines 3D elevated terrain blocks (hex or square), crisp NearestFilter pixel-art
  * billboard sprites with Normal Map dynamic lighting, real-time 3D shadows, weather
- * particles, flickering fire lights, and Tilt-Shift Depth of Field + Bloom post-processing.
+ * particles, flickering fire lights, rim light, and post-processing: ambient occlusion, sun
+ * shafts, distance haze, bloom, tilt-shift depth of field and ACES tone mapping.
  */
 import { type Hex } from '@battle-forge/hexgrid';
 import type { FieldUnit, Weather } from '@battle-forge/rtk-rules';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -19,6 +19,7 @@ import {
   terrainPbrFor,
   unitSpriteUrl,
 } from '../../shared/assets.ts';
+import { AtmospherePass, type RimUniforms, addRimLight } from './atmospherePass.ts';
 import { type GridGeometryAdapter, type GridShape, createGridAdapter, terrainElevation } from './gridAdapter.ts';
 
 export interface Hd2dRenderInput {
@@ -152,6 +153,23 @@ function makeGlyphTexture(glyph: string, bg: string): THREE.CanvasTexture {
   return tex;
 }
 
+/** Soft round shadow that pins a billboard to the ground. */
+function makeContactShadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(8,6,16,0.85)');
+  grad.addColorStop(0.45, 'rgba(8,6,16,0.5)');
+  grad.addColorStop(1, 'rgba(8,6,16,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 interface UnitVisual {
   group: THREE.Group;
   billboard: THREE.Mesh;
@@ -172,6 +190,7 @@ export class Hd2dViewport {
   private composer: EffectComposer;
   private bokeh: BokehPass;
   private bloom: UnrealBloomPass;
+  private atmosphere: AtmospherePass;
   private adapter: GridGeometryAdapter;
 
   private sun: THREE.DirectionalLight;
@@ -190,13 +209,18 @@ export class Hd2dViewport {
   private texCache = new Map<string, THREE.Texture>();
   private terrainTexCache = new Map<string, THREE.Texture>();
   private treeTex = makePixelTreeTexture();
+  private contactGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  private contactMat = new THREE.MeshBasicMaterial({ map: makeContactShadowTexture(), transparent: true, depthWrite: false });
+  private rim: RimUniforms = { uRimColor: { value: new THREE.Color() }, uRimDir: { value: new THREE.Vector2(1, 1) } };
+  private rimBase = new THREE.Color('#ffe2b0');
+  private distanceFog = new THREE.FogExp2('#1c2230', 0.015);
   private texLoader = new THREE.TextureLoader();
 
   private camTarget = new THREE.Vector3(0, 0.5, 0);
   private camYaw = 0; // radians around Y (0 = looking -Z, classic front-facing JRPG)
   private camPitch = 0.72; // ~41 deg downward tilt
   private camDist = 18;
-  private dofEnabled = true;
+  private effectsEnabled = true;
 
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -228,7 +252,6 @@ export class Hd2dViewport {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#181c26');
-    this.scene.fog = new THREE.FogExp2('#1c2230', 0.015);
 
     // Narrow 30° FOV creates the signature HD-2D tabletop miniature diorama look
     this.camera = new THREE.PerspectiveCamera(30, width / height, 0.5, 160);
@@ -258,9 +281,10 @@ export class Hd2dViewport {
 
     this.scene.add(this.terrainGroup, this.propGroup, this.overlayGroup, this.unitGroup);
 
-    // Post-processing: Bloom + Tilt-Shift Depth of Field (BokehPass)
+    // Post-processing: ambient occlusion + sun shafts + haze, bloom, tilt-shift depth of field, ACES output
     this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.atmosphere = new AtmospherePass(this.scene, this.camera);
+    this.composer.addPass(this.atmosphere);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.28, 0.45, 0.85);
     this.composer.addPass(this.bloom);
     this.bokeh = new BokehPass(this.scene, this.camera, {
@@ -272,6 +296,7 @@ export class Hd2dViewport {
     // The passes above work in linear light; tone mapping and sRGB conversion happen only here.
     this.composer.addPass(new OutputPass());
 
+    this.setEffectsEnabled(true);
     this.bindEvents();
     this.startLoop();
   }
@@ -288,8 +313,35 @@ export class Hd2dViewport {
   }
 
   setDofEnabled(on: boolean): void {
-    this.dofEnabled = on;
     this.bokeh.enabled = on;
+  }
+
+  /** Ambient occlusion, contact shadows, sun shafts, haze, rim light and the stronger bloom; off = the plain look. */
+  setEffectsEnabled(on: boolean): void {
+    this.effectsEnabled = on;
+    this.atmosphere.enabledEffects = on;
+    this.contactMat.visible = on;
+    this.scene.fog = on ? null : this.distanceFog;
+    this.bloom.strength = on ? 0.32 : 0.28;
+    this.bloom.radius = on ? 0.55 : 0.45;
+    this.bloom.threshold = on ? 0.72 : 0.85;
+    this.updateRim();
+    if (this.lastInput) this.sync(this.lastInput);
+  }
+
+  private updateRim(): void {
+    this.rim.uRimColor.value.copy(this.rimBase).multiplyScalar(this.effectsEnabled ? 1 : 0);
+    const x = this.sun.position.x - this.sun.target.position.x;
+    const z = this.sun.position.z - this.sun.target.position.z;
+    const side = (x * Math.cos(this.camYaw) - z * Math.sin(this.camYaw)) / (Math.hypot(x, z) || 1);
+    this.rim.uRimDir.value.set(side, 1);
+  }
+
+  private addContactShadow(parent: THREE.Object3D, x: number, y: number, z: number, width: number): void {
+    const m = new THREE.Mesh(this.contactGeo, this.contactMat);
+    m.position.set(x, y, z);
+    m.scale.set(width, 1, width * 0.7);
+    parent.add(m);
   }
 
   resize(width: number, height: number): void {
@@ -310,6 +362,8 @@ export class Hd2dViewport {
     this.camera.lookAt(this.camTarget);
     const u = this.bokeh.uniforms as Record<string, { value: number }>;
     if (u.focus) u.focus.value = this.camDist;
+    this.atmosphere.focus = this.camDist;
+    this.updateRim();
   }
 
   private loadPixelTexture(url: string, isNormal = false): THREE.Texture {
@@ -354,6 +408,8 @@ export class Hd2dViewport {
     this.propGroup.clear();
     this.tileMeshes.clear();
 
+    const treeMat = new THREE.MeshStandardMaterial({ map: this.treeTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9 });
+    addRimLight(treeMat, this.rim, 0.45);
     const matByTerrain = new Map<string, THREE.MeshStandardMaterial>();
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
 
@@ -382,12 +438,6 @@ export class Hd2dViewport {
 
       // Add billboard pixel trees on forest tiles for lush HD-2D diorama depth
       if (item.terrainId === 'forest') {
-        const treeMat = new THREE.MeshStandardMaterial({
-          map: this.treeTex,
-          alphaTest: 0.5,
-          side: THREE.DoubleSide,
-          roughness: 0.9,
-        });
         for (const [ox, oz, s] of [[-0.36, -0.22, 0.95], [0.34, -0.18, 0.85]]) {
           const tree = new THREE.Mesh(new THREE.PlaneGeometry(0.9 * s, 1.2 * s), treeMat);
           tree.position.set(pos.x + ox, h + 0.6 * s, pos.z + oz);
@@ -395,6 +445,7 @@ export class Hd2dViewport {
           tree.receiveShadow = true;
           tree.userData.isBillboard = true;
           this.propGroup.add(tree);
+          this.addContactShadow(this.propGroup, tree.position.x, h + 0.01, tree.position.z, 0.8 * s);
         }
       }
     }
@@ -407,6 +458,8 @@ export class Hd2dViewport {
       this.camTarget.set(cx, 0.5, cz);
       this.camDist = Math.min(50, Math.max(12, span * 1.5)); // far enough to show the whole map at the default pitch
       this.sun.target.position.set(cx, 0, cz);
+      this.atmosphere.center.set(cx, 0, cz);
+      this.atmosphere.halfMap.set((maxX - minX) / 2 + 1, (maxZ - minZ) / 2 + 1);
       this.sun.position.set(cx + 14, 24, cz + 16);
       this.updateCamera();
     }
@@ -415,9 +468,10 @@ export class Hd2dViewport {
   private rebuildOverlays(input: Hd2dRenderInput): void {
     this.overlayGroup.clear();
     const ovGeo = this.adapter.createOverlayGeometry();
-    const addLayer = (keys: Set<string>, color: number, opacity: number, yOff: number) => {
+    const addLayer = (keys: Set<string>, color: number, opacity: number, yOff: number, glow = 1) => {
       if (!keys.size) return;
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+      mat.color.multiplyScalar(glow);
       for (const k of keys) {
         const t = this.tileMeshes.get(k);
         if (!t) continue;
@@ -430,7 +484,7 @@ export class Hd2dViewport {
     addLayer(input.targetHexes, input.targetColor, 0.52, 0.022);
     addLayer(input.dangerHexes, 0xe11d48, 0.25, 0.012);
     addLayer(input.villageHexes, 0xfbbf24, 0.35, 0.018);
-    addLayer(input.fireHexes, 0xff6b1a, 0.55, 0.025);
+    addLayer(input.fireHexes, 0xff6b1a, 0.55, 0.025, this.effectsEnabled ? 2.2 : 1); // brighter than white, so bloom picks it up
 
     if (input.hoverKey && this.tileMeshes.has(input.hoverKey)) {
       const t = this.tileMeshes.get(input.hoverKey)!;
@@ -457,6 +511,10 @@ export class Hd2dViewport {
   private applyWeather(weather: Weather): void {
     if (weather === 'rain') {
       this.scene.background = new THREE.Color('#141c28');
+      this.atmosphere.hazeColor.set('#3f5068');
+      this.atmosphere.haze = 0.85;
+      this.atmosphere.shafts = 0;
+      this.rimBase.set('#7f9cc4');
       this.sun.color.set('#9bb8e0');
       this.sun.intensity = 1.15;
       this.hemi.intensity = 0.55;
@@ -470,23 +528,32 @@ export class Hd2dViewport {
         }
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        this.rainPoints = new THREE.Points(geo, new THREE.PointsMaterial({ color: '#b5d3ff', size: 0.14, transparent: true, opacity: 0.65 }));
+        this.rainPoints = new THREE.Points(geo, new THREE.PointsMaterial({ color: '#b5d3ff', size: 0.14, transparent: true, opacity: 0.65, depthWrite: false }));
         this.scene.add(this.rainPoints);
       }
       this.rainPoints.visible = true;
     } else if (weather === 'cloudy') {
       this.scene.background = new THREE.Color('#1c222e');
+      this.atmosphere.hazeColor.set('#566377');
+      this.atmosphere.haze = 0.78;
+      this.atmosphere.shafts = 0.04;
+      this.rimBase.set('#b4c0d0');
       this.sun.color.set('#d8e2f0');
       this.sun.intensity = 1.45;
       this.hemi.intensity = 0.68;
       if (this.rainPoints) this.rainPoints.visible = false;
     } else {
       this.scene.background = new THREE.Color('#1c2130');
+      this.atmosphere.hazeColor.set('#4c5d80');
+      this.atmosphere.haze = 0.65;
+      this.atmosphere.shafts = 0.1;
+      this.rimBase.set('#ffe2b0');
       this.sun.color.set('#fff1d0');
       this.sun.intensity = 2.05;
       this.hemi.intensity = 0.76;
       if (this.rainPoints) this.rainPoints.visible = false;
     }
+    this.updateRim();
   }
 
   sync(input: Hd2dRenderInput): void {
@@ -600,6 +667,8 @@ export class Hd2dViewport {
       metalness: 0.08,
     });
 
+    addRimLight(mat, this.rim, 1.2);
+
     const aspect = animSpec ? animSpec.cell[0] / animSpec.cell[1] : 1;
     const h = animSpec ? 1.85 : 1.35;
     const w = h * aspect;
@@ -609,6 +678,7 @@ export class Hd2dViewport {
     billboard.castShadow = true;
     billboard.receiveShadow = true;
     group.add(billboard);
+    this.addContactShadow(group, 0, 0.02, 0, 1.15);
 
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.55, 0.72, 24),
@@ -689,8 +759,7 @@ export class Hd2dViewport {
     const step = (now: number) => {
       this.raf = requestAnimationFrame(step);
       this.animateFrame(now);
-      if (this.dofEnabled) this.composer.render();
-      else this.renderer.render(this.scene, this.camera);
+      this.composer.render();
     };
     this.raf = requestAnimationFrame(step);
   }
@@ -757,6 +826,8 @@ export class Hd2dViewport {
 
   dispose(): void {
     cancelAnimationFrame(this.raf);
+    this.atmosphere.dispose();
+    this.composer.dispose();
     this.renderer.dispose();
   }
 }

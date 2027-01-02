@@ -905,6 +905,7 @@ function toggle3d() {
   host.hidden = !use3d;
   $('#sel-grid').hidden = !use3d;
   $('#lbl-dof').hidden = !use3d;
+  $('#lbl-fx').hidden = !use3d;
   $('#hint-3d').hidden = !use3d;
   $('#btn-3d').classList.toggle('on', use3d);
   $('#btn-3d').textContent = use3d ? '🗺 切回 2D 沙盤' : '✨ HD-2D 3D 模式';
@@ -1358,6 +1359,9 @@ $('#sel-grid').addEventListener('change', (e) => {
 });
 $('#chk-dof').addEventListener('change', (e) => {
   hd2d?.setDofEnabled((e.target as HTMLInputElement).checked);
+});
+$('#chk-fx').addEventListener('change', (e) => {
+  hd2d?.setEffectsEnabled((e.target as HTMLInputElement).checked);
 });
 $('#btn-end').addEventListener('click', endTurn);
 $('#btn-danger').addEventListener('click', () => {
