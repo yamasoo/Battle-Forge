@@ -13,6 +13,12 @@ class ExportPackRequest(BaseModel):
     filename: str | None = None
 
 
+class ExportGameRequest(BaseModel):
+    kind: str
+    bundle: dict[str, Any]
+    filename: str | None = None
+
+
 class ServiceEndpointsRequest(BaseModel):
     portalUrl: str | None = None
     nsUrl: str | None = None

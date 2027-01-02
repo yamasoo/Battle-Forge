@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yamasoo/Battle-Forge/packages/hexgrid/schema/hex-terrain.schema.json",
+  "title": "HexTerrainSpec",
+  "description": "One terrain type on a hex map. Move cost missing or >= 99 means the tile cannot be entered by that move type.",
+  "type": "object",
+  "required": ["id", "name", "moveCost"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string" },
+    "moveCost": {
+      "type": "object",
+      "description": "Cost to enter per move type, e.g. { \"foot\": 2, \"cavalry\": 3 }.",
+      "additionalProperties": { "type": "number", "minimum": 0 }
+    },
+    "defenseBonus": { "type": "number", "minimum": 0, "maximum": 1, "description": "Fraction of damage removed (0.2 = 20%)." },
+    "avoid": { "type": "number", "description": "Flat hit-rate penalty for attackers." },
+    "blocksSight": { "type": "boolean" },
+    "burnable": { "type": "boolean", "description": "Fire tactics can be placed and spread here." },
+    "water": { "type": "boolean" },
+    "heal": { "type": "number", "minimum": 0, "description": "Troops restored per turn while standing here." }
+  }
+}

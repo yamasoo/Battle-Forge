@@ -10,7 +10,7 @@ import type { DataPack, DomainId } from '../types';
 import { clearChildren, h } from '../ui/dom';
 import { installApiTimeouts } from './apiTimeout';
 import { initIdbStorage, setStorageErrorHandler, type StorageInitResult } from '../app/storageInit';
-import { setStudioStorage } from './storageBackend';
+import { getStudioStorage, setStudioStorage } from './storageBackend';
 import { renderCampaignsEditor } from './editors/campaignsEditor';
 import { renderCommandersEditor } from './editors/commandersEditor';
 import { renderDeploymentEditor } from './editors/deploymentEditor';
@@ -65,6 +65,28 @@ import './studio.css';
 import { createThemePickerButton } from './themes';
 import { createUpdateBadgeButton } from './updateCheck';
 
+/** Works made in 群雄劇本工坊 / 戰棋工坊 (same storage, their own keys), for the project picker. */
+function workshopProjects(kind: 'rtk' | 'srpg'): Array<{ id: string; name: string }> {
+  try {
+    const raw = JSON.parse(getStudioStorage()?.getItem(`bf.${kind}.projects.index.v1`) ?? '[]') as Array<{ id: string; name: string; updatedAt?: string }>;
+    return Array.isArray(raw) ? [...raw].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Picker / new-project values that open another workshop: ws:<rtk|srpg>:<id|new|demo>. */
+function workshopHref(value: string, name = ''): string | null {
+  const m = /^ws:(rtk|srpg):(.+)$/.exec(value);
+  if (!m) return null;
+  const [, kind, what] = m;
+  if (kind === 'srpg' && what === 'demo') return './srpg.html';
+  if (kind === 'rtk' && what === 'demo') return './campaignlab.html';
+  const page = kind === 'rtk' ? './rtk-studio.html' : './srpg-studio.html';
+  if (what === 'new') return `${page}?new=1${name.trim() ? `&name=${encodeURIComponent(name.trim())}` : ''}`;
+  return `${page}?project=${encodeURIComponent(what)}`;
+}
+
 function studioToast(msg: string): void {
   const el = h('div', { className: 'studio-toast' }, msg);
   document.body.appendChild(el);
@@ -112,6 +134,18 @@ function bootstrapStudio(): void {
     'aria-label': '切換獨立專案',
     onChange: (e: Event) => {
       const nextId = (e.target as HTMLSelectElement).value;
+      // 群雄劇本 and 戰棋 works live in their own workshops: open them there.
+      const ws = workshopHref(nextId);
+      if (ws) {
+        (e.target as HTMLSelectElement).value = activeProjectId;
+        window.location.href = ws;
+        return;
+      }
+      if (nextId === 'new:tactical' || nextId === 'new:strategic') {
+        (e.target as HTMLSelectElement).value = activeProjectId;
+        openNewProjectForm(nextId === 'new:tactical' ? 'space_opera_land' : 'strategic_three_kingdoms');
+        return;
+      }
       activeProjectId = nextId;
       saveActiveProjectId(activeProjectId);
       pack = loadProjectPack(activeProjectId);
@@ -142,7 +176,7 @@ function bootstrapStudio(): void {
     const tacticalProjects = projects.filter((p) => p.projectKind !== 'strategic');
     const strategicProjects = projects.filter((p) => p.projectKind === 'strategic');
 
-    const tacGroup = h('optgroup', { label: '🎯 戰術戰役專案' });
+    const tacGroup = h('optgroup', { label: '🎯 戰術戰役' });
     for (const p of tacticalProjects) {
       const prefix = p.builtIn ? '[內建] ' : '★ ';
       tacGroup.appendChild(
@@ -153,7 +187,7 @@ function bootstrapStudio(): void {
         ),
       );
     }
-    const stratGroup = h('optgroup', { label: '🗺️ 大戰略專案' });
+    const stratGroup = h('optgroup', { label: '🗺️ 大戰略' });
     for (const p of strategicProjects) {
       const prefix = p.builtIn ? '[內建] ' : '★ ';
       const detail = p.regionCount ? `${p.regionCount} 領地・${p.scenarioCount} 劇本` : `${p.scenarioCount} 劇本`;
@@ -165,7 +199,19 @@ function bootstrapStudio(): void {
         ),
       );
     }
-    domainSelect.append(tacGroup, stratGroup);
+    // Every group ends the same way: ＋ 新增 (and ▶ 試玩 for the lines whose demo is a game page).
+    tacGroup.appendChild(h('option', { value: 'new:tactical' }, '＋ 新增戰術戰役…'));
+    stratGroup.appendChild(h('option', { value: 'new:strategic' }, '＋ 新增大戰略…'));
+    // 群雄劇本 and 戰棋 works open in their own workshop page (↗).
+    const rtkGroup = h('optgroup', { label: '🏯 群雄劇本' });
+    for (const m of workshopProjects('rtk')) rtkGroup.appendChild(h('option', { value: `ws:rtk:${m.id}` }, `★ ${m.name} ↗`));
+    rtkGroup.appendChild(h('option', { value: 'ws:rtk:new' }, '＋ 新增群雄劇本 ↗'));
+    rtkGroup.appendChild(h('option', { value: 'ws:rtk:demo' }, '▶ 試玩：194 群雄割據 ↗'));
+    const srpgGroup = h('optgroup', { label: '⚔ 戰棋' });
+    for (const m of workshopProjects('srpg')) srpgGroup.appendChild(h('option', { value: `ws:srpg:${m.id}` }, `★ ${m.name} ↗`));
+    srpgGroup.appendChild(h('option', { value: 'ws:srpg:new' }, '＋ 新增戰棋作品 ↗'));
+    srpgGroup.appendChild(h('option', { value: 'ws:srpg:demo' }, '▶ 試玩：桃園英傑傳 ↗'));
+    domainSelect.append(tacGroup, stratGroup, rtkGroup, srpgGroup);
     domainSelect.value = activeProjectId;
 
     clearChildren(projectActionsRow);
@@ -233,6 +279,16 @@ function bootstrapStudio(): void {
     }
   };
 
+  /** Open the 新增專案 form with a starting template picked (from the picker's ＋ 新增 entries). */
+  const openNewProjectForm = (preset: NewProjectPreset) => {
+    newProjFormOpen = true;
+    newProjFormBox.style.display = 'block';
+    newProjPreset = preset;
+    const sel = newProjFormBox.querySelector<HTMLSelectElement>('select[data-role="new-preset"]');
+    if (sel) sel.value = preset;
+    newProjFormBox.querySelector<HTMLInputElement>('input')?.focus();
+  };
+
   newProjFormBox.append(
     h(
       'div',
@@ -252,6 +308,7 @@ function bootstrapStudio(): void {
         'select',
         {
           className: 'select',
+          'data-role': 'new-preset',
           onChange: (e: Event) => (newProjPreset = (e.target as HTMLSelectElement).value as NewProjectPreset),
         },
         h(
@@ -271,6 +328,12 @@ function bootstrapStudio(): void {
         ),
         h(
           'optgroup',
+          { label: '🏯 群雄劇本・⚔ 戰棋（各自的工坊）' },
+          h('option', { value: 'ws:rtk:new' }, '群雄劇本 ↗'),
+          h('option', { value: 'ws:srpg:new' }, '戰棋作品 ↗'),
+        ),
+        h(
+          'optgroup',
           { label: '其他' },
           h('option', { value: 'clone_current' }, '複製目前開啟的專案'),
         ),
@@ -284,6 +347,11 @@ function bootstrapStudio(): void {
         {
           className: 'btn btn-primary btn-sm',
           onClick: () => {
+            const ws = workshopHref(newProjPreset, newProjName);
+            if (ws) {
+              window.location.href = ws;
+              return;
+            }
             let created: ReturnType<typeof createStudioProject>;
             try {
               created = createStudioProject({
@@ -506,7 +574,14 @@ function bootstrapStudio(): void {
 
   const shell = mountStudioShell({
     root,
-    navHead: h('div', { className: 'field' }, h('label', null, '獨立專案管理'), domainSelect, projectActionsRow, newProjFormBox),
+    navHead: h(
+      'div',
+      { className: 'field' },
+      h('label', null, '獨立專案管理'),
+      domainSelect,
+      projectActionsRow,
+      newProjFormBox,
+    ),
     navGroups,
     navFoot,
     topRight: h(

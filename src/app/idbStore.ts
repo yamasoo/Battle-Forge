@@ -184,6 +184,25 @@ export async function requestPersistentStorage(): Promise<boolean> {
   }
 }
 
+/** One-shot write of a single key; rejects when the browser refuses it (e.g. the disk is full). */
+export async function writeIdbKey(key: string, value: string, opts: IdbStorageOptions = {}): Promise<void> {
+  const factory = opts.factory ?? (typeof indexedDB !== 'undefined' ? indexedDB : undefined);
+  if (!factory) throw new Error('IndexedDB is not available');
+  const storeName = opts.storeName ?? 'kv';
+  const req = factory.open(opts.dbName ?? 'battle-forge-studio', 1);
+  req.onupgradeneeded = () => {
+    if (!req.result.objectStoreNames.contains(storeName)) req.result.createObjectStore(storeName);
+  };
+  const db = await promisify(req);
+  try {
+    const tx = db.transaction(storeName, 'readwrite');
+    tx.objectStore(storeName).put(value, key);
+    await txDone(tx);
+  } finally {
+    db.close();
+  }
+}
+
 /** One-shot read of a single key, for the Runtime preview (no cache kept). */
 export async function readIdbKey(key: string, opts: IdbStorageOptions = {}): Promise<string | null> {
   const factory = opts.factory ?? (typeof indexedDB !== 'undefined' ? indexedDB : undefined);

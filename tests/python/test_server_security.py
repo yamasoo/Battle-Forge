@@ -222,6 +222,67 @@ def test_single_html_title_is_escaped(tmp_path, monkeypatch):
     assert "&lt;/title&gt;" in html
 
 
+def _game_dist(tmp_path, monkeypatch):
+    dist = _minimal_dist(tmp_path, monkeypatch)
+    a = dist / "assets"
+    (a / "base-1.js").write_text("export const base = 1;", encoding="utf-8")
+    (a / "mid-2.js").write_text('import{base}from"./base-1.js";export const mid = base + 1;', encoding="utf-8")
+    (a / "srpg-3.js").write_text('import{mid}from"./mid-2.js";import{base}from"./base-1.js";console.log(mid, base, "</script>");', encoding="utf-8")
+    (dist / "srpg.html").write_text(
+        '<html><head><title>x</title>'
+        '<script type="module" crossorigin src="./assets/srpg-3.js"></script>'
+        '<link rel="modulepreload" crossorigin href="./assets/base-1.js">'
+        '<link rel="modulepreload" crossorigin href="./assets/mid-2.js">'
+        "</head><body></body></html>",
+        encoding="utf-8",
+    )
+    return dist
+
+
+def test_game_html_inlines_chunks_that_import_each_other(tmp_path, monkeypatch):
+    _game_dist(tmp_path, monkeypatch)
+    html = exporting.build_game_html("srpg", {"name": "桃園</title>", "content": {}})
+    assert "./assets/" not in html
+    assert "window.__BF_EMBEDDED_GAME__" in html and '"kind": "srpg"' in html
+    # The mid chunk's own import of base was rewritten before mid itself was encoded.
+    mid_b64 = base64.b64encode(
+        ('import{base}from"' + "data:text/javascript;base64," + base64.b64encode(b"export const base = 1;").decode() + '";export const mid = base + 1;').encode()
+    ).decode()
+    assert mid_b64 in html
+    assert "<\\/script>" in html
+    assert "&lt;/title&gt;" in html
+
+
+def test_game_html_rejects_unknown_kind_and_missing_page(tmp_path, monkeypatch):
+    _game_dist(tmp_path, monkeypatch)
+    with pytest.raises(HTTPException) as e:
+        exporting.build_game_html("chess", {"name": "x"})
+    assert e.value.status_code == 400
+    with pytest.raises(HTTPException) as e:
+        exporting.build_game_html("rtk", {"name": "x"})
+    assert e.value.status_code == 503
+
+
+def test_game_html_embeds_shared_library_files_anywhere(tmp_path, monkeypatch):
+    _game_dist(tmp_path, monkeypatch)
+    shared = tmp_path / "shared"
+    (shared / "portraits").mkdir(parents=True)
+    (shared / "portraits" / "liu.png").write_bytes(b"\x89PNG\r\n\x1a\nFACE")
+    monkeypatch.setattr(studio_server.cfg, "SHARED_ASSETS_DIR", shared)
+    bundle = {
+        "name": "x",
+        "content": {"officers": {"liu": {"portraitAssetId": "./api/shared-assets/file?path=portraits%2Fliu.png"}}},
+        "bgm": {"battle": "./api/shared-assets/file?path=missing.mp3"},
+    }
+    html = exporting.build_game_html("srpg", bundle)
+    assert "portraits%2Fliu.png" not in html
+    assert "data:image/png;base64," in html
+    # A file that is gone stays as it was (the game just falls back to a disc / silence).
+    assert "missing.mp3" in html
+    # Traversal outside the shared folder is never read.
+    assert exporting._inline_local_uri("./api/shared-assets/file?path=..%2F..%2Fetc%2Fpasswd") is None
+
+
 def test_portable_zip_copies_only_referenced_builtin_assets(tmp_path, monkeypatch):
     _minimal_dist(tmp_path, monkeypatch)
     data = studio_server.build_portable_folder_zip(_pack())

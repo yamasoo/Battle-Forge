@@ -7,12 +7,24 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "sim:rtk194": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/rtk194-balance.sim.ts",
+    "sim:srpg": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/srpg-demo.sim.ts",
+    "sim:matchup": "vitest run -c vitest.sim.config.ts --silent=false tests/sim/matchup.sim.ts"
   },
   "devDependencies": {
+    "@types/three": "^0.188.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "fake-indexeddb": "^6.2.9",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^5.1.2"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "three": "^0.188.0"
   }
 }

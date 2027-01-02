@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Hex Lab · 三國野戰試玩</title>
+    <style>
+      body { margin: 0; background: #1e1f24; color: #e9e6dc; font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; }
+      header { padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; border-bottom: 1px solid #33353d; }
+      header h1 { font-size: 18px; margin: 0; }
+      #status { color: #ffd24a; font-weight: 600; }
+      #hud { color: #c9c5b8; font-size: 14px; }
+      select { background: #2a2c33; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 6px; padding: 4px 8px; font: inherit; }
+      main { padding: 16px 20px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Hex Lab · 三國野戰試玩</h1>
+      <select id="scenario"></select>
+      <div id="status"></div>
+      <div id="hud"></div>
+    </header>
+    <main id="battle"></main>
+    <script type="module" src="./src/rtk/hexlab/main.ts"></script>
+  </body>
+</html>

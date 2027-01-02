@@ -243,3 +243,61 @@ export function slicePortraitDataUri(
     img.src = dataUri;
   });
 }
+
+/** Generic equal-grid slicer (e.g. 4x4 item icons -> 128x128, 2x2 terrain tiles -> 256x256). */
+export function sliceGridDataUri(
+  dataUri: string,
+  gridSize: 2 | 3 | 4,
+  outSize: number,
+  trimRatio: number,
+  labels: string[],
+  prefix = 'tile',
+): Promise<Array<{ label: string; dataUri: string }>> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const cellW = img.naturalWidth / gridSize;
+        const cellH = img.naturalHeight / gridSize;
+        const trimX = cellW * trimRatio;
+        const trimY = cellH * trimRatio;
+        const canvas = document.createElement('canvas');
+        canvas.width = outSize;
+        canvas.height = outSize;
+        const g = canvas.getContext('2d');
+        if (!g) throw new Error('無法建立 Canvas 切圖環境');
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+        const results: Array<{ label: string; dataUri: string }> = [];
+        let idx = 0;
+        for (let r = 0; r < gridSize; r += 1) {
+          for (let c = 0; c < gridSize; c += 1) {
+            g.clearRect(0, 0, outSize, outSize);
+            g.drawImage(
+              img,
+              c * cellW + trimX,
+              r * cellH + trimY,
+              Math.max(1, cellW - trimX * 2),
+              Math.max(1, cellH - trimY * 2),
+              0,
+              0,
+              outSize,
+              outSize,
+            );
+            const rawLabel = labels[idx] || `${prefix}_${String(idx + 1).padStart(2, '0')}`;
+            results.push({
+              label: rawLabel.endsWith('.png') ? rawLabel : `${rawLabel}.png`,
+              dataUri: canvas.toDataURL('image/png'),
+            });
+            idx += 1;
+          }
+        }
+        resolve(results);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('無法載入網格圖進行切塊'));
+    img.src = dataUri;
+  });
+}

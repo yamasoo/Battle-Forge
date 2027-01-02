@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Campaign Lab · 三國內政試玩</title>
+    <style>
+      body { margin: 0; background: #1e1f24; color: #e9e6dc; font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; }
+      header { padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; border-bottom: 1px solid #33353d; }
+      header h1 { font-size: 18px; margin: 0; }
+      #head { color: #ffd24a; font-weight: 600; }
+      header select { background: #2a2c33; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 6px; padding: 4px 8px; font: inherit; min-width: 0; }
+      main { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(360px, 520px); gap: 16px; padding: 16px 20px; align-items: start; }
+      @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+      .card { background: #2a2c33; border-radius: 8px; padding: 12px 14px; font-size: 14px; line-height: 1.6; }
+      .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+      #map svg { width: 100%; height: auto; max-height: 640px; display: block; }
+      #map .links line { stroke: #55565c; stroke-width: 0.45; }
+      #map .node { cursor: pointer; }
+      #map text { font-size: 2.6px; fill: #e9e6dc; }
+      #map text.left { font-size: 2.4px; fill: #fff; font-weight: 700; }
+      .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 13px; margin-top: 6px; }
+      .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+      h2 { font-size: 17px; margin: 0 0 8px; }
+      h2 small { font-size: 13px; margin-left: 6px; }
+      .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 14px; }
+      .stats div { display: flex; justify-content: space-between; border-bottom: 1px solid #33353d; }
+      .stats span { color: #9a978f; }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td { padding: 3px 4px; text-align: right; border-bottom: 1px solid #33353d; }
+      th:first-child, td:first-child { text-align: left; }
+      td:last-child { color: #9a978f; text-align: left; }
+      tr.acted td { color: #8a877f; }
+      .tabs, .kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+      button { background: #3b3e48; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+      button:hover:not(:disabled) { background: #474a56; }
+      button:disabled { opacity: 0.4; cursor: default; }
+      button.on { border-color: #ffd24a; color: #ffd24a; }
+      form { display: flex; flex-direction: column; gap: 8px; }
+      label { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+      label.check { justify-content: flex-start; display: inline-flex; margin-right: 12px; }
+      select, input { background: #1e1f24; color: #e9e6dc; border: 1px solid #4a4d58; border-radius: 6px; padding: 4px 6px; font: inherit; min-width: 160px; }
+      input[type='checkbox'] { min-width: 0; }
+      fieldset { border: 1px solid #4a4d58; border-radius: 6px; }
+      .msg { color: #ffd24a; }
+      .muted { color: #9a978f; }
+      .big { font-size: 20px; color: #ffd24a; }
+      #log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 260px; overflow: auto; }
+      #log li + li { border-top: 1px solid #33353d; }
+      #battle-layer { position: fixed; inset: 0; background: #1e1f24; overflow: auto; z-index: 20; padding: 12px 20px; }
+      #battle-layer[hidden] { display: none; }
+      .battle-head { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #33353d; font-size: 15px; }
+      #battle-result:empty { display: none; }
+      #save-dialog { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 40; }
+      #save-dialog[hidden] { display: none; }
+      .save-card { background: #2a2c33; border: 1px solid #4a4d58; border-radius: 10px; padding: 16px 20px; width: min(640px, 94vw); font-size: 14px; }
+      .save-card td { padding: 6px 4px; text-align: left; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Campaign Lab · 三國內政試玩</h1>
+      <select id="scenario"></select>
+      <select id="faction"></select>
+      <label class="check" title="變更後會重新開始"><input type="checkbox" id="manual" checked />親自指揮戰鬥</label>
+      <div id="head"></div>
+      <button id="end-month">結束本月</button>
+      <button id="year">快轉一年</button>
+      <button id="save-btn">存檔／讀檔</button>
+      <button id="bgm-btn">♪ 音樂</button>
+      <button id="restart-btn">重新開始</button>
+    </header>
+    <main>
+      <div class="col">
+        <div class="card" id="map"></div>
+        <div class="card"><ul id="log"></ul></div>
+      </div>
+      <div class="col">
+        <div class="card" id="city"></div>
+        <div class="card" id="command"></div>
+        <div class="card" id="officers"></div>
+      </div>
+    </main>
+    <div id="battle-layer" hidden>
+      <div class="battle-head"><div id="battle-title"></div><div id="battle-result"></div></div>
+      <div id="battle-root"></div>
+    </div>
+    <div id="save-dialog" hidden></div>
+    <script type="module" src="./src/rtk/campaignlab/main.ts"></script>
+  </body>
+</html>

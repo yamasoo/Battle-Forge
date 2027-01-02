@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yamasoo/Battle-Forge/packages/turnkit/schema/command.schema.json",
+  "title": "Command",
+  "description": "One entry of a battle's command log. The same seed + initial state + log replays a battle exactly.",
+  "oneOf": [
+    { "type": "object", "required": ["kind", "unitId", "to"], "additionalProperties": false, "properties": { "kind": { "const": "move" }, "unitId": { "type": "string" }, "to": { "type": "string" } } },
+    { "type": "object", "required": ["kind", "unitId"], "additionalProperties": false, "properties": { "kind": { "const": "undoMove" }, "unitId": { "type": "string" } } },
+    {
+      "type": "object",
+      "required": ["kind", "unitId", "action"],
+      "additionalProperties": false,
+      "properties": { "kind": { "const": "act" }, "unitId": { "type": "string" }, "action": { "type": "string" }, "target": { "type": "string" }, "data": {} }
+    },
+    { "type": "object", "required": ["kind", "unitId"], "additionalProperties": false, "properties": { "kind": { "const": "wait" }, "unitId": { "type": "string" } } },
+    { "type": "object", "required": ["kind"], "additionalProperties": false, "properties": { "kind": { "const": "endPhase" } } }
+  ]
+}

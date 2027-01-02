@@ -140,6 +140,51 @@ def _inline_local_as_audio_assets(pack: dict[str, Any], max_bytes: int = 30 * 10
     return cloned
 
 
+def _inline_local_uri(uri: str, max_bytes: int = 30 * 1024 * 1024) -> str | None:
+    """A data: URI for a shared-library file, a local BGM file or an Audio Studio song, else None."""
+    try:
+        parsed = urllib.parse.urlparse(uri)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if uri.startswith("./api/shared-assets/file?"):
+            fp = _resolve_shared_asset_file((qs.get("path") or [""])[0])
+            raw = fp.read_bytes()
+            mime = _detect_shared_mime(raw, fp.name)
+        elif uri.startswith("./api/local-bgm/file?"):
+            fp = _resolve_local_bgm_file((qs.get("path") or [""])[0])
+            raw = fp.read_bytes()
+            mime = _detect_audio_mime(raw, fp.name, None)
+        elif uri.startswith("./api/integrations/as-audio?"):
+            base = (qs.get("base") or [""])[0]
+            path = (qs.get("path") or [""])[0]
+            if not base or not path:
+                return None
+            target = _resolve_as_target_url(base, path)
+            with urllib.request.urlopen(target, timeout=15.0) as resp:
+                raw = resp.read(max_bytes + 1)
+                mime = _detect_audio_mime(raw, target, resp.headers.get("Content-Type"))
+        else:
+            return None
+    except Exception:
+        return None
+    if len(raw) > max_bytes:
+        return None
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def inline_local_strings(obj: Any) -> Any:
+    """Embed every shared-library / local BGM / Audio Studio file a bundle points at (any field)."""
+    cache: dict[str, str] = {}
+
+    def _swap(value: str) -> str:
+        if not value.startswith(("./api/shared-assets/file?", "./api/local-bgm/file?", "./api/integrations/as-audio?")):
+            return value
+        if value not in cache:
+            cache[value] = _inline_local_uri(value) or value
+        return cache[value]
+
+    return _walk_strings(obj, _swap)
+
+
 def _builtin_rel(uri: str) -> str | None:
     """Return `builtin/...` sub-path for a bundled built-in asset URI, else None."""
     clean = uri.split("?", 1)[0].split("#", 1)[0]
@@ -321,16 +366,52 @@ def export_preflight(pack: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
-def build_single_file_html(pack: dict[str, Any]) -> str:
-    """Inline pure-Runtime dist/index.html + CSS + JS chunks + embedded pack into one double-clickable file:// HTML."""
-    index_path = cfg.DIST_DIR / "index.html"
-    if not index_path.is_file():
-        raise HTTPException(status_code=503, detail="dist/index.html not found. Run npm.cmd run build first.")
+def _rewrite_chunk_refs(js_text: str, data_uris: dict[str, str]) -> str:
+    for spec, data_uri in data_uris.items():
+        js_text = js_text.replace(f'"{spec}"', f'"{data_uri}"').replace(f"'{spec}'", f"'{data_uri}'")
+    return js_text
 
-    export_pack = inline_builtin_assets(_inline_local_as_audio_assets(pack))
+
+def _chunk_data_uris(chunk_paths: dict[str, Path]) -> dict[str, str]:
+    """data: URLs for every chunk, keyed by "./name.js" and "./assets/name.js", with chunk-to-chunk imports inlined."""
+    texts = {name: p.read_text(encoding="utf-8") for name, p in chunk_paths.items()}
+    done: dict[str, str] = {}
+    visiting: set[str] = set()
+
+    def deps(name: str) -> list[str]:
+        t = texts[name]
+        return [o for o in texts if o != name and (f'"./{o}"' in t or f"'./{o}'" in t)]
+
+    def build(name: str) -> None:
+        if name in done:
+            return
+        if name in visiting:
+            raise HTTPException(status_code=500, detail=f"Circular chunk imports around {name}; cannot inline.")
+        visiting.add(name)
+        for d in deps(name):
+            build(d)
+        refs = {f"./{d}": done[d] for d in deps(name)}
+        b64 = base64.b64encode(_rewrite_chunk_refs(texts[name], refs).encode("utf-8")).decode("ascii")
+        done[name] = f"data:text/javascript;base64,{b64}"
+        visiting.discard(name)
+
+    for name in texts:
+        build(name)
+    out: dict[str, str] = {}
+    for name, uri in done.items():
+        out[f"./{name}"] = uri
+        out[f"./assets/{name}"] = uri
+    return out
+
+
+def _inline_dist_page(entry: str, inject_head: str, title: str) -> str:
+    """Inline a built dist page (its CSS and JS chunks) into one file:// HTML, injecting a script in <head>."""
+    index_path = cfg.DIST_DIR / entry
+    if not index_path.is_file():
+        raise HTTPException(status_code=503, detail=f"dist/{entry} not found. Run npm.cmd run build first.")
     html = index_path.read_text(encoding="utf-8")
 
-    # 1. Inline stylesheets referenced by index.html
+    # 1. Inline stylesheets referenced by the page
     def _inline_css(match: re.Match[str]) -> str:
         css_path = _resolve_dist_asset(match.group(1))
         css_text = css_path.read_text(encoding="utf-8").replace("</style", "<\\/style")
@@ -338,19 +419,17 @@ def build_single_file_html(pack: dict[str, Any]) -> str:
 
     html = _STYLESHEET_RE.sub(_inline_css, html)
 
-    # 2. Collect modulepreload dependency chunks as base64 data: URLs
-    chunk_data_uris: dict[str, str] = {}
+    # 2. Collect modulepreload dependency chunks as base64 data: URLs. Chunks can import each
+    #    other, so each chunk's own imports are rewritten first (dependencies before dependants).
+    chunk_paths: dict[str, Path] = {}
 
     def _collect_preload(match: re.Match[str]) -> str:
-        js_rel = match.group(1)
-        js_path = _resolve_dist_asset(js_rel)
-        b64 = base64.b64encode(js_path.read_bytes()).decode("ascii")
-        data_uri = f"data:text/javascript;base64,{b64}"
-        chunk_data_uris[f"./{js_path.name}"] = data_uri
-        chunk_data_uris[js_rel] = data_uri
+        js_path = _resolve_dist_asset(match.group(1))
+        chunk_paths[js_path.name] = js_path
         return ""
 
     html = _PRELOAD_RE.sub(_collect_preload, html)
+    chunk_data_uris = _chunk_data_uris(chunk_paths)
 
     # 3. Extract & inline entry module script, directly rewriting relative chunk imports to data: URLs
     #    (avoids file:// CORS & importmap ordering issues completely)
@@ -358,21 +437,18 @@ def build_single_file_html(pack: dict[str, Any]) -> str:
 
     def _extract_entry(match: re.Match[str]) -> str:
         js_path = _resolve_dist_asset(match.group(1))
-        js_text = js_path.read_text(encoding="utf-8")
-        for spec, data_uri in chunk_data_uris.items():
-            js_text = js_text.replace(f'"{spec}"', f'"{data_uri}"').replace(f"'{spec}'", f"'{data_uri}'")
+        js_text = _rewrite_chunk_refs(js_path.read_text(encoding="utf-8"), chunk_data_uris)
         js_text = js_text.replace("</script", "<\\/script")
         entry_scripts.append(f'<script type="module">\n{js_text}\n</script>')
         return ""
 
     html = _SCRIPT_MODULE_RE.sub(_extract_entry, html)
 
-    # 4. Inject embedded DataPack in <head>, and place inline module script before </body> so #app exists
-    pack_script = f'<script>window.__BF_EMBEDDED_PACK__ = {_safe_json_for_script(export_pack)};</script>\n'
+    # 4. Inject data in <head>, and place inline module script before </body> so the page's elements exist
     if "</head>" in html:
-        html = html.replace("</head>", f"{pack_script}</head>", 1)
+        html = html.replace("</head>", f"{inject_head}</head>", 1)
     else:
-        html = pack_script + html
+        html = inject_head + html
 
     joined_scripts = "\n".join(entry_scripts)
     if "</body>" in html:
@@ -380,12 +456,36 @@ def build_single_file_html(pack: dict[str, Any]) -> str:
     else:
         html = html + "\n" + joined_scripts
 
-    campaigns = pack.get("campaigns") or []
-    camp_title = campaigns[0].get("title") if campaigns and isinstance(campaigns[0], dict) else None
-    title = str(camp_title or pack.get("rules", {}).get("title") or "Battle-Forge")
     safe_title = html_lib.escape(title, quote=True)
     html = re.sub(r"<title>.*?</title>", lambda _m: f"<title>{safe_title}</title>", html, count=1, flags=re.S)
     return html
+
+
+def build_single_file_html(pack: dict[str, Any]) -> str:
+    """Inline pure-Runtime dist/index.html + CSS + JS chunks + embedded pack into one double-clickable file:// HTML."""
+    export_pack = inline_builtin_assets(_inline_local_as_audio_assets(pack))
+    pack_script = f'<script>window.__BF_EMBEDDED_PACK__ = {_safe_json_for_script(export_pack)};</script>\n'
+    campaigns = pack.get("campaigns") or []
+    camp_title = campaigns[0].get("title") if campaigns and isinstance(campaigns[0], dict) else None
+    title = str(camp_title or pack.get("rules", {}).get("title") or "Battle-Forge")
+    return _inline_dist_page("index.html", pack_script, title)
+
+
+# Play pages for the 三國 and 戰棋 lines, keyed by the kind a workshop exports.
+GAME_PAGES = {"rtk": "campaignlab.html", "srpg": "srpg.html"}
+
+
+def build_game_html(kind: str, bundle: dict[str, Any], title: str | None = None) -> str:
+    """One double-clickable HTML that plays a 群雄劇本工坊 scenario (rtk) or a 戰棋工坊 work (srpg)."""
+    entry = GAME_PAGES.get(kind)
+    if not entry:
+        raise HTTPException(status_code=400, detail=f"Unknown game kind: {kind}")
+    if not isinstance(bundle, dict) or not bundle:
+        raise HTTPException(status_code=400, detail="Missing game bundle.")
+    game = {"kind": kind, "bundle": inline_builtin_assets(inline_local_strings(bundle))}
+    script = f'<script>window.__BF_EMBEDDED_GAME__ = {_safe_json_for_script(game)};</script>\n'
+    name = title or bundle.get("name") or "Battle-Forge"
+    return _inline_dist_page(entry, script, str(name))
 
 
 def build_offline_runtime_zip(pack: dict[str, Any]) -> bytes:

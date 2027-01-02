@@ -1,0 +1,35 @@
+{
+  "format": "bf-story",
+  "version": 1,
+  "title": "長坂英雄傳",
+  "premise": "劉備棄新野南逃，趙雲於亂軍中七進七出救回阿斗。",
+  "tone": "英雄史詩",
+  "setting": { "theme": "romance", "era": "東漢末年", "period": "208 年" },
+  "characters": [
+    { "id": "liu_bei", "name": "劉備", "side": "player", "role": "lord", "stats": { "lead": 75, "war": 70, "int": 72, "pol": 78, "cha": 99 }, "looks": "雙耳垂肩，綠袍" },
+    { "id": "zhao_yun", "name": "趙雲", "side": "player", "role": "companion", "stats": { "lead": 88, "war": 96, "int": 75, "pol": 60, "cha": 82 } },
+    { "id": "zhang_fei", "name": "張飛", "side": "player", "role": "companion", "joins": "ch2" },
+    { "id": "xu_shu", "name": "徐庶", "side": "neutral", "role": "advisor" },
+    { "id": "cao_chun", "name": "曹純", "side": "enemy", "role": "boss", "stats": { "lead": 78, "war": 76, "int": 60, "pol": 50, "cha": 60 } },
+    { "id": "xiahou_en", "name": "夏侯恩", "side": "enemy", "role": "boss" }
+  ],
+  "chapters": [
+    {
+      "id": "ch1", "title": "第1章　棄新野", "summary": "曹軍虎豹騎追至，劉備率百姓南撤。", "tension": 2,
+      "battle": { "objective": "reach", "objectiveText": "勝利：劉備抵達南方渡口　敗北：劉備撤退", "turns": 15, "enemyLeaders": ["cao_chun"], "terrain": ["plain", "river", "village"], "goal": "南方渡口", "difficulty": 2 },
+      "before": [ { "speaker": "", "text": "建安十三年秋，曹操大軍南下。" }, { "speaker": "liu_bei", "text": "百姓隨我而來，豈可棄之！" } ],
+      "after": [ { "speaker": "zhao_yun", "text": "主公先行，雲斷後。" } ],
+      "flags": [ { "flag": "fast_escape", "withinTurns": 10, "when": "十回合內抵達" } ],
+      "next": [ { "chapter": "ch2" } ]
+    },
+    {
+      "id": "ch2", "title": "第2章　長坂坡", "summary": "趙雲單騎突入曹營尋找阿斗，張飛據橋斷後。", "tension": 5,
+      "battle": { "objective": "defeat", "objectiveText": "勝利：擊破夏侯恩　敗北：劉備或趙雲撤退", "turns": 20, "enemyLeaders": ["xiahou_en", "cao_chun"], "terrain": ["mountain", "forest", "river"], "ambush": true, "difficulty": 4 },
+      "before": [ { "speaker": "zhao_yun", "text": "我縱是粉身碎骨，也要尋回少主！" } ],
+      "talks": [ { "turn": 3, "lines": [ { "speaker": "zhang_fei", "text": "燕人張翼德在此！誰敢與我決一死戰？" } ] } ],
+      "after": [ { "speaker": "liu_bei", "text": "為汝這孺子，幾損我一員大將！" } ],
+      "ending": true
+    }
+  ],
+  "source": { "tool": "手寫範例" }
+}
